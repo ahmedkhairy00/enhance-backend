@@ -11,7 +11,7 @@ public sealed record AdminOverviewDto(
     int MediaAssets, long StorageBytes, int Campaigns, int Translations, string Tenant, int Tenants);
 
 public sealed record AdminUserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive,
-    string[] Roles, DateTimeOffset CreatedAt);
+    string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl);
 
 public sealed record CreateUserRequest(string Email, string FullName, string Password, string Role, string? JobTitle);
 
@@ -57,7 +57,7 @@ public static class AdminEndpoints
                                select new { ur.UserId, Role = r.Name }).ToListAsync(ct);
 
             var mapped = users.Select(u => new AdminUserDto(u.Id, u.Email ?? string.Empty, u.FullName, u.JobTitle, u.IsActive,
-                roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty).ToArray(), u.CreatedAt)).ToList();
+                roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty).ToArray(), u.CreatedAt, u.AvatarUrl)).ToList();
             return Results.Ok(new PagedResult<AdminUserDto>(mapped, currentPage, size, total));
         });
 

@@ -2,31 +2,57 @@ using System.Net;
 
 namespace Enhance.Api.Infrastructure.Email;
 
+/// <summary>
+/// One email layout for everything the platform sends: the same ink header, the same gold rule,
+/// the same mark as the site, so an enquiry email looks like it came from the same company.
+/// </summary>
 public static class EmailTemplates
 {
+    /// <summary>Set once at startup from Storage:PublicBaseUrl so every caller gets the mark without wiring.</summary>
+    public static string LogoUrl { get; set; } = string.Empty;
+
+    private const string Ink = "#08090C";
+    private const string Cream = "#FBF8F2";
+    private const string Gold = "#C4973A";
+    private const string InkText = "#14161A";
+    private const string Muted = "#5A5F68";
+
     public static string Wrap(string brandName, string heading, string htmlBody, string? unsubscribeUrl, string? addressLine)
     {
+        var brand = WebUtility.HtmlEncode(brandName);
         var unsub = string.IsNullOrWhiteSpace(unsubscribeUrl)
             ? string.Empty
-            : $"<p style=\"margin:16px 0 0;font-size:12px;color:#8a8f98\">You receive this email because you contacted {WebUtility.HtmlEncode(brandName)}. <a href=\"{WebUtility.HtmlEncode(unsubscribeUrl)}\" style=\"color:#8a8f98\">Unsubscribe</a>.</p>";
+            : $"<p style=\"margin:18px 0 0;font-size:12px;color:{Muted}\">You receive this email because you contacted {brand}. <a href=\"{WebUtility.HtmlEncode(unsubscribeUrl)}\" style=\"color:{Muted}\">Unsubscribe</a>.</p>";
+
+        var mark = string.IsNullOrWhiteSpace(LogoUrl)
+            ? $"<div style=\"font-family:Georgia,serif;font-size:22px;letter-spacing:6px;color:{Gold}\">{brand.ToUpperInvariant()}</div>"
+            : $@"<img src=""{WebUtility.HtmlEncode(LogoUrl)}"" width=""40"" height=""40"" alt=""{brand}"" style=""display:block;border:0;outline:none;text-decoration:none"" />";
 
         return $@"<!doctype html>
-<html><body style=""margin:0;padding:0;background:#f4f1ea;font-family:Arial,Helvetica,sans-serif;color:#14161a"">
-  <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""background:#f4f1ea;padding:24px 12px"">
+<html lang=""en""><head><meta charset=""utf-8"" /><meta name=""viewport"" content=""width=device-width,initial-scale=1"" /></head>
+<body style=""margin:0;padding:0;background:{Cream};"">
+  <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""background:{Cream};padding:32px 12px"">
     <tr><td align=""center"">
-      <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""max-width:600px;background:#ffffff;border:1px solid #e3ded2"">
-        <tr><td style=""padding:28px 32px;border-bottom:1px solid #e3ded2"">
-          <div style=""font-size:12px;letter-spacing:3px;text-transform:uppercase;color:#8a6a1f"">{WebUtility.HtmlEncode(brandName)}</div>
+      <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""max-width:600px;background:#ffffff;border:1px solid #E9E1D3"">
+        <tr><td style=""background:{Ink};padding:28px 32px"">
+          <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0""><tr>
+            <td style=""vertical-align:middle"">{mark}</td>
+            <td align=""right"" style=""font-family:Helvetica,Arial,sans-serif;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:{Gold};vertical-align:middle"">{brand}</td>
+          </tr></table>
         </td></tr>
-        <tr><td style=""padding:32px"">
-          <h1 style=""margin:0 0 16px;font-size:22px;line-height:1.3;color:#14161a"">{WebUtility.HtmlEncode(heading)}</h1>
-          <div style=""font-size:15px;line-height:1.65;color:#2c3138"">{htmlBody}</div>
+        <tr><td style=""height:2px;background:{Gold};line-height:2px;font-size:0"">&nbsp;</td></tr>
+        <tr><td style=""padding:36px 32px 8px"">
+          <h1 style=""margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-weight:400;font-size:26px;line-height:1.25;color:{InkText}"">{WebUtility.HtmlEncode(heading)}</h1>
+          <div style=""font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.7;color:#2C3138"">{htmlBody}</div>
         </td></tr>
-        <tr><td style=""padding:20px 32px;border-top:1px solid #e3ded2;font-size:12px;color:#8a8f98"">
-          {WebUtility.HtmlEncode(brandName)}{(string.IsNullOrWhiteSpace(addressLine) ? string.Empty : " - " + WebUtility.HtmlEncode(addressLine))}
+        <tr><td style=""padding:24px 32px 32px"">
+          <div style=""height:1px;background:#E9E1D3;line-height:1px;font-size:0"">&nbsp;</div>
+          <p style=""margin:18px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:{Gold}"">{brand}</p>
+          <p style=""margin:6px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;color:{Muted}"">{WebUtility.HtmlEncode(addressLine ?? "Luxury property, handled properly")}</p>
           {unsub}
         </td></tr>
       </table>
+      <p style=""margin:16px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:11px;color:{Muted}"">Sent by {brand}. Replies reach a real advisor.</p>
     </td></tr>
   </table>
 </body></html>";

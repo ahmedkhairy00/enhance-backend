@@ -145,6 +145,10 @@ builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 209_715_200)
 
 var app = builder.Build();
 
+var storagePublicUrl = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value.PublicBaseUrl.TrimEnd('/');
+if (!string.IsNullOrWhiteSpace(storagePublicUrl))
+    Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = $"{storagePublicUrl}/media/brand/mark.png";
+
 var storageOptions = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value;
 if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
@@ -187,6 +191,7 @@ api.MapContentEndpoints();
 api.MapAdminEndpoints();
 api.MapCampaignEndpoints();
 api.MapPermissionEndpoints();
+api.MapAvatarEndpoints();
 api.MapReportEndpoints();
 api.MapBillingEndpoints();
 api.MapChunkedUploadEndpoints();
