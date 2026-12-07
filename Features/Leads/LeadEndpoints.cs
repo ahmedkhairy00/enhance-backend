@@ -3,6 +3,7 @@ using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Infrastructure.Leads;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 
 namespace Enhance.Api.Features.Leads;
 
@@ -69,9 +70,14 @@ public static class LeadEndpoints
 
         var admin = app.MapGroup("/admin/leads").WithTags("Admin: Leads").RequireAuthorization("Staff");
 
-        admin.MapGet("/", async (AppDbContext db, CancellationToken ct, string? status = null, int page = 1, int pageSize = 25) =>
+        admin.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct, string? status = null, int page = 1, int pageSize = 25) =>
         {
             var query = db.Leads.AsNoTracking().Include(l => l.Property).Include(l => l.Owner).AsQueryable();
+
+            // A salesperson sees the enquiries they own. Managers and admins see the whole board.
+            var isManager = principal.IsInRole("Admin") || principal.IsInRole("Manager");
+            if (!isManager && Guid.TryParse(principal.FindFirstValue(System.Security.Claims.ClaimTypes.NameIdentifier), out var me))
+                query = query.Where(l => l.OwnerId == me || l.OwnerId == null);
             if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<LeadStatus>(status, true, out var parsed))
                 query = query.Where(l => l.Status == parsed);
 
