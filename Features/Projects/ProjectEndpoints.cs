@@ -1,0 +1,151 @@
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Enhance.Api.Features.Media;
+using Enhance.Api.Infrastructure.Storage;
+using Microsoft.EntityFrameworkCore;
+
+namespace Enhance.Api.Features.Projects;
+
+public sealed record ProjectSummaryDto(Guid Id, string Slug, string Name, string? Description, string City, string District,
+    string Status, DateOnly? CompletionDate, bool IsFeatured, string? CoverUrl, string? CoverLqip, int PropertyCount);
+
+public sealed record ProjectDetailDto(Guid Id, string Slug, string Name, string? Description, string City, string District,
+    string? Developer, DateOnly? CompletionDate, string Status, bool IsPublished, bool IsFeatured,
+    IReadOnlyList<MediaDto> Media, IReadOnlyList<PropertyBriefDto> Properties, DateTimeOffset UpdatedAt);
+
+public sealed record PropertyBriefDto(Guid Id, string Slug, string Title, decimal Price, string Currency, int Bedrooms, double AreaSqm, string? CoverUrl);
+
+public sealed record ProjectUpsertRequest(string Name, string? Description, string City, string District, string? Developer,
+    DateOnly? CompletionDate, string? Status, bool IsPublished, bool IsFeatured, string? Slug);
+
+public static class ProjectEndpoints
+{
+    public static IEndpointRouteBuilder MapProjectEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/projects").WithTags("Projects");
+
+        group.MapGet("/", async (AppDbContext db, IStorageService storage, LanguageCatalog languages, HttpContext http,
+            CancellationToken ct, bool? featured = null, string? city = null, string? lang = null) =>
+        {
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, new[] { "project" }, ct);
+
+            var query = db.Projects.AsNoTracking().Include(p => p.Media).Include(p => p.Properties).Where(p => p.IsPublished);
+            if (featured.HasValue) query = query.Where(p => p.IsFeatured == featured.Value);
+            if (!string.IsNullOrWhiteSpace(city)) query = query.Where(p => p.City == city);
+
+            var projects = await query.OrderByDescending(p => p.CreatedAt).ToListAsync(ct);
+            return Results.Ok(projects.Select(p => ToSummary(p, loc, storage)).ToList());
+        })
+        .WithName("ListProjects")
+        .AllowAnonymous();
+
+        group.MapGet("/{slug}", async (string slug, AppDbContext db, IStorageService storage, LanguageCatalog languages,
+            HttpContext http, CancellationToken ct, string? lang = null) =>
+        {
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, new[] { "project", "property" }, ct);
+
+            var project = await db.Projects.AsNoTracking()
+                .Include(p => p.Media).ThenInclude(m => m.Variants)
+                .Include(p => p.Properties).ThenInclude(p => p.Media)
+                .FirstOrDefaultAsync(p => p.Slug == slug, ct);
+            if (project is null || !project.IsPublished) return ApiResults.NotFound($"Project '{slug}' was not found.");
+
+            var key = project.Id.ToString();
+            var properties = project.Properties.Where(p => p.IsPublished)
+                .OrderByDescending(p => p.IsFeatured).ThenBy(p => p.Price)
+                .Select(p =>
+                {
+                    var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
+                    return new PropertyBriefDto(p.Id, p.Slug, loc.T("property", p.Id.ToString(), "title", p.Title), p.Price, p.Currency,
+                        p.Bedrooms, p.AreaSqm, cover is null ? null : storage.PublicUrl(cover.StorageKey));
+                }).ToList();
+
+            var dto = new ProjectDetailDto(project.Id, project.Slug,
+                loc.T("project", key, "name", project.Name),
+                loc.T("project", key, "description", project.Description),
+                project.City, project.District, project.Developer, project.CompletionDate,
+                project.Status.ToString().ToLowerInvariant(), project.IsPublished, project.IsFeatured,
+                project.Media.OrderBy(m => m.SortOrder).Select(m => MediaMapper.ToDto(m, storage)).ToList(),
+                properties, project.UpdatedAt);
+
+            return Results.Ok(dto);
+        })
+        .WithName("GetProject")
+        .AllowAnonymous();
+
+        var admin = app.MapGroup("/admin/projects").WithTags("Admin: Projects").RequireAuthorization("Admin");
+
+        admin.MapPost("/", async (ProjectUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Name)) return ApiResults.BadRequest("Name is required.");
+            if (string.IsNullOrWhiteSpace(request.City)) return ApiResults.BadRequest("City is required.");
+
+            var slug = await Slugger.UniqueAsync(
+                Slugger.Create(string.IsNullOrWhiteSpace(request.Slug) ? request.Name : request.Slug, "project"),
+                async candidate => await db.Projects.AnyAsync(p => p.Slug == candidate, ct));
+
+            var project = new Project
+            {
+                Slug = slug,
+                Name = request.Name.Trim(),
+                Description = request.Description,
+                City = request.City.Trim(),
+                District = request.District?.Trim() ?? string.Empty,
+                Developer = request.Developer,
+                CompletionDate = request.CompletionDate,
+                Status = Enum.TryParse<ProjectStatus>(request.Status, true, out var status) ? status : ProjectStatus.Selling,
+                IsPublished = request.IsPublished,
+                IsFeatured = request.IsFeatured
+            };
+            db.Projects.Add(project);
+            await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/projects/{project.Slug}", new { project.Id, project.Slug });
+        });
+
+        admin.MapPut("/{id:guid}", async (Guid id, ProjectUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (project is null) return ApiResults.NotFound("Project not found.");
+
+            project.Name = request.Name.Trim();
+            project.Description = request.Description;
+            project.City = request.City.Trim();
+            project.District = request.District?.Trim() ?? string.Empty;
+            project.Developer = request.Developer;
+            project.CompletionDate = request.CompletionDate;
+            if (Enum.TryParse<ProjectStatus>(request.Status, true, out var status)) project.Status = status;
+            project.IsPublished = request.IsPublished;
+            project.IsFeatured = request.IsFeatured;
+            project.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var project = await db.Projects.FindAsync(new object?[] { id }, ct);
+            if (project is null) return ApiResults.NotFound("Project not found.");
+            db.Projects.Remove(project);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        return app;
+    }
+
+    private static ProjectSummaryDto ToSummary(Project p, Localizer loc, IStorageService storage)
+    {
+        var key = p.Id.ToString();
+        var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
+        var description = loc.T("project", key, "description", p.Description);
+        return new ProjectSummaryDto(p.Id, p.Slug, loc.T("project", key, "name", p.Name),
+            string.IsNullOrWhiteSpace(description) ? null : (description.Length > 180 ? description[..180].TrimEnd() + "..." : description),
+            p.City, p.District, p.Status.ToString().ToLowerInvariant(), p.CompletionDate, p.IsFeatured,
+            cover is null ? null : storage.PublicUrl(cover.StorageKey), cover?.Lqip, p.Properties.Count);
+    }
+}

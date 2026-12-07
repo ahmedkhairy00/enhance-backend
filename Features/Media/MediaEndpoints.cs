@@ -1,0 +1,103 @@
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Infrastructure;
+using Enhance.Api.Infrastructure.Media;
+using Enhance.Api.Infrastructure.Storage;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Enhance.Api.Features.Media;
+
+public static class MediaEndpoints
+{
+    private static readonly HashSet<string> AllowedImageTypes = new(StringComparer.OrdinalIgnoreCase)
+    { "image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/tiff" };
+
+    private static readonly HashSet<string> AllowedVideoTypes = new(StringComparer.OrdinalIgnoreCase)
+    { "video/mp4", "video/quicktime", "video/webm" };
+
+    public static IEndpointRouteBuilder MapMediaEndpoints(this IEndpointRouteBuilder app)
+    {
+        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Staff");
+
+        admin.MapPost("/", async (HttpContext http, AppDbContext db, MediaService mediaService,
+            IStorageService storage, IOptions<MediaOptions> options, CancellationToken ct) =>
+        {
+            if (!http.Request.HasFormContentType)
+                return ApiResults.BadRequest("Send the file as multipart/form-data with the field name 'file'.");
+
+            var form = await http.Request.ReadFormAsync(ct);
+            var file = form.Files.GetFile("file");
+            if (file is null || file.Length == 0) return ApiResults.BadRequest("A file is required in the 'file' field.");
+            if (file.Length > options.Value.MaxUploadBytes)
+                return ApiResults.BadRequest($"File is larger than the {options.Value.MaxUploadBytes / (1024 * 1024)} MB limit.");
+
+            var contentType = file.ContentType ?? string.Empty;
+            if (!AllowedImageTypes.Contains(contentType) && !AllowedVideoTypes.Contains(contentType))
+                return ApiResults.BadRequest($"Unsupported content type '{contentType}'.");
+
+            Guid? propertyId = Guid.TryParse(form["propertyId"], out var pid) ? pid : null;
+            Guid? projectId = Guid.TryParse(form["projectId"], out var prid) ? prid : null;
+            if (propertyId is null && projectId is null) return ApiResults.BadRequest("propertyId or projectId is required.");
+            if (propertyId is not null && !await db.Properties.AnyAsync(p => p.Id == propertyId, ct))
+                return ApiResults.NotFound("Property not found.");
+            if (projectId is not null && !await db.Projects.AnyAsync(p => p.Id == projectId, ct))
+                return ApiResults.NotFound("Project not found.");
+
+            var isCover = bool.TryParse(form["isCover"], out var cover) && cover;
+            var sortOrder = int.TryParse(form["sortOrder"], out var order) ? order : 0;
+
+            await using var stream = file.OpenReadStream();
+            var asset = await mediaService.UploadAsync(stream, file.FileName, contentType, propertyId, projectId, isCover, ct);
+            asset.SortOrder = sortOrder;
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(MediaMapper.ToDto(asset, storage));
+        })
+        .WithName("UploadMedia");
+
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
+        {
+            var asset = await db.MediaAssets.Include(m => m.Variants).FirstOrDefaultAsync(m => m.Id == id, ct);
+            if (asset is null) return ApiResults.NotFound("Media not found.");
+
+            await storage.DeleteAsync(asset.StorageKey, ct);
+            foreach (var variant in asset.Variants) await storage.DeleteAsync(variant.StorageKey, ct);
+            if (!string.IsNullOrWhiteSpace(asset.PosterKey)) await storage.DeleteAsync(asset.PosterKey, ct);
+
+            db.MediaAssets.Remove(asset);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        admin.MapPost("/{id:guid}/cover", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var asset = await db.MediaAssets.FirstOrDefaultAsync(m => m.Id == id, ct);
+            if (asset is null) return ApiResults.NotFound("Media not found.");
+
+            var siblings = await db.MediaAssets
+                .Where(m => m.Id != id && ((asset.PropertyId != null && m.PropertyId == asset.PropertyId) ||
+                                           (asset.ProjectId != null && m.ProjectId == asset.ProjectId)))
+                .ToListAsync(ct);
+            foreach (var sibling in siblings) sibling.IsCover = false;
+            asset.IsCover = true;
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct,
+            Guid? propertyId = null, Guid? projectId = null, int page = 1, int pageSize = 40) =>
+        {
+            var query = db.MediaAssets.AsNoTracking().Include(m => m.Variants).AsQueryable();
+            if (propertyId.HasValue) query = query.Where(m => m.PropertyId == propertyId);
+            if (projectId.HasValue) query = query.Where(m => m.ProjectId == projectId);
+
+            var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
+            var total = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(m => m.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
+            return Results.Ok(new PagedResult<MediaDto>(items.Select(m => MediaMapper.ToDto(m, storage)).ToList(), currentPage, size, total));
+        });
+
+        return app;
+    }
+}

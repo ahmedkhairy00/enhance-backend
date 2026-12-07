@@ -1,0 +1,184 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Enhance.Api.Features.Admin;
+using Enhance.Api.Features.Auth;
+using Enhance.Api.Features.Content;
+using Enhance.Api.Features.Email;
+using Enhance.Api.Features.Leads;
+using Enhance.Api.Features.Media;
+using Enhance.Api.Features.Properties;
+using Enhance.Api.Features.Projects;
+using Enhance.Api.Infrastructure;
+using Enhance.Api.Infrastructure.Email;
+using Enhance.Api.Infrastructure.Media;
+using Enhance.Api.Infrastructure.Storage;
+using Enhance.Api.Infrastructure.Tenancy;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
+
+builder.Services.AddScoped<TenantContext>();
+builder.Services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
+builder.Services.AddScoped<TenantStore>();
+
+builder.Services.AddDbContext<AppDbContext>((sp, options) =>
+{
+    var provider = config["Database:Provider"] ?? "Sqlite";
+    var tenant = sp.GetRequiredService<ITenantContext>();
+
+    if (provider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase))
+    {
+        var connection = tenant.ConnectionString ?? config.GetConnectionString("SqlServer");
+        options.UseSqlServer(connection, sql => sql.EnableRetryOnFailure());
+    }
+    else
+    {
+        var connection = tenant.ConnectionString ?? config.GetConnectionString("Sqlite") ?? "Data Source=App_Data/enhance.db";
+        options.UseSqlite(connection);
+    }
+});
+
+builder.Services.AddIdentityCore<AppUser>(o =>
+{
+    o.Password.RequiredLength = 8;
+    o.Password.RequireDigit = true;
+    o.Password.RequireNonAlphanumeric = false;
+    o.Password.RequireUppercase = false;
+    o.User.RequireUniqueEmail = true;
+})
+.AddRoles<IdentityRole<Guid>>()
+.AddEntityFrameworkStores<AppDbContext>()
+.AddSignInManager()
+.AddDefaultTokenProviders();
+
+builder.Services.Configure<JwtOptions>(config.GetSection("Jwt"));
+builder.Services.Configure<StorageOptions>(config.GetSection("Storage"));
+builder.Services.Configure<MediaOptions>(config.GetSection("Media"));
+builder.Services.Configure<EmailOptions>(config.GetSection("Email"));
+
+var jwt = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
+if (Encoding.UTF8.GetByteCount(jwt.Key) < 32)
+    throw new InvalidOperationException("Jwt:Key must be at least 32 bytes.");
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwt.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwt.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+    });
+
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("Staff", p => p.RequireRole("Admin", "Editor"));
+    options.AddPolicy("Admin", p => p.RequireRole("Admin"));
+});
+
+builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<LanguageCatalog>();
+builder.Services.AddScoped<Enhance.Api.Features.Admin.ITenantInfo, Enhance.Api.Common.TenantInfo>();
+
+var storageProvider = config["Storage:Provider"] ?? "Local";
+if (storageProvider.Equals("S3", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddSingleton<IStorageService, S3StorageService>();
+else
+    builder.Services.AddSingleton<IStorageService, LocalStorageService>();
+
+builder.Services.AddSingleton<ImagePipeline>();
+builder.Services.AddSingleton<FfmpegRunner>();
+builder.Services.AddScoped<MediaService>();
+builder.Services.AddSingleton<CampaignQueue>();
+builder.Services.AddHostedService<CampaignWorker>();
+
+builder.Services.AddScoped<IEmailSender>(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<EmailOptions>>().Value;
+    return options.Provider.Equals("Smtp", StringComparison.OrdinalIgnoreCase)
+        ? ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp)
+        : ActivatorUtilities.CreateInstance<FileEmailSender>(sp);
+});
+
+var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? new[] { "http://localhost:4200" };
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
+    policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()));
+
+builder.Services.AddProblemDetails();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+});
+
+builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = 209_715_200);
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 209_715_200);
+
+var app = builder.Build();
+
+var storageOptions = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value;
+if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
+{
+    var root = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, storageOptions.LocalRoot));
+    Directory.CreateDirectory(root);
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(root),
+        RequestPath = "/media",
+        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public,max-age=604800"
+    });
+}
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseCors();
+app.UseMiddleware<TenantResolutionMiddleware>();
+app.UseSwagger();
+app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "Enhance API v1"));
+app.UseAuthentication();
+app.UseAuthorization();
+
+await DatabaseInitializer.InitializeAsync(app.Services, config, app.Logger);
+
+var api = app.MapGroup("/api");
+api.MapGet("/health", () => Results.Ok(new
+{
+    status = "ok",
+    service = "enhance-api",
+    version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0.0",
+    timeUtc = DateTimeOffset.UtcNow
+}));
+
+api.MapAuthEndpoints();
+api.MapPropertyEndpoints();
+api.MapProjectEndpoints();
+api.MapMediaEndpoints();
+api.MapLeadEndpoints();
+api.MapContentEndpoints();
+api.MapAdminEndpoints();
+api.MapCampaignEndpoints();
+
+app.Run();
+
+public partial class Program;

@@ -1,0 +1,285 @@
+using Enhance.Api.Domain;
+using Enhance.Api.Infrastructure.Tenancy;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace Enhance.Api.Data;
+
+public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
+{
+    private readonly ITenantContext _tenant;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenant) : base(options)
+    {
+        _tenant = tenant;
+    }
+
+    public Guid CurrentTenantId => _tenant.TenantId;
+
+    public DbSet<Tenant> Tenants => Set<Tenant>();
+
+    public DbSet<Project> Projects => Set<Project>();
+    public DbSet<Property> Properties => Set<Property>();
+    public DbSet<PropertyFeature> PropertyFeatures => Set<PropertyFeature>();
+    public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
+    public DbSet<MediaVariant> MediaVariants => Set<MediaVariant>();
+    public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<EmailCampaign> EmailCampaigns => Set<EmailCampaign>();
+    public DbSet<EmailRecipient> EmailRecipients => Set<EmailRecipient>();
+    public DbSet<EmailSuppression> EmailSuppressions => Set<EmailSuppression>();
+    public DbSet<SitePage> SitePages => Set<SitePage>();
+    public DbSet<SiteSection> SiteSections => Set<SiteSection>();
+    public DbSet<SectionItem> SectionItems => Set<SectionItem>();
+    public DbSet<SiteSetting> SiteSettings => Set<SiteSetting>();
+    public DbSet<NavItem> NavItems => Set<NavItem>();
+    public DbSet<Language> Languages => Set<Language>();
+    public DbSet<Translation> Translations => Set<Translation>();
+
+    public override int SaveChanges()
+    {
+        ApplyTenantStamp();
+        return base.SaveChanges();
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ApplyTenantStamp();
+        return base.SaveChangesAsync(cancellationToken);
+    }
+
+    private void ApplyTenantStamp()
+    {
+        if (CurrentTenantId == Guid.Empty) return;
+        foreach (var entry in ChangeTracker.Entries<ITenantEntity>())
+        {
+            if (entry.State == EntityState.Added && entry.Entity.TenantId == Guid.Empty)
+                entry.Entity.TenantId = CurrentTenantId;
+        }
+    }
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        base.OnModelCreating(b);
+
+        b.Entity<Tenant>(e =>
+        {
+            e.Property(x => x.Slug).HasMaxLength(80).IsRequired();
+            e.HasIndex(x => x.Slug).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.PrimaryDomain).HasMaxLength(200);
+            e.Property(x => x.ConnectionString).HasMaxLength(1000);
+            e.Property(x => x.Plan).HasMaxLength(40);
+        });
+
+        b.Entity<AppUser>(e =>
+        {
+            e.Property(x => x.FullName).HasMaxLength(160);
+            e.Property(x => x.JobTitle).HasMaxLength(120);
+        });
+
+        b.Entity<Project>(e =>
+        {
+            e.Property(x => x.Slug).HasMaxLength(160).IsRequired();
+            e.HasIndex(x => x.Slug).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(4000);
+            e.Property(x => x.City).HasMaxLength(120);
+            e.Property(x => x.District).HasMaxLength(120);
+            e.Property(x => x.Developer).HasMaxLength(160);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasMany(x => x.Media).WithOne(x => x.Project).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Property>(e =>
+        {
+            e.Property(x => x.Slug).HasMaxLength(180).IsRequired();
+            e.HasIndex(x => x.Slug).IsUnique();
+            e.Property(x => x.Title).HasMaxLength(240).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(8000);
+            e.Property(x => x.Price).HasPrecision(18, 2);
+            e.Property(x => x.Currency).HasMaxLength(8);
+            e.Property(x => x.City).HasMaxLength(120);
+            e.Property(x => x.District).HasMaxLength(120);
+            e.Property(x => x.Address).HasMaxLength(300);
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.Status, x.IsPublished });
+            e.HasIndex(x => x.City);
+            e.HasOne(x => x.Project).WithMany(x => x.Properties).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Agent).WithMany(x => x.Properties).HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.SetNull);
+            e.HasMany(x => x.Features).WithOne(x => x.Property).HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Media).WithOne(x => x.Property).HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<PropertyFeature>(e =>
+        {
+            e.Property(x => x.Label).HasMaxLength(120).IsRequired();
+            e.HasIndex(x => new { x.PropertyId, x.SortOrder });
+        });
+
+        b.Entity<MediaAsset>(e =>
+        {
+            e.Property(x => x.StorageKey).HasMaxLength(400).IsRequired();
+            e.Property(x => x.OriginalFileName).HasMaxLength(300);
+            e.Property(x => x.ContentType).HasMaxLength(120);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Lqip).HasMaxLength(4000);
+            e.Property(x => x.PosterKey).HasMaxLength(400);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasIndex(x => new { x.PropertyId, x.SortOrder });
+            e.HasIndex(x => new { x.ProjectId, x.SortOrder });
+            e.HasMany(x => x.Variants).WithOne(x => x.MediaAsset).HasForeignKey(x => x.MediaAssetId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<MediaVariant>(e =>
+        {
+            e.Property(x => x.Label).HasMaxLength(32).IsRequired();
+            e.Property(x => x.StorageKey).HasMaxLength(400).IsRequired();
+            e.Property(x => x.ContentType).HasMaxLength(120);
+            e.HasIndex(x => new { x.MediaAssetId, x.Label }).IsUnique();
+        });
+
+        b.Entity<Lead>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Email).HasMaxLength(320).IsRequired();
+            e.Property(x => x.Phone).HasMaxLength(40);
+            e.Property(x => x.Message).HasMaxLength(4000);
+            e.Property(x => x.Source).HasMaxLength(120);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.HasIndex(x => x.Email);
+            e.HasIndex(x => x.CreatedAt);
+            e.HasOne(x => x.Property).WithMany(x => x.Leads).HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<EmailCampaign>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Subject).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
+            e.Property(x => x.Audience).HasConversion<string>().HasMaxLength(24);
+            e.Property(x => x.CustomRecipients).HasMaxLength(8000);
+            e.HasOne(x => x.CreatedBy).WithMany(x => x.Campaigns).HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(x => x.Recipients).WithOne(x => x.Campaign).HasForeignKey(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<EmailRecipient>(e =>
+        {
+            e.Property(x => x.Email).HasMaxLength(320).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(160);
+            e.Property(x => x.UnsubscribeToken).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasIndex(x => new { x.CampaignId, x.Status });
+            e.HasIndex(x => x.UnsubscribeToken).IsUnique();
+        });
+
+        b.Entity<EmailSuppression>(e =>
+        {
+            e.Property(x => x.Email).HasMaxLength(320).IsRequired();
+            e.HasIndex(x => x.Email).IsUnique();
+        });
+
+        b.Entity<SitePage>(e =>
+        {
+            e.Property(x => x.Slug).HasMaxLength(120).IsRequired();
+            e.HasIndex(x => x.Slug).IsUnique();
+            e.Property(x => x.Title).HasMaxLength(240);
+            e.Property(x => x.MetaDescription).HasMaxLength(400);
+            e.HasMany(x => x.Sections).WithOne(x => x.Page).HasForeignKey(x => x.PageId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<SiteSection>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(80).IsRequired();
+            e.HasIndex(x => new { x.PageId, x.Key }).IsUnique();
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.Eyebrow).HasMaxLength(120);
+            e.Property(x => x.Title).HasMaxLength(300);
+            e.Property(x => x.Subtitle).HasMaxLength(600);
+            e.Property(x => x.Body).HasMaxLength(8000);
+            e.Property(x => x.ImageUrl).HasMaxLength(600);
+            e.Property(x => x.ActionLabel).HasMaxLength(120);
+            e.Property(x => x.ActionUrl).HasMaxLength(400);
+            e.HasMany(x => x.Items).WithOne(x => x.Section).HasForeignKey(x => x.SectionId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<SectionItem>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(240);
+            e.Property(x => x.Body).HasMaxLength(2000);
+            e.Property(x => x.Label).HasMaxLength(120);
+            e.Property(x => x.Value).HasMaxLength(120);
+            e.Property(x => x.Icon).HasMaxLength(60);
+            e.Property(x => x.ImageUrl).HasMaxLength(600);
+            e.Property(x => x.Url).HasMaxLength(400);
+        });
+
+        b.Entity<SiteSetting>(e =>
+        {
+            e.Property(x => x.Key).HasMaxLength(120).IsRequired();
+            e.HasIndex(x => x.Key).IsUnique();
+            e.Property(x => x.Value).HasMaxLength(4000);
+            e.Property(x => x.Group).HasMaxLength(60);
+        });
+
+        b.Entity<NavItem>(e =>
+        {
+            e.Property(x => x.Label).HasMaxLength(120);
+            e.Property(x => x.Url).HasMaxLength(400);
+            e.Property(x => x.ParentKey).HasMaxLength(80);
+        });
+
+        b.Entity<Language>(e =>
+        {
+            e.HasKey(x => x.Code);
+            e.Property(x => x.Code).HasMaxLength(8);
+            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.NativeName).HasMaxLength(60);
+        });
+
+        b.Entity<Translation>(e =>
+        {
+            e.Property(x => x.LanguageCode).HasMaxLength(8).IsRequired();
+            e.Property(x => x.Namespace).HasMaxLength(60).IsRequired();
+            e.Property(x => x.EntityKey).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Field).HasMaxLength(60).IsRequired();
+            e.Property(x => x.Value).HasMaxLength(8000);
+            e.HasIndex(x => new { x.LanguageCode, x.Namespace, x.EntityKey, x.Field }).IsUnique();
+            e.HasIndex(x => new { x.Namespace, x.EntityKey });
+            e.HasOne(x => x.Language).WithMany().HasForeignKey(x => x.LanguageCode).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Tenant isolation: one filter per tenant-owned table, applied here and nowhere else.
+        b.Entity<AppUser>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Property>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<PropertyFeature>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Project>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<MediaAsset>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<MediaVariant>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Lead>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<EmailCampaign>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<EmailRecipient>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<EmailSuppression>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SitePage>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SiteSection>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SectionItem>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SiteSetting>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<NavItem>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Translation>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+
+        // SQLite has no native DateTimeOffset ordering; store it as a sortable binary value in development.
+        if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            foreach (var entityType in b.Model.GetEntityTypes())
+            foreach (var property in entityType.GetProperties())
+            {
+                if (property.ClrType == typeof(DateTimeOffset) || property.ClrType == typeof(DateTimeOffset?))
+                    property.SetValueConverter(new DateTimeOffsetToBinaryConverter());
+            }
+        }
+    }
+}

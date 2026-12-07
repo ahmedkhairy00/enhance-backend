@@ -1,0 +1,117 @@
+# Enhance API
+
+Backend for the Enhance real-estate platform: property catalogue, media pipeline, admin back office,
+multi-language content and email campaigns. ASP.NET Core on .NET 10, EF Core, SQL Server in production,
+SQLite for local development, object storage for media, SMTP for email.
+
+## Run it locally
+
+```bash
+# .NET 10 SDK required
+dotnet restore
+dotnet run --urls http://localhost:5080
+```
+
+Development uses SQLite (`App_Data/enhance.db`), writes media to `storage/` and email to `outbox/`.
+The first run creates the schema and seeds one tenant, five languages, an admin user, three projects,
+eight properties with generated media, six leads and the site content in English and Arabic.
+
+Swagger UI: http://localhost:5080/swagger
+
+Seeded admin: `admin@enhance.local` / `Enhance2026!` (from `Seed:AdminEmail` / `Seed:AdminPassword`; change it).
+
+## Configuration
+
+`appsettings.json` holds structure only. Environments override it:
+
+| File | Used when |
+| --- | --- |
+| `appsettings.Development.json` | `ASPNETCORE_ENVIRONMENT=Development` (SQLite, local storage, file email) |
+| `appsettings.QA.json` | `ASPNETCORE_ENVIRONMENT=QA` (SQL Server, S3, SMTP) |
+| `appsettings.Production.json` | `ASPNETCORE_ENVIRONMENT=Production` (SQL Server, S3, SMTP) |
+
+Secrets are never in the repository. Each environment file leaves the secret values empty and they are
+supplied by the host as environment variables, which override appsettings:
+
+```
+ConnectionStrings__SqlServer
+Jwt__Key
+Storage__S3__AccessKey
+Storage__S3__SecretKey
+Email__Smtp__Host
+Email__Smtp__UserName
+Email__Smtp__Password
+Seed__AdminPassword
+```
+
+For local work, `dotnet user-secrets set "Jwt:Key" "..."` works instead.
+
+## Database
+
+- Provider is chosen by `Database:Provider` (`SqlServer` or `Sqlite`).
+- SQL Server migrations live in `Data/Migrations` and are applied at startup (`Database.Migrate`).
+- SQLite development schema is created with `EnsureCreated`; the migrations are SQL Server only.
+- Multi-tenancy: every tenant-owned table carries `TenantId`. A global query filter per entity in
+  `AppDbContext` is the only place isolation is enforced. `TenantResolutionMiddleware` resolves the tenant
+  per request from `X-Tenant`, then the subdomain, then `Tenancy:DefaultSlug`. A tenant row with a
+  `ConnectionString` moves that tenant to its own database without a code change.
+
+## Endpoints
+
+Public:
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/health` | status, version |
+| GET | `/api/content/languages` | active languages |
+| GET | `/api/content/site?lang=ar` | settings, navigation, pages, sections, items in the requested language |
+| GET | `/api/content/pages/{slug}` | one page |
+| GET | `/api/properties` | filters: `q, type, status, city, minPrice, maxPrice, beds, featured, sort, page, pageSize, lang` |
+| GET | `/api/properties/{slug}` | detail with media, variants, features |
+| GET | `/api/projects`, `/api/projects/{slug}` | projects and their properties |
+| POST | `/api/leads` | enquiry form; `company` is a honeypot |
+| GET | `/api/public/unsubscribe?token=` | one-click unsubscribe |
+
+Admin (`Authorization: Bearer <token>`):
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/auth/login` | returns JWT + user |
+| GET | `/api/auth/me` | current user |
+| GET | `/api/admin/overview` | counts across the tenant |
+| GET/POST | `/api/admin/users` | list and create staff |
+| PATCH | `/api/admin/users/{id}/active` | enable or disable |
+| GET | `/api/admin/audiences` | user, lead and total counts |
+| GET | `/api/admin/tenants` | tenants and whether they use a dedicated database |
+| POST | `/api/admin/media` | multipart `file` + `propertyId` or `projectId` |
+| GET | `/api/admin/leads` | lead inbox |
+| POST | `/api/admin/campaigns` | create campaign (`audience`: users, leads, everyone, custom) |
+| POST | `/api/admin/campaigns/{id}/send` | queue and send to the whole audience |
+| GET | `/api/admin/content/missing?language=ar` | untranslated fields |
+| POST | `/api/admin/content/translations` | upsert translations |
+
+## Media pipeline
+
+Every upload is stored once and processed synchronously:
+
+- Images: EXIF auto-orient, then WebP at 400, 800, 1200, 1600 and 2400 px (no upscaling), plus a 24 px
+  placeholder as a base64 data URI.
+- Video: poster frame at 1 s through the same image pipeline, plus a 720p H.264 rendition. Requires
+  `ffmpeg` on the host (`Media:FFmpegPath`).
+- Storage: `Local` writes to `storage/` and serves it at `/media/{key}`; `S3` works with R2, B2 or S3
+  (`Storage:S3:*`). Uploads never go into `wwwroot`.
+
+## Email
+
+`Email:Provider` is `File` (writes `.eml` files to `outbox/`, used in development) or `Smtp` (MailKit).
+Campaigns are sent by a background worker that resolves the tenant, batches recipients, records one row per
+recipient, honours the suppression list and adds a `List-Unsubscribe` header.
+
+## Deploy to monsterasp.net
+
+1. Set `ASPNETCORE_ENVIRONMENT=Production` in the panel.
+2. Add the environment variables listed above (connection string, JWT key, storage keys, SMTP credentials).
+3. Publish: `dotnet publish -c Release -o ./publish`, upload `publish/`, and point the site to
+   `Enhance.Api.dll` (monsterasp runs ASP.NET Core through its IIS module; a `web.config` with
+   `AspNetCoreModuleV2` is generated by the SDK publish).
+4. Allow the Vercel frontend origin in `Cors:AllowedOrigins`.

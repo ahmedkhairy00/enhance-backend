@@ -1,0 +1,11 @@
+bin/
+obj/
+App_Data/*.db
+App_Data/*.db-*
+storage/
+outbox/
+publish/
+*.user
+.vs/
+.idea/
+.env

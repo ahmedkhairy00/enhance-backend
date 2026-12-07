@@ -1,0 +1,48 @@
+namespace Enhance.Api.Domain;
+
+public class Property : ITenantEntity
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Slug { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public PropertyType Type { get; set; } = PropertyType.Apartment;
+    public ListingStatus Status { get; set; } = ListingStatus.Draft;
+    public decimal Price { get; set; }
+    public string Currency { get; set; } = "EGP";
+    public int Bedrooms { get; set; }
+    public int Bathrooms { get; set; }
+    public double AreaSqm { get; set; }
+    public int? ParkingSpaces { get; set; }
+    public int? Floor { get; set; }
+    public string City { get; set; } = string.Empty;
+    public string District { get; set; } = string.Empty;
+    public string? Address { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public bool IsPublished { get; set; } = true;
+    public bool IsFeatured { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public Guid? ProjectId { get; set; }
+    public Project? Project { get; set; }
+
+    public Guid? AgentId { get; set; }
+    public AppUser? Agent { get; set; }
+
+    public ICollection<PropertyFeature> Features { get; set; } = new List<PropertyFeature>();
+    public ICollection<MediaAsset> Media { get; set; } = new List<MediaAsset>();
+    public ICollection<Lead> Leads { get; set; } = new List<Lead>();
+}
+
+public class PropertyFeature : ITenantEntity
+{
+    public Guid TenantId { get; set; }
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid PropertyId { get; set; }
+    public Property? Property { get; set; }
+    public string Label { get; set; } = string.Empty;
+    public int SortOrder { get; set; }
+}

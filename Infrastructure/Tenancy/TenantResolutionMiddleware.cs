@@ -1,0 +1,72 @@
+using System.Net;
+using Enhance.Api.Domain;
+
+namespace Enhance.Api.Infrastructure.Tenancy;
+
+public sealed class TenantResolutionMiddleware
+{
+    public const string HeaderName = "X-Tenant";
+
+    private readonly RequestDelegate _next;
+    private readonly ILogger<TenantResolutionMiddleware> _log;
+
+    public TenantResolutionMiddleware(RequestDelegate next, ILogger<TenantResolutionMiddleware> log)
+    {
+        _next = next;
+        _log = log;
+    }
+
+    public async Task InvokeAsync(HttpContext context, ITenantContext tenantContext, TenantStore tenants, IConfiguration config)
+    {
+        var candidate = context.Request.Headers[HeaderName].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(candidate)) candidate = ResolveFromHost(context.Request.Host.Host);
+
+        Tenant? tenant = null;
+        if (!string.IsNullOrWhiteSpace(candidate))
+        {
+            tenant = await tenants.FindAsync(candidate, context.RequestAborted);
+            if (tenant is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    type = "https://httpstatuses.io/404",
+                    title = "Unknown tenant",
+                    detail = $"No active tenant matches '{candidate}'.",
+                    status = 404
+                });
+                return;
+            }
+        }
+
+        tenant ??= await tenants.GetDefaultAsync(context.RequestAborted);
+        if (tenant is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                type = "https://httpstatuses.io/503",
+                title = "Tenant not configured",
+                detail = "No active tenant exists and Tenancy:DefaultSlug did not match one.",
+                status = 503
+            });
+            return;
+        }
+
+        tenantContext.Set(tenant);
+        context.Items["tenant"] = tenant.Slug;
+        context.Response.Headers["X-Tenant"] = tenant.Slug;
+
+        _log.LogDebug("Tenant resolved: {Slug} (dedicated db: {Dedicated})", tenant.Slug, tenant.ConnectionString is not null);
+        await _next(context);
+    }
+
+    private static string? ResolveFromHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host) || IPAddress.TryParse(host, out _)) return null;
+        var labels = host.Split('.');
+        if (labels.Length < 3) return null;
+        var first = labels[0].ToLowerInvariant();
+        return first is "www" or "api" or "app" ? null : first;
+    }
+}
