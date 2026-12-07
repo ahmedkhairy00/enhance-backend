@@ -18,7 +18,7 @@ public static class SeedData
         var mediaService = sp.GetRequiredService<MediaService>();
         var images = sp.GetRequiredService<ImagePipeline>();
 
-        foreach (var role in new[] { "Admin", "Editor" })
+        foreach (var role in new[] { "Admin", "Manager", "Sales", "Editor", "Customer" })
         {
             if (!await roles.RoleExistsAsync(role))
                 await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
@@ -32,6 +32,76 @@ public static class SeedData
             await db.SaveChangesAsync(ct);
         }
         tenantContext.Set(tenant);
+
+        // Plans and the tenant subscription. Idempotent, so an existing database picks them up too.
+        if (!await db.Plans.AnyAsync(ct))
+        {
+            var starter = new Plan
+            {
+                Code = "starter", Name = "Starter", SortOrder = 1,
+                Description = "One office getting its catalogue online.",
+                PriceEgp = 2900, PriceUsd = 59, IntervalMonths = 1,
+                MaxProperties = 50, MaxProjects = 5, MaxUsers = 3, MaxStorageMb = 5000, MaxLanguages = 2,
+                AllowsCampaigns = false, AllowsCustomDomain = false,
+                Features = new List<PlanFeature>
+                {
+                    new() { Label = "Public site with your own content", SortOrder = 1 },
+                    new() { Label = "Media pipeline to WebP", SortOrder = 2 },
+                    new() { Label = "Arabic and English", SortOrder = 3 },
+                    new() { Label = "Enquiry inbox", SortOrder = 4 },
+                    new() { Label = "Email campaigns", IsIncluded = false, SortOrder = 5 },
+                    new() { Label = "Custom domain", IsIncluded = false, SortOrder = 6 }
+                }
+            };
+            var growth = new Plan
+            {
+                Code = "growth", Name = "Growth", SortOrder = 2,
+                Description = "A team selling every day, with reporting.",
+                PriceEgp = 7900, PriceUsd = 159, IntervalMonths = 1,
+                MaxProperties = 500, MaxProjects = 40, MaxUsers = 15, MaxStorageMb = 50000, MaxLanguages = 5,
+                AllowsCampaigns = true, AllowsCustomDomain = true,
+                Features = new List<PlanFeature>
+                {
+                    new() { Label = "Everything in Starter", SortOrder = 1 },
+                    new() { Label = "Five languages with RTL", SortOrder = 2 },
+                    new() { Label = "Roles, permissions and reports", SortOrder = 3 },
+                    new() { Label = "Email campaigns with unsubscribe", SortOrder = 4 },
+                    new() { Label = "Custom domain", SortOrder = 5 },
+                    new() { Label = "Dedicated database", IsIncluded = false, SortOrder = 6 }
+                }
+            };
+            var scale = new Plan
+            {
+                Code = "scale", Name = "Scale", SortOrder = 3,
+                Description = "Several branches, heavy media, your own database.",
+                PriceEgp = 19900, PriceUsd = 399, IntervalMonths = 1,
+                MaxProperties = 5000, MaxProjects = 200, MaxUsers = 60, MaxStorageMb = 250000, MaxLanguages = 12,
+                AllowsCampaigns = true, AllowsCustomDomain = true,
+                Features = new List<PlanFeature>
+                {
+                    new() { Label = "Everything in Growth", SortOrder = 1 },
+                    new() { Label = "Dedicated database per tenant", SortOrder = 2 },
+                    new() { Label = "Branch level reporting", SortOrder = 3 },
+                    new() { Label = "Priority support", SortOrder = 4 },
+                    new() { Label = "Onboarding and data import", SortOrder = 5 }
+                }
+            };
+
+            db.Plans.AddRange(starter, growth, scale);
+            db.Subscriptions.Add(new Subscription
+            {
+                TenantId = tenant.Id,
+                Plan = growth,
+                PlanId = growth.Id,
+                Status = SubscriptionStatus.Active,
+                Currency = "EGP",
+                Amount = growth.PriceEgp,
+                StartedAt = DateTimeOffset.UtcNow,
+                CurrentPeriodStart = DateTimeOffset.UtcNow,
+                CurrentPeriodEnd = DateTimeOffset.UtcNow.AddMonths(1)
+            });
+            await db.SaveChangesAsync(ct);
+        }
 
         if (await db.Languages.AnyAsync(ct))
         {
@@ -69,7 +139,27 @@ public static class SeedData
             JobTitle = "Senior property advisor",
             EmailConfirmed = true
         };
-        if ((await users.CreateAsync(agent, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(agent, "Editor");
+        if ((await users.CreateAsync(agent, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(agent, "Sales");
+
+        var manager = new AppUser
+        {
+            UserName = "omar@enhance.local",
+            Email = "omar@enhance.local",
+            FullName = "Omar Fahmy",
+            JobTitle = "Sales manager",
+            EmailConfirmed = true
+        };
+        if ((await users.CreateAsync(manager, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(manager, "Manager");
+
+        var editor = new AppUser
+        {
+            UserName = "mona@enhance.local",
+            Email = "mona@enhance.local",
+            FullName = "Mona Adel",
+            JobTitle = "Content editor",
+            EmailConfirmed = true
+        };
+        if ((await users.CreateAsync(editor, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(editor, "Editor");
 
         var settings = new List<SiteSetting>
         {
@@ -274,6 +364,13 @@ public static class SeedData
         Tr("ar", "project", projectMarina.Id.ToString(), "description", "شاليهات وبنتهاوس على البحر في الساحل الشمالي بشرية خاصة ومارينا.");
         Tr("ar", "project", projectGrove.Id.ToString(), "name", "ذا جروف");
         Tr("ar", "project", projectGrove.Id.ToString(), "description", "ثمانية وعشرين فيلا مستقلة في كومباوند مسور في الشيخ زايد، تم التسليم.");
+
+        foreach (var page in new[] { home, offering })
+        foreach (var section in page.Sections)
+        {
+            var order = 0;
+            foreach (var item in section.Items) item.SortOrder = order++;
+        }
 
         db.Translations.AddRange(translations);
         await db.SaveChangesAsync(ct);

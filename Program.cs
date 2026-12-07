@@ -12,6 +12,9 @@ using Enhance.Api.Features.Leads;
 using Enhance.Api.Features.Media;
 using Enhance.Api.Features.Properties;
 using Enhance.Api.Features.Projects;
+using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Reports;
+using Enhance.Api.Features.Billing;
 using Enhance.Api.Infrastructure;
 using Enhance.Api.Infrastructure.Email;
 using Enhance.Api.Infrastructure.Media;
@@ -89,11 +92,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("Staff", p => p.RequireRole("Admin", "Editor"));
+    options.AddPolicy("Staff", p => p.RequireRole("Admin", "Manager", "Sales", "Editor"));
     options.AddPolicy("Admin", p => p.RequireRole("Admin"));
+    options.AddPolicy("Manager", p => p.RequireRole("Admin", "Manager"));
 });
 
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<Enhance.Api.Infrastructure.Subscriptions.EntitlementService>();
 builder.Services.AddScoped<LanguageCatalog>();
 builder.Services.AddScoped<Enhance.Api.Features.Admin.ITenantInfo, Enhance.Api.Common.TenantInfo>();
 
@@ -108,6 +113,7 @@ builder.Services.AddSingleton<FfmpegRunner>();
 builder.Services.AddScoped<MediaService>();
 builder.Services.AddSingleton<CampaignQueue>();
 builder.Services.AddHostedService<CampaignWorker>();
+builder.Services.AddHostedService<UploadCleanupService>();
 
 builder.Services.AddScoped<IEmailSender>(sp =>
 {
@@ -178,6 +184,10 @@ api.MapLeadEndpoints();
 api.MapContentEndpoints();
 api.MapAdminEndpoints();
 api.MapCampaignEndpoints();
+api.MapPermissionEndpoints();
+api.MapReportEndpoints();
+api.MapBillingEndpoints();
+api.MapChunkedUploadEndpoints();
 
 app.Run();
 

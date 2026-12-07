@@ -36,6 +36,11 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<NavItem> NavItems => Set<NavItem>();
     public DbSet<Language> Languages => Set<Language>();
     public DbSet<Translation> Translations => Set<Translation>();
+    public DbSet<Plan> Plans => Set<Plan>();
+    public DbSet<PlanFeature> PlanFeatures => Set<PlanFeature>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<ComponentPermission> ComponentPermissions => Set<ComponentPermission>();
+    public DbSet<UploadSession> UploadSessions => Set<UploadSession>();
 
     public override int SaveChanges()
     {
@@ -253,6 +258,45 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasOne(x => x.Language).WithMany().HasForeignKey(x => x.LanguageCode).OnDelete(DeleteBehavior.Cascade);
         });
 
+        b.Entity<Plan>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(40).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(80).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.Property(x => x.PriceEgp).HasPrecision(12, 2);
+            e.Property(x => x.PriceUsd).HasPrecision(12, 2);
+            e.HasIndex(x => x.Code).IsUnique();
+        });
+
+        b.Entity<PlanFeature>(e =>
+        {
+            e.Property(x => x.Label).HasMaxLength(120).IsRequired();
+            e.HasOne(x => x.Plan).WithMany(x => x.Features).HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Subscription>(e =>
+        {
+            e.Property(x => x.Amount).HasPrecision(12, 2);
+            e.Property(x => x.Currency).HasMaxLength(3);
+            e.HasOne(x => x.Plan).WithMany(x => x.Subscriptions).HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => x.TenantId);
+        });
+
+        b.Entity<ComponentPermission>(e =>
+        {
+            e.Property(x => x.ComponentKey).HasMaxLength(80).IsRequired();
+            e.Property(x => x.RoleName).HasMaxLength(40);
+            e.HasIndex(x => new { x.ComponentKey, x.RoleName, x.UserId });
+        });
+
+        b.Entity<UploadSession>(e =>
+        {
+            e.Property(x => x.FileName).HasMaxLength(300);
+            e.Property(x => x.ContentType).HasMaxLength(120);
+            e.Property(x => x.Checksum).HasMaxLength(64);
+            e.HasIndex(x => new { x.Status, x.UpdatedAt });
+        });
+
         // Tenant isolation: one filter per tenant-owned table, applied here and nowhere else.
         b.Entity<AppUser>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Property>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
@@ -270,6 +314,9 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<SiteSetting>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<NavItem>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Translation>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Subscription>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<ComponentPermission>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<UploadSession>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
 
         // SQLite has no native DateTimeOffset ordering; store it as a sortable binary value in development.
         if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)

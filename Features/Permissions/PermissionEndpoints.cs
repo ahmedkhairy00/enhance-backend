@@ -1,0 +1,116 @@
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
+
+namespace Enhance.Api.Features.Permissions;
+
+public sealed record ComponentStateDto(string Key, string Label, string Group, string Description, bool Visible, string Source);
+public sealed record MyPermissionsDto(string? Role, IReadOnlyList<ComponentStateDto> Components);
+public sealed record PermissionOverrideDto(Guid Id, string ComponentKey, string? RoleName, Guid? UserId, string? UserEmail, bool IsVisible, DateTimeOffset UpdatedAt);
+public sealed record SetPermissionRequest(string ComponentKey, string? RoleName, Guid? UserId, bool IsVisible);
+
+public static class PermissionEndpoints
+{
+    public static IEndpointRouteBuilder MapPermissionEndpoints(this IEndpointRouteBuilder app)
+    {
+        // Resolution endpoint: the frontend asks once after sign in and hides what comes back false.
+        app.MapGet("/permissions/me", async (ClaimsPrincipal principal, AppDbContext db,
+            UserManager<AppUser> users, CancellationToken ct) =>
+        {
+            var overrides = await db.ComponentPermissions.AsNoTracking().ToListAsync(ct);
+
+            Guid? userId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
+            var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
+
+            var result = ComponentRegistry.All.Select(component =>
+            {
+                var userOverride = userId is null
+                    ? null
+                    : overrides.Where(o => o.UserId == userId && string.Equals(o.ComponentKey, component.Key, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(o => o.UpdatedAt).FirstOrDefault();
+                if (userOverride is not null)
+                    return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description, userOverride.IsVisible, "user");
+
+                var roleOverride = overrides
+                    .Where(o => o.RoleName is not null && roles.Contains(o.RoleName) &&
+                                string.Equals(o.ComponentKey, component.Key, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(o => o.UpdatedAt).FirstOrDefault();
+                if (roleOverride is not null)
+                    return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description, roleOverride.IsVisible, "role");
+
+                return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description, true, "default");
+            }).ToList();
+
+            return Results.Ok(new MyPermissionsDto(roles.FirstOrDefault(), result));
+        })
+        .WithName("GetMyPermissions")
+        .AllowAnonymous();
+
+        var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin");
+
+        admin.MapGet("/", async (AppDbContext db, UserManager<AppUser> users, CancellationToken ct) =>
+        {
+            var overrides = await db.ComponentPermissions.AsNoTracking().OrderBy(o => o.ComponentKey).ToListAsync(ct);
+            var userEmails = await db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Email ?? string.Empty, ct);
+
+            return Results.Ok(new
+            {
+                components = ComponentRegistry.All,
+                overrides = overrides.Select(o => new PermissionOverrideDto(o.Id, o.ComponentKey, o.RoleName, o.UserId,
+                    o.UserId is null ? null : userEmails.GetValueOrDefault(o.UserId.Value), o.IsVisible, o.UpdatedAt)),
+                roles = new[] { "Admin", "Manager", "Sales", "Editor", "Customer" }
+            });
+        })
+        .WithName("ListPermissions");
+
+        admin.MapPut("/", async (SetPermissionRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!ComponentRegistry.Exists(request.ComponentKey))
+                return ApiResults.BadRequest($"Unknown component key '{request.ComponentKey}'.");
+            if (string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is null)
+                return ApiResults.BadRequest("Name a role or a user, not neither.");
+            if (!string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is not null)
+                return ApiResults.BadRequest("Set the permission for a role or a user, not both.");
+
+            var existing = await db.ComponentPermissions.FirstOrDefaultAsync(p =>
+                p.ComponentKey == request.ComponentKey &&
+                p.RoleName == request.RoleName && p.UserId == request.UserId, ct);
+
+            if (existing is null)
+            {
+                existing = new ComponentPermission
+                {
+                    ComponentKey = request.ComponentKey,
+                    RoleName = string.IsNullOrWhiteSpace(request.RoleName) ? null : request.RoleName,
+                    UserId = request.UserId,
+                    IsVisible = request.IsVisible
+                };
+                db.ComponentPermissions.Add(existing);
+            }
+            else
+            {
+                existing.IsVisible = request.IsVisible;
+                existing.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new PermissionOverrideDto(existing.Id, existing.ComponentKey, existing.RoleName, existing.UserId, null, existing.IsVisible, existing.UpdatedAt));
+        })
+        .WithName("SetPermission");
+
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var existing = await db.ComponentPermissions.FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (existing is null) return ApiResults.NotFound("Permission override not found.");
+            db.ComponentPermissions.Remove(existing);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("DeletePermission");
+
+        return app;
+    }
+}

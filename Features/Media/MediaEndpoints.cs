@@ -48,6 +48,17 @@ public static class MediaEndpoints
             var sortOrder = int.TryParse(form["sortOrder"], out var order) ? order : 0;
 
             await using var stream = file.OpenReadStream();
+            if (stream.CanSeek)
+            {
+                var typeError = await FileTypeValidator.ValidateAsync(stream, contentType, ct);
+                if (typeError is not null) return ApiResults.BadRequest(typeError);
+                stream.Position = 0;
+            }
+            else
+            {
+                return ApiResults.BadRequest("The upload stream could not be validated.");
+            }
+
             var asset = await mediaService.UploadAsync(stream, file.FileName, contentType, propertyId, projectId, isCover, ct);
             asset.SortOrder = sortOrder;
             await db.SaveChangesAsync(ct);

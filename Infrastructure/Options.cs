@@ -34,6 +34,8 @@ public sealed class MediaOptions
     public long MaxUploadBytes { get; set; } = 209_715_200;
     public int[] ImageWidths { get; set; } = { 400, 800, 1200, 1600, 2400 };
     public int WebpQuality { get; set; } = 82;
+    public int ChunkSizeBytes { get; set; } = 10 * 1024 * 1024;
+    public string UploadTempPath { get; set; } = "App_Data/uploads";
 }
 
 public sealed class EmailOptions

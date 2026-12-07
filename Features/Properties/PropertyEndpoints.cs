@@ -114,10 +114,14 @@ public static class PropertyEndpoints
             return Results.Ok(new PagedResult<PropertySummaryDto>(items.Select(p => ToSummary(p, loc, storage)).ToList(), currentPage, size, total));
         });
 
-        admin.MapPost("/", async (PropertyUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        admin.MapPost("/", async (PropertyUpsertRequest request, AppDbContext db,
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
         {
             var validation = Validate(request);
             if (validation is not null) return validation;
+
+            var limitReached = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Properties, 1, ct);
+            if (limitReached is not null) return ApiResults.Forbidden(limitReached);
 
             var slug = await Slugger.UniqueAsync(
                 Slugger.Create(string.IsNullOrWhiteSpace(request.Slug) ? request.Title : request.Slug, "property"),

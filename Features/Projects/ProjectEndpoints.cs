@@ -80,10 +80,14 @@ public static class ProjectEndpoints
 
         var admin = app.MapGroup("/admin/projects").WithTags("Admin: Projects").RequireAuthorization("Admin");
 
-        admin.MapPost("/", async (ProjectUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        admin.MapPost("/", async (ProjectUpsertRequest request, AppDbContext db,
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name)) return ApiResults.BadRequest("Name is required.");
             if (string.IsNullOrWhiteSpace(request.City)) return ApiResults.BadRequest("City is required.");
+
+            var limitReached = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Projects, 1, ct);
+            if (limitReached is not null) return ApiResults.Forbidden(limitReached);
 
             var slug = await Slugger.UniqueAsync(
                 Slugger.Create(string.IsNullOrWhiteSpace(request.Slug) ? request.Name : request.Slug, "project"),
