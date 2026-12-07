@@ -1,6 +1,7 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Domain.Validation;
 using Enhance.Api.Infrastructure.Leads;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
@@ -26,9 +27,13 @@ public static class LeadEndpoints
     {
         app.MapPost("/leads", async (LeadRequest request, AppDbContext db, LeadRoutingService routing, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name)) return ApiResults.BadRequest("Name is required.");
-            if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@')) return ApiResults.BadRequest("A valid email is required.");
-            if (request.Message is { Length: > 4000 }) return ApiResults.BadRequest("Message is too long.");
+            var errors = new FieldErrors()
+                .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
+                .Email("email", request.Email)
+                .Phone("phone", request.Phone)
+                .Custom("message", request.Message is { Length: > RuleSet.MessageMax }, $"message must be at most {RuleSet.MessageMax} characters.")
+                .Custom("source", request.Source is { Length: > 60 }, "source must be at most 60 characters.");
+            if (errors.Any) return errors.Problem();
             if (!string.IsNullOrWhiteSpace(request.Company)) return Results.Ok(new { id = Guid.Empty, status = "ignored" });
 
             if (request.PropertyId is not null && !await db.Properties.AnyAsync(p => p.Id == request.PropertyId, ct))

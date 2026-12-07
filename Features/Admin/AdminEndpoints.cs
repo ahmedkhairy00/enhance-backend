@@ -1,6 +1,7 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Domain.Validation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -63,12 +64,14 @@ public static class AdminEndpoints
 
         admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@'))
-                return ApiResults.BadRequest("A valid email is required.");
-            if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 8)
-                return ApiResults.BadRequest("Password must be at least 8 characters.");
             var role = string.IsNullOrWhiteSpace(request.Role) ? "Editor" : request.Role;
-            if (role is not ("Admin" or "Editor")) return ApiResults.BadRequest("Role must be Admin or Editor.");
+            var errors = new FieldErrors()
+                .Email("email", request.Email)
+                .Length("fullName", request.FullName ?? request.Email, RuleSet.NameMin, RuleSet.NameMax)
+                .Length("password", request.Password, RuleSet.PasswordMin, RuleSet.PasswordMax)
+                .In("role", role, RuleSet.Roles)
+                .Custom("jobTitle", request.JobTitle is { Length: > 80 }, "jobTitle must be at most 80 characters.");
+            if (errors.Any) return errors.Problem();
 
             var user = new AppUser
             {

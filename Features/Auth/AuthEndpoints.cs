@@ -3,6 +3,8 @@ using Enhance.Api.Common;
 using Enhance.Api.Domain;
 using Microsoft.AspNetCore.Identity;
 
+using Enhance.Api.Domain.Validation;
+
 namespace Enhance.Api.Features.Auth;
 
 public sealed record LoginRequest(string Email, string Password);
@@ -22,7 +24,7 @@ public static class AuthEndpoints
         group.MapPost("/login", async (LoginRequest request, UserManager<AppUser> users, TokenService tokens) =>
         {
             if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
-                return ApiResults.BadRequest("Email and password are required.");
+                return new FieldErrors().Email("email", request.Email).Required("password", request.Password).Problem();
 
             var user = await users.FindByEmailAsync(request.Email.Trim());
             if (user is null) return ApiResults.Unauthorized();
@@ -57,7 +59,7 @@ public static class AuthEndpoints
             if (user is null) return ApiResults.Unauthorized();
 
             if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
-                return ApiResults.BadRequest("New password must be at least 8 characters.");
+                return new FieldErrors().Length("newPassword", request.NewPassword, RuleSet.PasswordMin, RuleSet.PasswordMax).Problem();
 
             var result = await users.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
             if (!result.Succeeded)

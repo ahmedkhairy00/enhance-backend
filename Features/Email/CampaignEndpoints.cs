@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Domain.Validation;
 using Enhance.Api.Infrastructure.Email;
 using Microsoft.EntityFrameworkCore;
 
@@ -51,13 +52,16 @@ public static class CampaignEndpoints
 
         admin.MapPost("/", async (CreateCampaignRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name)) return ApiResults.BadRequest("Campaign name is required.");
-            if (string.IsNullOrWhiteSpace(request.Subject)) return ApiResults.BadRequest("Subject is required.");
-            if (string.IsNullOrWhiteSpace(request.HtmlBody)) return ApiResults.BadRequest("Body is required.");
+            var errors = new FieldErrors()
+                .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
+                .Length("subject", request.Subject, RuleSet.NameMin, 200)
+                .Required("htmlBody", request.HtmlBody)
+                .In("audience", request.Audience, RuleSet.CampaignAudiences);
+            if (errors.Any) return errors.Problem();
             if (!Enum.TryParse<AudienceKind>(request.Audience, true, out var audience))
-                return ApiResults.BadRequest("Audience must be users, leads, everyone or custom.");
+                return new FieldErrors().In("audience", request.Audience, RuleSet.CampaignAudiences).Problem();
             if (audience == AudienceKind.Custom && string.IsNullOrWhiteSpace(request.CustomRecipients))
-                return ApiResults.BadRequest("customRecipients is required when audience is custom.");
+                return new FieldErrors().Required("customRecipients", request.CustomRecipients).Problem();
 
             var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userId, out var createdBy)) return ApiResults.Unauthorized();

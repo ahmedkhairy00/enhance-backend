@@ -1,6 +1,7 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Domain.Validation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
@@ -68,12 +69,12 @@ public static class PermissionEndpoints
 
         admin.MapPut("/", async (SetPermissionRequest request, AppDbContext db, CancellationToken ct) =>
         {
-            if (!ComponentRegistry.Exists(request.ComponentKey))
-                return ApiResults.BadRequest($"Unknown component key '{request.ComponentKey}'.");
-            if (string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is null)
-                return ApiResults.BadRequest("Name a role or a user, not neither.");
-            if (!string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is not null)
-                return ApiResults.BadRequest("Set the permission for a role or a user, not both.");
+            var errors = new FieldErrors()
+                .Custom("componentKey", !ComponentRegistry.Exists(request.ComponentKey), $"componentKey must be a known component, not '{request.ComponentKey}'.")
+                .Custom("subject", string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is null, "Set the permission for a role or a user.")
+                .Custom("subject", !string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is not null, "Set the permission for a role or a user, not both.")
+                .Custom("roleName", !string.IsNullOrWhiteSpace(request.RoleName) && !RuleSet.Roles.Contains(request.RoleName), $"roleName must be one of: {string.Join(", ", RuleSet.Roles)}.");
+            if (errors.Any) return errors.Problem();
 
             var existing = await db.ComponentPermissions.FirstOrDefaultAsync(p =>
                 p.ComponentKey == request.ComponentKey &&
