@@ -158,6 +158,11 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasIndex(x => x.Email);
             e.HasIndex(x => x.CreatedAt);
             e.HasOne(x => x.Property).WithMany(x => x.Leads).HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
+            e.Property(x => x.RoutingReason).HasMaxLength(200);
+            e.Property(x => x.NextStep).HasMaxLength(300);
+            e.HasIndex(x => new { x.OwnerId, x.Status });
+            e.HasIndex(x => x.NextStepDueAt);
         });
 
         b.Entity<EmailCampaign>(e =>

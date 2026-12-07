@@ -114,6 +114,8 @@ builder.Services.AddScoped<MediaService>();
 builder.Services.AddSingleton<CampaignQueue>();
 builder.Services.AddHostedService<CampaignWorker>();
 builder.Services.AddHostedService<UploadCleanupService>();
+builder.Services.AddScoped<Enhance.Api.Infrastructure.Leads.LeadRoutingService>();
+builder.Services.AddHostedService<Enhance.Api.Infrastructure.Leads.LeadFollowUpWorker>();
 
 builder.Services.AddScoped<IEmailSender>(sp =>
 {

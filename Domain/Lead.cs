@@ -15,4 +15,15 @@ public class Lead : ITenantEntity
 
     public Guid? PropertyId { get; set; }
     public Property? Property { get; set; }
+
+    // Routing: who owns the enquiry and what happens next.
+    public Guid? OwnerId { get; set; }
+    public AppUser? Owner { get; set; }
+    public DateTimeOffset? AssignedAt { get; set; }
+    public string? RoutingReason { get; set; }
+    public string? NextStep { get; set; }
+    public DateTimeOffset? NextStepDueAt { get; set; }
+    public DateTimeOffset? LastFollowUpAt { get; set; }
+    public int FollowUpCount { get; set; }
+    public DateTimeOffset? ClosedAt { get; set; }
 }

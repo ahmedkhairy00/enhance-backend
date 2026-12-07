@@ -1,6 +1,7 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Infrastructure.Leads;
 using Microsoft.EntityFrameworkCore;
 
 namespace Enhance.Api.Features.Leads;
@@ -8,15 +9,21 @@ namespace Enhance.Api.Features.Leads;
 public sealed record LeadRequest(string Name, string Email, string? Phone, string? Message, Guid? PropertyId, string? Source, string? Company);
 
 public sealed record LeadDto(Guid Id, string Name, string Email, string? Phone, string? Message, string Status,
-    string? Source, Guid? PropertyId, string? PropertyTitle, DateTimeOffset CreatedAt);
+    string? Source, Guid? PropertyId, string? PropertyTitle, DateTimeOffset CreatedAt,
+    Guid? OwnerId, string? OwnerName, string? NextStep, DateTimeOffset? NextStepDueAt, string? RoutingReason,
+    int FollowUpCount, bool IsOverdue);
 
 public sealed record LeadStatusRequest(string Status);
+public sealed record AssignLeadRequest(Guid OwnerId);
+public sealed record NextStepRequest(string NextStep, DateTimeOffset? DueAt);
+public sealed record RoutingRowDto(Guid OwnerId, string Name, string Email, int OpenLeads, int Overdue, int ClosedThisMonth, DateTimeOffset? LastAssignedAt);
+public sealed record RoutingDto(int Unassigned, int Overdue, IReadOnlyList<RoutingRowDto> Team);
 
 public static class LeadEndpoints
 {
     public static IEndpointRouteBuilder MapLeadEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/leads", async (LeadRequest request, AppDbContext db, CancellationToken ct) =>
+        app.MapPost("/leads", async (LeadRequest request, AppDbContext db, LeadRoutingService routing, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Name)) return ApiResults.BadRequest("Name is required.");
             if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@')) return ApiResults.BadRequest("A valid email is required.");
@@ -36,8 +43,25 @@ public static class LeadEndpoints
                 PropertyId = request.PropertyId
             };
             db.Leads.Add(lead);
+
+            var owner = await routing.AssignAsync(lead, ct);
             await db.SaveChangesAsync(ct);
-            return Results.Created($"/api/admin/leads/{lead.Id}", new { lead.Id, status = lead.Status.ToString().ToLowerInvariant() });
+
+            if (owner is not null)
+            {
+                var propertyTitle = request.PropertyId is null ? null :
+                    await db.Properties.Where(p => p.Id == request.PropertyId).Select(p => p.Title).FirstOrDefaultAsync(ct);
+                await routing.NotifyOwnerAsync(lead, owner, propertyTitle, "Enhance", ct);
+            }
+
+            return Results.Created($"/api/admin/leads/{lead.Id}", new
+            {
+                lead.Id,
+                status = lead.Status.ToString().ToLowerInvariant(),
+                owner = owner?.FullName,
+                nextStep = lead.NextStep,
+                nextStepDueAt = lead.NextStepDueAt
+            });
         })
         .WithTags("Leads")
         .WithName("CreateLead")
@@ -47,15 +71,18 @@ public static class LeadEndpoints
 
         admin.MapGet("/", async (AppDbContext db, CancellationToken ct, string? status = null, int page = 1, int pageSize = 25) =>
         {
-            var query = db.Leads.AsNoTracking().Include(l => l.Property).AsQueryable();
+            var query = db.Leads.AsNoTracking().Include(l => l.Property).Include(l => l.Owner).AsQueryable();
             if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<LeadStatus>(status, true, out var parsed))
                 query = query.Where(l => l.Status == parsed);
 
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
             var total = await query.CountAsync(ct);
             var items = await query.OrderByDescending(l => l.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
+            var now = DateTimeOffset.UtcNow;
             var mapped = items.Select(l => new LeadDto(l.Id, l.Name, l.Email, l.Phone, l.Message,
-                l.Status.ToString().ToLowerInvariant(), l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt)).ToList();
+                l.Status.ToString().ToLowerInvariant(), l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt,
+                l.OwnerId, l.Owner?.FullName, l.NextStep, l.NextStepDueAt, l.RoutingReason, l.FollowUpCount,
+                l.NextStepDueAt is not null && l.NextStepDueAt <= now && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam)).ToList();
             return Results.Ok(new PagedResult<LeadDto>(mapped, currentPage, size, total));
         });
 
@@ -67,9 +94,69 @@ public static class LeadEndpoints
                 return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
             lead.Status = parsed;
             if (parsed == LeadStatus.Contacted && lead.ContactedAt is null) lead.ContactedAt = DateTimeOffset.UtcNow;
+            if (parsed == LeadStatus.Closed) lead.ClosedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
+
+        admin.MapGet("/routing", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var leads = await db.Leads.AsNoTracking().Include(l => l.Owner).ToListAsync(ct);
+            var users = await db.Users.AsNoTracking().ToListAsync(ct);
+            var salesIds = await (
+                from userRole in db.UserRoles
+                join role in db.Roles on userRole.RoleId equals role.Id
+                where role.Name == "Sales" || role.Name == "Manager"
+                select userRole.UserId).ToListAsync(ct);
+
+            var team = users.Where(u => salesIds.Contains(u.Id)).Select(u =>
+            {
+                var mine = leads.Where(l => l.OwnerId == u.Id).ToList();
+                var open = mine.Where(l => l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam).ToList();
+                return new RoutingRowDto(u.Id, u.FullName, u.Email ?? string.Empty, open.Count,
+                    open.Count(l => l.NextStepDueAt is not null && l.NextStepDueAt <= now),
+                    mine.Count(l => l.Status == LeadStatus.Closed && l.ClosedAt >= now.AddDays(-30)),
+                    mine.OrderByDescending(l => l.AssignedAt).Select(l => l.AssignedAt).FirstOrDefault());
+            }).OrderByDescending(r => r.OpenLeads).ToList();
+
+            return Results.Ok(new RoutingDto(
+                leads.Count(l => l.OwnerId == null),
+                leads.Count(l => l.OwnerId != null && l.NextStepDueAt != null && l.NextStepDueAt <= now &&
+                                 l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam),
+                team));
+        })
+        .WithName("GetLeadRouting");
+
+        admin.MapPut("/{id:guid}/owner", async (Guid id, AssignLeadRequest request, AppDbContext db,
+            LeadRoutingService routing, CancellationToken ct) =>
+        {
+            var lead = await db.Leads.Include(l => l.Property).FirstOrDefaultAsync(l => l.Id == id, ct);
+            if (lead is null) return ApiResults.NotFound("Lead not found.");
+            var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
+            if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+
+            lead.OwnerId = owner.Id;
+            lead.AssignedAt = DateTimeOffset.UtcNow;
+            lead.RoutingReason = "Reassigned by hand";
+            lead.NextStep ??= "Call the customer and confirm what they are looking for.";
+            lead.NextStepDueAt ??= DateTimeOffset.UtcNow.AddDays(1);
+            await db.SaveChangesAsync(ct);
+            await routing.NotifyOwnerAsync(lead, owner, lead.Property?.Title, "Enhance", ct);
+            return Results.NoContent();
+        })
+        .WithName("AssignLead");
+
+        admin.MapPut("/{id:guid}/next-step", async (Guid id, NextStepRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct);
+            if (lead is null) return ApiResults.NotFound("Lead not found.");
+            lead.NextStep = request.NextStep?.Trim();
+            lead.NextStepDueAt = request.DueAt;
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("SetLeadNextStep");
 
         return app;
     }
