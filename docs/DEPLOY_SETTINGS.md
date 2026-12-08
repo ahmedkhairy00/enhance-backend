@@ -8,6 +8,43 @@ first start. Secrets are never written here: they live in the vault and are set 
 1. Applies the SQL Server migrations in `Data/Migrations`.
 2. Applies `Data/SchemaPatches` (additive columns, no-op when they are already there).
 3. Seeds demo data **only** when `Seed:Enabled` is true. Production sets it to `false`.
+4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is the default. It does not depend on
+   `Seed:Enabled`: the demonstration is published on a site whose ordinary seeding stays off.
+
+### The two switches
+
+They are separate on purpose, and neither one implies the other. `Seed__DemoTenants` defaults to **on**, so a start
+that sets nothing produces the four demo workspaces.
+
+| | `Seed__Enabled` off (how production is configured today) | `Seed__Enabled` on |
+| --- | --- | --- |
+| **`Seed__DemoTenants` on (default)** | The four demo workspaces and nothing else: two real-estate companies in Egypt, two in the United Arab Emirates, each with an admin, two brokers and a sales manager, a project, five properties and their Arabic translations. | The owner's workspace exactly as before, plus the four demo workspaces. |
+| **`Seed__DemoTenants` off** | Nothing is seeded. | The owner's workspace only, exactly as it was before the demo workspaces existed. |
+
+What a bare production start does, stated plainly: `Seed__Enabled` is `false` in `appsettings.Production.json` and
+`Seed__DemoTenants` is unset, so it creates the four demo workspaces. On a database that already holds the owner's
+workspace, that means the deploy adds four workspaces next to it. The owner's workspace is never renamed, given a
+demo user, or otherwise touched: the seeder only creates slugs that are not in the database yet.
+
+Each demo workspace is created once. Where one already exists the seeder logs that and moves on, so a restart costs
+nothing and creates no duplicate.
+
+### Finding and removing the demo workspaces
+
+The marker is the slug prefix. Every demo workspace's slug starts with `demo-`, and every demo user's address ends in
+`@demo-<company>.example`:
+
+```sql
+SELECT Id, Slug, Name FROM Tenants WHERE Slug LIKE 'demo-%';
+```
+
+Every row a workspace owns carries its tenant key, so one predicate reaches all of it. Hard-deleting by hand has to
+follow the foreign keys, in this order, all with `WHERE TenantId IN (SELECT Id FROM Tenants WHERE Slug LIKE 'demo-%')`:
+`EmailRecipients` (through its campaign), `EmailCampaigns`, `EmailSuppressions`, `Viewings`, `Leads`,
+`MediaVariants` (through its asset), `MediaAssets`, `PropertyFeatures`, `Properties`, `Projects`, `Translations`,
+`SectionItems`, `SiteSections`, `SitePages`, `SiteSettings`, `NavItems`, `ComponentPermissions`, `UploadSessions`,
+`Subscriptions`, then `AspNetUserRoles`, `AspNetUserClaims`, `AspNetUserLogins` and `AspNetUserTokens` for the demo
+users, `AspNetUsers`, and last the four `Tenants` rows.
 
 Consequence worth knowing: the schema work happens before the server starts listening. A wrong connection string
 therefore means the site does not start at all (IIS shows a 500.30 style error), not a failing request later. That is
@@ -33,6 +70,7 @@ sections.
 | `Media__WorkspaceQuotaBytes` | `3221225472` (3 GB) while storage is local; `8589934592` once media lives in R2 |
 | `Swagger__Enabled` | `false` |
 | `Seed__Enabled` | `false` |
+| `Seed__DemoTenants` | unset; the default is `true` |
 | `Cors__AllowedOrigins__0` | the Vercel site origin, exactly as the browser sends it |
 | `Email__Provider` | `File` until SMTP credentials exist, then `Smtp` |
 | `Email__PublicWebUrl` / `Email__PublicApiUrl` | the Vercel site URL and the site's own URL |
@@ -86,6 +124,9 @@ until they are deleted by hand.
 6. **Never turn `Seed__Enabled` on in production.** It creates the demo tenant with `admin@enhance.local`, three more
    demo logins whose password is in this repository, and sample properties: exactly what must not exist on a real site.
    The plans a workspace needs are reference data and are created on every start without seeding.
+7. `Seed__DemoTenants` is a different switch with a different job: it adds four demonstration workspaces and their
+   logins, and touches nothing else. Turning it on in production is a decision to publish those four companies, not a
+   step in setting the site up.
 
 ## Still missing before this is a real site
 

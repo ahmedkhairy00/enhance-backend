@@ -39,5 +39,19 @@ public static class DatabaseInitializer
         {
             logger.LogInformation("Seeding is disabled for this environment");
         }
+
+        // The four demo workspaces have a switch of their own. It defaults to on, so a production start creates them
+        // alongside the owner's workspace without anybody setting anything, and it can be turned off on its own when
+        // the demonstration is no longer wanted. Ordinary seeding cannot produce them, and this never touches the
+        // workspace the owner already has.
+        var demoTenants = config.GetValue<bool?>(DemoTenantSeed.ConfigKey) ?? true;
+        if (demoTenants)
+        {
+            await DemoTenantSeed.SeedAsync(services, logger, ct);
+        }
+        else
+        {
+            logger.LogInformation("Demo workspaces are disabled");
+        }
     }
 }
