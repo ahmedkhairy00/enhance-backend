@@ -127,7 +127,17 @@ public static class SeedData
             JobTitle = "Managing director",
             EmailConfirmed = true
         };
-        var created = await users.CreateAsync(admin, config["Seed:AdminPassword"] ?? "Enhance2026!");
+        // Outside development the admin password must be supplied. A literal fallback would hand anyone
+        // who turns seeding on a working admin account with a password that is in the repository.
+        var adminPassword = config["Seed:AdminPassword"];
+        if (string.IsNullOrWhiteSpace(adminPassword))
+        {
+            if (!sp.GetRequiredService<IHostEnvironment>().IsDevelopment())
+                throw new InvalidOperationException("Seed:AdminPassword must be set before seeding outside Development.");
+            adminPassword = "Enhance2026!";
+        }
+
+        var created = await users.CreateAsync(admin, adminPassword);
         if (created.Succeeded) await users.AddToRoleAsync(admin, "Admin");
         else logger.LogWarning("Admin seed failed: {Errors}", string.Join("; ", created.Errors.Select(e => e.Description)));
 
