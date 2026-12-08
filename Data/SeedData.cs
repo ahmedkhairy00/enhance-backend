@@ -256,15 +256,15 @@ public static class SeedData
 
         foreach (var setting in settings.Where(s => s.Key is "brand.tagline" or "contact.address" or "contact.hours"))
         {
-            if (setting.Key == "brand.tagline") Tr("ar", "setting", setting.Key, "value", "عقارات فاخرة، بتعامل محترم");
+            if (setting.Key == "brand.tagline") Tr("ar", "setting", setting.Key, "value", "عقارات فاخرة، تُدار كما ينبغي");
             if (setting.Key == "contact.address") Tr("ar", "setting", setting.Key, "value", "القاهرة الجديدة، القاهرة، مصر");
-            if (setting.Key == "contact.hours") Tr("ar", "setting", setting.Key, "value", "الأحد إلى الخميس، ١٠ ص إلى ٧ م");
+            if (setting.Key == "contact.hours") Tr("ar", "setting", setting.Key, "value", "الأحد إلى الخميس، 10 ص إلى 7 م");
             if (setting.Key == "brand.tagline") Tr("es", "setting", setting.Key, "value", "Propiedades de lujo, bien gestionadas");
             if (setting.Key == "brand.tagline") Tr("de", "setting", setting.Key, "value", "Luxusimmobilien, richtig verwaltet");
             if (setting.Key == "brand.tagline") Tr("fr", "setting", setting.Key, "value", "Immobilier de luxe, bien géré");
         }
 
-        var navArabic = new[] { "الرئيسية", "العقارات", "المشاريع", "إحنا بنقدم إيه", "اتصل بنا" };
+        var navArabic = new[] { "الرئيسية", "العقارات", "المشاريع", "ما نقدمه", "تواصل معنا" };
         var navSpanish = new[] { "Inicio", "Propiedades", "Proyectos", "Qué ofrecemos", "Contacto" };
         var navGerman = new[] { "Start", "Immobilien", "Projekte", "Was wir bieten", "Kontakt" };
         var navFrench = new[] { "Accueil", "Biens", "Projets", "Ce que nous offrons", "Contact" };
@@ -278,43 +278,43 @@ public static class SeedData
 
         Tr("ar", "page", home.Id.ToString(), "title", "إنهانس - عقارات فاخرة");
         Tr("ar", "page", home.Id.ToString(), "metaDescription", "فيلات وبنتهاوس وشقق مختارة في مصر، بصور تليق بالعقار.");
-        Tr("ar", "page", offering.Id.ToString(), "title", "إحنا بنقدم إيه");
-        Tr("ar", "page", offering.Id.ToString(), "metaDescription", "المنتج اللي ورا الموقع: كتالوج عقارات، خط معالجة صور، لوحة تحكم، وخمس لغات.");
+        Tr("ar", "page", offering.Id.ToString(), "title", "ما نقدمه");
+        Tr("ar", "page", offering.Id.ToString(), "metaDescription", "المنتج الذي يقف خلف الموقع: كتالوج عقارات، وخط معالجة صور، ولوحة تحكم، وخمس لغات.");
 
         Tr("ar", "section", hero.Id.ToString(), "eyebrow", "عقارات فاخرة");
-        Tr("ar", "section", hero.Id.ToString(), "title", "اختار بيت يشبه طريقة عيشك");
-        Tr("ar", "section", hero.Id.ToString(), "subtitle", "كتالوج مختار من الفيلات والبنتهاوس والشقق، بأسعار متأكد منها وصور تقدر تثق فيها.");
-        Tr("ar", "section", hero.Id.ToString(), "actionLabel", "اتفرج على العقارات");
+        Tr("ar", "section", hero.Id.ToString(), "title", "اختر منزلًا يشبه طريقة حياتك");
+        Tr("ar", "section", hero.Id.ToString(), "subtitle", "كتالوج مختار من الفيلات والبنتهاوس والشقق، بأسعار موثقة وصور يمكنك الوثوق بها.");
+        Tr("ar", "section", hero.Id.ToString(), "actionLabel", "تصفّح العقارات");
         Tr("ar", "section", featured.Id.ToString(), "eyebrow", "مختار بعناية");
         Tr("ar", "section", featured.Id.ToString(), "title", "عقارات مميزة");
         Tr("ar", "section", featured.Id.ToString(), "subtitle", "اختيار الأسبوع من الكتالوج.");
         Tr("ar", "section", featured.Id.ToString(), "actionLabel", "كل العقارات");
         Tr("ar", "section", projectsSection.Id.ToString(), "eyebrow", "مشاريع");
-        Tr("ar", "section", projectsSection.Id.ToString(), "title", "مشاريع بنمثلها");
-        Tr("ar", "section", projectsSection.Id.ToString(), "subtitle", "مشاريع جديدة بمتاحيتها وتاريخ التسليم.");
+        Tr("ar", "section", projectsSection.Id.ToString(), "title", "مشاريع نمثلها");
+        Tr("ar", "section", projectsSection.Id.ToString(), "subtitle", "مشاريع جديدة بالمتاح ومواعيد التسليم.");
         Tr("ar", "section", projectsSection.Id.ToString(), "actionLabel", "كل المشاريع");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "eyebrow", "إحنا بنقدم إيه");
+        Tr("ar", "section", offeringTeaser.Id.ToString(), "eyebrow", "ما نقدمه");
         Tr("ar", "section", offeringTeaser.Id.ToString(), "title", "منصة واحدة للعقار والصور والعملاء");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "subtitle", "نفس التطبيق بيشغل الموقع ولوحة التحكم وخط الصور. مفيش حاجة مكتوبة مرتين، ومفيش حاجة متحجرة في الصفحة.");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "actionLabel", "إزاي بيشتغل");
-        Tr("ar", "section", stats.Id.ToString(), "title", "الكتالوج النهاردة");
+        Tr("ar", "section", offeringTeaser.Id.ToString(), "subtitle", "التطبيق نفسه يشغّل الموقع ولوحة التحكم وخط الصور. لا شيء يُكتب مرتين، ولا شيء ثابت في الصفحة.");
+        Tr("ar", "section", offeringTeaser.Id.ToString(), "actionLabel", "كيف يعمل");
+        Tr("ar", "section", stats.Id.ToString(), "title", "الكتالوج الآن");
         Tr("ar", "section", testimonials.Id.ToString(), "eyebrow", "عملاء");
-        Tr("ar", "section", testimonials.Id.ToString(), "title", "العملاء بيقولوا إيه");
-        Tr("ar", "section", cta.Id.ToString(), "title", "قوللنا بتدور على إيه");
-        Tr("ar", "section", cta.Id.ToString(), "subtitle", "ابعت الطلب ومستشار يرد عليك في يوم عمل.");
-        Tr("ar", "section", cta.Id.ToString(), "actionLabel", "اتكلم مع مستشار");
-        Tr("ar", "section", contact.Id.ToString(), "eyebrow", "اتصل بنا");
-        Tr("ar", "section", contact.Id.ToString(), "title", "ابدأ الكلام");
-        Tr("ar", "section", contact.Id.ToString(), "subtitle", "سيب بياناتك وإحنا نكلمك.");
+        Tr("ar", "section", testimonials.Id.ToString(), "title", "ماذا يقول العملاء");
+        Tr("ar", "section", cta.Id.ToString(), "title", "أخبرنا بما تبحث عنه");
+        Tr("ar", "section", cta.Id.ToString(), "subtitle", "أرسل طلبك وسيرد عليك مستشار خلال يوم عمل.");
+        Tr("ar", "section", cta.Id.ToString(), "actionLabel", "تحدّث إلى مستشار");
+        Tr("ar", "section", contact.Id.ToString(), "eyebrow", "تواصل");
+        Tr("ar", "section", contact.Id.ToString(), "title", "ابدأ الحديث");
+        Tr("ar", "section", contact.Id.ToString(), "subtitle", "اترك بياناتك وسنتصل بك.");
         Tr("ar", "section", offIntro.Id.ToString(), "eyebrow", "المنتج");
-        Tr("ar", "section", offIntro.Id.ToString(), "title", "الموقع اللي قدامك هو المنتج");
-        Tr("ar", "section", offIntro.Id.ToString(), "subtitle", "إنهانس منصة عقارات: كتالوج عام، خط معالجة صور، لوحة تحكم، وطبقة ترجمة، في تطبيق واحد.");
-        Tr("ar", "section", problem.Id.ToString(), "title", "مواقع العقارات بروشور بيقدم");
-        Tr("ar", "section", problem.Id.ToString(), "body", "العقارات في شيت إكسل، الصور تترفع بإيد، النسخة العربية نسخة من الإنجليزية، والطلب بيروح على إيميل محدش مسؤوله. وأي تغيير محتاج مبرمج.");
-        Tr("ar", "section", solution.Id.ToString(), "title", "إحنا بنينا إيه");
-        Tr("ar", "section", solution.Id.ToString(), "body", "العقارات والمشاريع كيانات حقيقية بعلاقات. الصور بتتعالج مرة واحدة لخمس مقاسات وتتخدم من تخزين خارجي. المحتوى والترجمات في الداتابيز، فالموقع بيتغير من غير نشر. واللوحة شايفة كل حاجة وبتبعت إيميل لكل الجمهور بضغطة.");
-        Tr("ar", "section", offerItems.Id.ToString(), "title", "أربع حاجات شغالة من الأول للآخر");
-        Tr("ar", "section", howItWorks.Id.ToString(), "title", "اللي بيشغلها");
+        Tr("ar", "section", offIntro.Id.ToString(), "title", "الموقع الذي أمامك هو المنتج");
+        Tr("ar", "section", offIntro.Id.ToString(), "subtitle", "إنهانس منصة عقارات: كتالوج عام، وخط معالجة صور، ولوحة تحكم، وطبقة ترجمة، في تطبيق واحد.");
+        Tr("ar", "section", problem.Id.ToString(), "title", "مواقع العقارات كتيّبات دعائية تصبح قديمة");
+        Tr("ar", "section", problem.Id.ToString(), "body", "العقارات في جدول إكسل، والصور تُرفع يدويًا، والنسخة العربية نسخة من الإنجليزية، والاستفسار يذهب إلى بريد لا يملكه أحد. وأي تغيير يحتاج مبرمجًا.");
+        Tr("ar", "section", solution.Id.ToString(), "title", "ما الذي بنيناه");
+        Tr("ar", "section", solution.Id.ToString(), "body", "العقارات والمشاريع كيانات حقيقية بعلاقات. تُعالَج الصور مرة واحدة بخمسة مقاسات وتُقدَّم من تخزين خارجي. المحتوى والترجمات في قاعدة البيانات، فيتغيّر الموقع دون نشر. ولوحة التحكم ترى كل شيء وترسل رسالة إلى الجمهور كله بضغطة واحدة.");
+        Tr("ar", "section", offerItems.Id.ToString(), "title", "أربعة عناصر تعمل من البداية إلى النهاية");
+        Tr("ar", "section", howItWorks.Id.ToString(), "title", "ما الذي يشغّلها");
 
         for (var i = 0; i < properties.Count; i++)
         {
@@ -324,11 +324,11 @@ public static class SeedData
             Tr("ar", "property", p.Id.ToString(), "description", descAr);
         }
         Tr("ar", "project", projectAurora.Id.ToString(), "name", "أورورا ريزيدنسز");
-        Tr("ar", "project", projectAurora.Id.ToString(), "description", "تسعون شقة ودوبلكس حوالين حديقة مركزية في القاهرة الجديدة، بتسليم على مراحل.");
+        Tr("ar", "project", projectAurora.Id.ToString(), "description", "تسعون شقة ودوبلكس حول حديقة مركزية في القاهرة الجديدة، بتسليم على مراحل.");
         Tr("ar", "project", projectMarina.Id.ToString(), "name", "مارينا هايتس");
-        Tr("ar", "project", projectMarina.Id.ToString(), "description", "شاليهات وبنتهاوس على البحر في الساحل الشمالي بشرية خاصة ومارينا.");
+        Tr("ar", "project", projectMarina.Id.ToString(), "description", "شاليهات وبنتهاوس على البحر في الساحل الشمالي بشاطئ خاص ومارينا.");
         Tr("ar", "project", projectGrove.Id.ToString(), "name", "ذا جروف");
-        Tr("ar", "project", projectGrove.Id.ToString(), "description", "ثمانية وعشرين فيلا مستقلة في كومباوند مسور في الشيخ زايد، تم التسليم.");
+        Tr("ar", "project", projectGrove.Id.ToString(), "description", "ثمانية وعشرون فيلا مستقلة في كومباوند مسور في الشيخ زايد، تم التسليم.");
 
         foreach (var page in new[] { home, offering })
         foreach (var section in page.Sections)
@@ -465,13 +465,13 @@ public static class SeedData
 
     private static (string Title, string Description) PropertyArabic(int index) => index switch
     {
-        0 => ("فيلا بالم هيلز", "فيلا خمس غرف بحمام سباحة خاص وحديقة منسقة وروف، على عشر دقايق من بوابة الشيخ زايد."),
-        1 => ("بنتهاوس بفيو النيل", "بنتهاوس بدور كامل بتراس ستين متر على النيل، في مبنى ٢٠١٩ بأسانسيرين وبواب."),
-        2 => ("تاون هاوس ميفيدا", "تاون هاوس أربع غرف بحديقة خاصة وجراج مغطى وعضوية الكلوب."),
-        3 => ("دوبلكس هايد بارك", "دوبلكس تلات غرف بصالة بارتفاع دورين ومدخل خاص، جاهز للسكن."),
-        4 => ("شاليه هاسيندا باي", "شاليه تلات غرف على دقيقتين من البحر، مفروش ومعاه عقد إدارة."),
-        5 => ("دور مكتبي داون تاون", "دور مكتبي ٢١٠ متر في داون تاون العاصمة الإدارية، متشطب ومتاح فوراً."),
-        6 => ("شقة ووتر واي", "شقة تلات غرف على كورنيش الووتر واي، بحمام سباحة وصالة جيم مشتركة."),
-        _ => ("فيلا زايد ريجنسي", "فيلا أربع غرف على ناصية بحديقة من تلات جهات وغرفة خدم منفصلة.")
+        0 => ("فيلا بالم هيلز", "فيلا بخمس غرف مع مسبح خاص وحديقة منسقة وسطح، على عشر دقائق من بوابة الشيخ زايد."),
+        1 => ("بنتهاوس بإطلالة على النيل", "بنتهاوس بدور كامل بتراس مساحته ستون مترًا على النيل، في مبنى 2019 بمصعدين وبوابة."),
+        2 => ("تاون هاوس ميفيدا", "تاون هاوس بأربع غرف مع حديقة خاصة وجراج مغطى وعضوية النادي."),
+        3 => ("دوبلكس هايد بارك", "دوبلكس بثلاث غرف بصالة بارتفاع طابقين ومدخل خاص، جاهز للسكن."),
+        4 => ("شاليه هاسيندا باي", "شاليه بثلاث غرف على دقيقتين من البحر، مفروش مع عقد إدارة."),
+        5 => ("دور مكتبي داون تاون", "دور مكتبي بمساحة 210 متر في وسط العاصمة الإدارية، جاهز ومتاح فورًا."),
+        6 => ("شقة ووتر واي", "شقة بثلاث غرف على كورنيش ووتر واي، مع مسبح وصالة رياضية مشتركة."),
+        _ => ("فيلا زايد ريجنسي", "فيلا بأربع غرف على ناصية بحديقة من ثلاث جهات وغرفة خدم منفصلة.")
     };
 }
