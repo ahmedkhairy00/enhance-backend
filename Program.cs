@@ -99,6 +99,8 @@ builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("Staff", p => p.RequireRole("Admin", "Manager", "Sales", "Editor"));
     options.AddPolicy("Admin", p => p.RequireRole("Admin"));
+    // The operator's own account. Everything a workspace admin can do, plus the view across workspaces.
+    options.AddPolicy("PlatformOwner", p => p.RequireRole("PlatformOwner"));
     options.AddPolicy("Manager", p => p.RequireRole("Admin", "Manager"));
 });
 
