@@ -188,6 +188,7 @@ api.MapGet("/health", () => Results.Ok(new
 }));
 
 api.MapAuthEndpoints();
+api.MapSignupEndpoints();
 api.MapPropertyEndpoints();
 api.MapProjectEndpoints();
 api.MapMediaEndpoints();
