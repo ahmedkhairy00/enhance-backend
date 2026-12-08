@@ -1,6 +1,6 @@
 namespace Enhance.Api.Domain;
 
-public class Lead : ITenantEntity
+public class Lead : ITenantEntity, ISoftDeletable
 {
     public Guid TenantId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -32,4 +32,9 @@ public class Lead : ITenantEntity
     public DateTimeOffset? LastFollowUpAt { get; set; }
     public int FollowUpCount { get; set; }
     public DateTimeOffset? ClosedAt { get; set; }
+
+    // Soft delete: the row stays, the filter hides it, and the admin can put it back.
+    public DateTimeOffset? DeletedAt { get; set; }
+    public Guid? DeletedByUserId { get; set; }
+    public string? DeletedReason { get; set; }
 }

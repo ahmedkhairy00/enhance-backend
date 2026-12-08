@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
@@ -151,11 +152,18 @@ public static class ProjectEndpoints
             return Results.NoContent();
         });
 
-        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        // A project carries commercial history: its units, its enquiries, what the buyer was told. Deleting it
+        // hides it and frees the slug, and the admin deleted-records screen can put it back.
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var project = await db.Projects.FindAsync(new object?[] { id }, ct);
             if (project is null) return ApiResults.NotFound("Project not found.");
-            db.Projects.Remove(project);
+
+            var units = await db.Properties.CountAsync(p => p.ProjectId == id, ct);
+            project.IsPublished = false;
+            project.Slug = SoftDelete.FreedSlug(project.Slug, project.Id);
+            project.MarkDeleted(Actor(user), units > 0 ? $"Project deleted; {units} unit(s) kept under it." : null);
+            project.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -183,4 +191,7 @@ public static class ProjectEndpoints
             p.City, p.District, p.Status.ToString().ToLowerInvariant(), p.CompletionDate, p.IsFeatured,
             cover is null ? null : storage.PublicUrl(cover.StorageKey), cover?.Lqip, p.Properties.Count);
     }
+
+    private static Guid? Actor(ClaimsPrincipal user) =>
+        Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }

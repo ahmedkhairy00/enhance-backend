@@ -319,14 +319,15 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasIndex(x => new { x.Status, x.UpdatedAt });
         });
 
-        // Tenant isolation: one filter per tenant-owned table, applied here and nowhere else.
-        b.Entity<AppUser>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Property>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        // Tenant isolation and soft delete: one filter per table, applied here and nowhere else. A marked row is
+        // invisible to every query in the application; only IgnoreQueryFilters in the admin restore path sees it.
+        b.Entity<AppUser>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<Property>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<PropertyFeature>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Project>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Project>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<MediaAsset>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<MediaVariant>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Lead>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Lead>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<EmailCampaign>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<EmailRecipient>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<EmailSuppression>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
