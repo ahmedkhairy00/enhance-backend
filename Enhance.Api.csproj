@@ -7,6 +7,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The demo catalogue seeds real photographs through the same media pipeline as an upload, so a fresh
+         workspace shows a furnished landing page instead of synthetic gradients. -->
+    <EmbeddedResource Include="Assets/seed/*.jpg" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="AWSSDK.S3" Version="4.1.4" />
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
     <PackageReference Include="MailKit" Version="5.0.0" />

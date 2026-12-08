@@ -13,3 +13,6 @@ App_Data/uploads/
 appsettings.*.local.json
 *.db-shm
 *.db-wal
+
+# Local database snapshots taken while reseeding
+App_Data/*.bak*

@@ -410,9 +410,9 @@ public static class SeedData
         {
             for (var i = 0; i < count; i++)
             {
-                var bytes = await ImagePipeline.CreatePlaceholderAsync(1600, 1000, $"{ownerId}-{i}", ct);
-                await using var stream = new MemoryStream(bytes);
-                await mediaService.UploadAsync(stream, $"seed-{index}.webp", "image/webp",
+                var photo = SeedPhoto(isProperty, index);
+                await using var stream = new MemoryStream(photo);
+                await mediaService.UploadAsync(stream, $"seed-{index}.jpg", "image/jpeg",
                     isProperty ? ownerId : null, isProperty ? null : ownerId, i == 0, ct);
                 index++;
             }
@@ -420,6 +420,23 @@ public static class SeedData
 
         logger.LogInformation("Seeded tenant {Tenant} with {Properties} properties, {Projects} projects, {Translations} translations, {Media} media",
             tenant.Slug, properties.Count, 3, translations.Count, index);
+    }
+
+    /// <summary>
+    /// A photograph from the bundled demo set, so a seeded catalogue looks like a real one. The same record always
+    /// gets the same picture, and every file goes through the normal media pipeline, variants and all.
+    /// </summary>
+    private static byte[] SeedPhoto(bool isProperty, int index)
+    {
+        var name = isProperty ? $"property-{index % 5 + 1}.jpg" : $"hero-{index % 3 + 1}.jpg";
+        var assembly = typeof(SeedData).Assembly;
+        var resource = assembly.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith(name, StringComparison.Ordinal));
+        if (resource is null)
+            throw new InvalidOperationException($"Seed photograph {name} is not embedded in the assembly.");
+        using var stream = assembly.GetManifestResourceStream(resource)!;
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     private static SiteSection Section(SitePage page, string key, SectionKind kind, string? eyebrow, string title,
