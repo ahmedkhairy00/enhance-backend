@@ -1,3 +1,5 @@
+using Enhance.Api.Domain;
+
 namespace Enhance.Api.Domain.Validation;
 
 /// <summary>
@@ -28,10 +30,14 @@ public static class RuleSet
 
     public static readonly string[] Languages = ["en", "ar", "es", "de", "fr"];
     public static readonly string[] Roles = ["Admin", "Manager", "Sales", "Editor", "Customer"];
-    public static readonly string[] CampaignAudiences = ["users", "leads", "everyone", "custom"];
-    public static readonly string[] LeadStatuses = ["new", "contacted", "qualified", "viewing", "won", "lost"];
+    // Derived from the domain enums, never retyped, so the API's accepted values cannot drift from what it stores.
+    public static readonly string[] LeadStatuses = CamelCaseNames<LeadStatus>();
+    public static readonly string[] CampaignAudiences = CamelCaseNames<AudienceKind>();
 
     /// <summary>Published to the frontend so both sides validate with the same rules.</summary>
+    private static string[] CamelCaseNames<T>() where T : struct, Enum =>
+        Enum.GetNames<T>().Select(n => char.ToLowerInvariant(n[0]) + n[1..]).ToArray();
+
     public static object Describe() => new
     {
         patterns = new { email = EmailPattern, phone = PhonePattern, slug = SlugPattern },
