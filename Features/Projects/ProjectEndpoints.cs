@@ -160,7 +160,6 @@ public static class ProjectEndpoints
             if (project is null) return ApiResults.NotFound("Project not found.");
 
             var units = await db.Properties.CountAsync(p => p.ProjectId == id, ct);
-            project.IsPublished = false;
             project.Slug = SoftDelete.FreedSlug(project.Slug, project.Id);
             project.MarkDeleted(Actor(user), units > 0 ? $"Project deleted; {units} unit(s) kept under it." : null);
             project.UpdatedAt = DateTimeOffset.UtcNow;

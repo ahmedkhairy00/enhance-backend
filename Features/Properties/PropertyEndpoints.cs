@@ -233,7 +233,6 @@ public static class PropertyEndpoints
                 viewing.DecidedAt = now;
             }
 
-            property.IsPublished = false;
             property.Slug = SoftDelete.FreedSlug(property.Slug, property.Id);
             property.MarkDeleted(Actor(user), upcoming.Count > 0
                 ? $"Unit deleted; {upcoming.Count} upcoming viewing(s) cancelled and the buyers still need to be told."
