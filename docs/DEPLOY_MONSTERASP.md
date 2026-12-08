@@ -36,12 +36,13 @@ Do not trim the assembly or the Magick.NET native assets: image decoding is a na
 
 ## Publish
 
-```
-dotnet publish Enhance.Api.csproj -c Release -o publish
-```
+The chosen route is **Git deploy**: the control panel pulls this repository, runs `dotnet publish` on their server and
+copies the compiled output into `/wwwroot`. Repository, branch, project path and the protected files list are in
+`docs/DEPLOY_SETTINGS.md`. On the Free plan the deploy is manual (Pull latest, then Build & publish); deploy on push is a
+Premium feature.
 
-Upload the contents of `publish/` (Web Deploy, FTP, or their Git deploy). The site's application pool must run
-.NET 10; set that under the site's scripting/runtime settings.
+Web Deploy from GitHub Actions is the alternative and needs `dotnet publish -c Release -r win-x64 --self-contained false`
+plus the four secrets listed in the same document. Either way the site's application pool must run .NET 10.
 
 ## Settings the API needs
 

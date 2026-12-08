@@ -106,6 +106,18 @@ builder.Services.AddScoped<Enhance.Api.Infrastructure.Subscriptions.EntitlementS
 builder.Services.AddScoped<LanguageCatalog>();
 builder.Services.AddScoped<Enhance.Api.Features.Admin.ITenantInfo, Enhance.Api.Common.TenantInfo>();
 
+// A production start with the development signing key would sign real tokens with a value that is in the
+// repository. Fail loudly instead: this is the mistake a first deploy is most likely to make.
+if (builder.Environment.IsProduction())
+{
+    var jwtKey = config["Jwt:Key"];
+    if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32 ||
+        jwtKey == new JwtOptions().Key)
+        throw new InvalidOperationException(
+            "Jwt:Key is missing, too short, or still the development placeholder. Set Jwt__Key in the site's " +
+            "environment variables before starting; the app will not sign tokens with a key that is in the repository.");
+}
+
 var storageProvider = config["Storage:Provider"] ?? "Local";
 if (storageProvider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
