@@ -164,7 +164,7 @@ public static class SeedData
         hero.Items.Add(new SectionItem { Title = "Direct advisors", Body = "You talk to the advisor who knows the building.", Value = "02" });
         hero.Items.Add(new SectionItem { Title = "Clear pricing", Body = "Price, fees and payment plan stated up front.", Value = "03" });
 
-        var featured = Section(home, "featured", SectionKind.FeaturedProperties, "SELECTED HOMES", "Featured properties",
+        var featured = Section(home, "featured", SectionKind.FeaturedProperties, "SELECTED HOMES", "Featured|properties",
             "Hand-picked this week from the catalogue.", null, "View all properties", "/properties");
 
         var projectsSection = Section(home, "projects", SectionKind.Projects, "DEVELOPMENTS", "Landmark projects",
