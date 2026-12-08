@@ -45,13 +45,20 @@ public static class ChunkedUploadEndpoints
         var uploads = app.MapGroup("/admin/uploads").WithTags("Admin: Uploads").RequireAuthorization("Staff");
 
         // 1. Start a session. The client sends the size and the content type it believes it has.
-        uploads.MapPost("/", async (InitUploadRequest request, AppDbContext db, ITenantContext tenant,
+        uploads.MapPost("/", async (InitUploadRequest request, AppDbContext db, ITenantContext tenant, MediaService mediaService,
             IOptions<MediaOptions> options, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.FileName)) return ApiResults.BadRequest("fileName is required.");
             if (request.SizeBytes <= 0) return ApiResults.BadRequest("sizeBytes must be greater than zero.");
             if (request.SizeBytes > options.Value.MaxUploadBytes)
                 return ApiResults.BadRequest($"The file is larger than the {options.Value.MaxUploadBytes / (1024 * 1024)} MB limit.");
+
+            var contentType = request.ContentType ?? string.Empty;
+            if (mediaService.VideoPassthrough && contentType.Equals("video/quicktime", StringComparison.OrdinalIgnoreCase))
+                return ApiResults.BadRequest("Send MP4 or WebM video. Videos are stored as uploaded, and .mov does not play in Chrome or Firefox.");
+
+            var quotaError = await mediaService.QuotaErrorAsync(request.SizeBytes, ct);
+            if (quotaError is not null) return ApiResults.Conflict(quotaError);
 
             var chunkSize = request.ChunkSize is > 0 ? Math.Min(request.ChunkSize.Value, MaxChunkSize) : DefaultChunkSize;
             var totalChunks = (int)Math.Ceiling(request.SizeBytes / (double)chunkSize);
@@ -160,6 +167,14 @@ public static class ChunkedUploadEndpoints
             }
 
             stream.Position = 0;
+            var quotaError = await mediaService.QuotaErrorAsync(session.SizeBytes, ct);
+            if (quotaError is not null)
+            {
+                stream.Dispose();
+                File.Delete(assembledPath);
+                return ApiResults.Conflict(quotaError);
+            }
+
             var asset = await mediaService.UploadAsync(stream, session.FileName, session.ContentType,
                 session.PropertyId, session.ProjectId, session.IsCover, ct);
             asset.SortOrder = session.SortOrder;

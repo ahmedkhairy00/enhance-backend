@@ -10,15 +10,23 @@ public sealed class S3StorageService : IStorageService, IDisposable
 {
     private readonly AmazonS3Client _client;
     private readonly S3Options _options;
+    private readonly string _publicBaseUrl;
 
     public S3StorageService(IOptions<StorageOptions> options)
     {
-        _options = options.Value.S3;
+        var root = options.Value;
+        _options = root.S3;
+        // Storage:S3:PublicBaseUrl wins; Storage:PublicBaseUrl is the fallback so one setting covers both providers.
+        _publicBaseUrl = string.IsNullOrWhiteSpace(_options.PublicBaseUrl) ? root.PublicBaseUrl : _options.PublicBaseUrl;
+        var region = _options.Region?.Trim();
+        var autoRegion = string.IsNullOrWhiteSpace(region) || region.Equals("auto", StringComparison.OrdinalIgnoreCase);
         var config = new AmazonS3Config
         {
             ForcePathStyle = _options.ForcePathStyle,
-            RegionEndpoint = string.IsNullOrWhiteSpace(_options.Region) || _options.Region == "auto" ? null : RegionEndpoint.GetBySystemName(_options.Region),
-            ServiceURL = string.IsNullOrWhiteSpace(_options.ServiceUrl) ? null : _options.ServiceUrl
+            RegionEndpoint = autoRegion ? null : RegionEndpoint.GetBySystemName(region),
+            // Cloudflare R2 wants "auto" in the SigV4 scope when a custom ServiceUrl is used.
+            AuthenticationRegion = autoRegion ? "auto" : null,
+            ServiceURL = string.IsNullOrWhiteSpace(_options.ServiceUrl) ? null : _options.ServiceUrl.TrimEnd('/')
         };
         var credentials = new BasicAWSCredentials(_options.AccessKey, _options.SecretKey);
         _client = new AmazonS3Client(credentials, config);
@@ -34,6 +42,8 @@ public sealed class S3StorageService : IStorageService, IDisposable
             Key = key,
             InputStream = content,
             ContentType = contentType,
+            // Keys are unique per upload, so a stored object never changes and can be cached for long.
+            Headers = { CacheControl = "public, max-age=604800" },
             AutoCloseStream = false
         }, ct);
         return key;
@@ -59,7 +69,7 @@ public sealed class S3StorageService : IStorageService, IDisposable
         await _client.DeleteObjectAsync(_options.Bucket, key, ct);
     }
 
-    public string PublicUrl(string key) => $"{_options.PublicBaseUrl.TrimEnd('/')}/{key.TrimStart('/')}";
+    public string PublicUrl(string key) => $"{_publicBaseUrl.TrimEnd('/')}/{key.TrimStart('/')}";
 
     public void Dispose() => _client.Dispose();
 }
