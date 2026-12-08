@@ -96,34 +96,46 @@ public sealed class CampaignWorker : BackgroundService
         campaign.TotalCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId, ct);
         await db.SaveChangesAsync(ct);
 
-        var pending = await db.EmailRecipients
-            .Where(r => r.CampaignId == campaignId && r.Status == RecipientStatus.Pending)
-            .OrderBy(r => r.Email)
-            .Take(500)
-            .ToListAsync(ct);
-
-        foreach (var recipient in pending)
+        // Send in batches until nothing is pending. One batch used to be the whole job, which silently left
+        // every recipient past the five hundredth marked Pending forever while the campaign said Sent.
+        while (true)
         {
+            var pending = await db.EmailRecipients
+                .Where(r => r.CampaignId == campaignId && r.Status == RecipientStatus.Pending)
+                .OrderBy(r => r.Email)
+                .Take(500)
+                .ToListAsync(ct);
+            if (pending.Count == 0) break;
+
+            foreach (var recipient in pending)
+            {
+                if (ct.IsCancellationRequested) break;
+                var unsubscribeUrl = $"{options.PublicApiUrl.TrimEnd('/')}/api/public/unsubscribe?token={recipient.UnsubscribeToken}";
+                var html = EmailTemplates.Wrap(brand, campaign.Subject, campaign.HtmlBody, unsubscribeUrl, null);
+                try
+                {
+                    await sender.SendAsync(new EmailMessage(recipient.Email, recipient.Name, campaign.Subject, html,
+                        campaign.TextBody, unsubscribeUrl), ct);
+                    recipient.Status = RecipientStatus.Sent;
+                    recipient.SentAt = DateTimeOffset.UtcNow;
+                    recipient.Error = null;
+                    campaign.SentCount++;
+                }
+                catch (Exception ex)
+                {
+                    recipient.Status = RecipientStatus.Failed;
+                    recipient.Error = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
+                    campaign.FailedCount++;
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
             if (ct.IsCancellationRequested) break;
-            var unsubscribeUrl = $"{options.PublicApiUrl.TrimEnd('/')}/api/public/unsubscribe?token={recipient.UnsubscribeToken}";
-            var html = EmailTemplates.Wrap(brand, campaign.Subject, campaign.HtmlBody, unsubscribeUrl, null);
-            try
-            {
-                await sender.SendAsync(new EmailMessage(recipient.Email, recipient.Name, campaign.Subject, html,
-                    campaign.TextBody, unsubscribeUrl), ct);
-                recipient.Status = RecipientStatus.Sent;
-                recipient.SentAt = DateTimeOffset.UtcNow;
-                recipient.Error = null;
-                campaign.SentCount++;
-            }
-            catch (Exception ex)
-            {
-                recipient.Status = RecipientStatus.Failed;
-                recipient.Error = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
-                campaign.FailedCount++;
-            }
-            await db.SaveChangesAsync(ct);
         }
+
+        var left = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId && r.Status == RecipientStatus.Pending, ct);
+        if (left > 0)
+            _log.LogWarning("Campaign {CampaignId} stopped with {Pending} recipients still pending", campaignId, left);
 
         campaign.SkippedCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId && r.Status == RecipientStatus.Skipped, ct);
         campaign.TotalCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId, ct);
