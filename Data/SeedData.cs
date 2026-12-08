@@ -209,7 +209,10 @@ public static class SeedData
         // No quotes are seeded: a client endorsement and a client's name are claims about real people that nobody
         // here can back. The block renders only the testimonials a workspace publishes.
 
-        var cta = Section(home, "cta", SectionKind.Cta, null, "Tell us what you are looking for", null, null, "Talk to an advisor", "/contact");
+        var cta = Section(home, "cta", SectionKind.Cta, "START YOUR JOURNEY", "Your dream property|awaits you.",
+            null,
+            "Send us what you are looking for and an advisor picks it up in the admin, with the listings that match attached to the enquiry.",
+            "Talk to an advisor", "/contact");
         var contact = Section(home, "contact", SectionKind.Contact, "CONTACT", "Start a conversation", "Leave your details and we will call you back.", null, null, null);
 
         var offIntro = Section(offering, "intro", SectionKind.Hero, "THE PRODUCT", "The site you are looking at is the product",
@@ -336,7 +339,9 @@ public static class SeedData
         Tr("ar", "section", vision.Id.ToString(), "actionLabel", "فلسفتنا");
         Tr("ar", "section", testimonials.Id.ToString(), "eyebrow", "عملاء");
         Tr("ar", "section", testimonials.Id.ToString(), "title", "العملاء بيقولوا إيه");
-        Tr("ar", "section", cta.Id.ToString(), "title", "قوللنا بتدور على إيه");
+        Tr("ar", "section", cta.Id.ToString(), "eyebrow", "ابدأ رحلتك");
+        Tr("ar", "section", cta.Id.ToString(), "title", "العقار اللي بتحلم بيه|مستنيك.");
+        Tr("ar", "section", cta.Id.ToString(), "body", "ابعتلنا اللي بتدور عليه والمستشار يستلمه في لوحة التحكم، ومعاه العقارات المطابقة للطلب.");
         Tr("ar", "section", cta.Id.ToString(), "subtitle", "ابعت الطلب ومستشار يرد عليك في يوم عمل.");
         Tr("ar", "section", cta.Id.ToString(), "actionLabel", "اتكلم مع مستشار");
         Tr("ar", "section", contact.Id.ToString(), "eyebrow", "اتصل بنا");
