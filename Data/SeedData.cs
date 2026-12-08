@@ -15,6 +15,8 @@ public static class SeedData
         var users = sp.GetRequiredService<UserManager<AppUser>>();
         var tenants = sp.GetRequiredService<TenantStore>();
         var tenantContext = sp.GetRequiredService<ITenantContext>();
+        var environment = sp.GetRequiredService<IHostEnvironment>();
+        var isDevelopment = environment.IsDevelopment();
         var mediaService = sp.GetRequiredService<MediaService>();
         var images = sp.GetRequiredService<ImagePipeline>();
 
@@ -82,14 +84,16 @@ public static class SeedData
             JobTitle = "Managing director",
             EmailConfirmed = true
         };
-        // Outside development the admin password must be supplied. A literal fallback would hand anyone
-        // who turns seeding on a working admin account with a password that is in the repository.
+        // The password is never a literal and never defaulted. Outside development seeding refuses to create an
+        // admin without one; inside development it mints a one-off random password and says so once in the log.
         var adminPassword = config["Seed:AdminPassword"];
         if (string.IsNullOrWhiteSpace(adminPassword))
         {
-            if (!sp.GetRequiredService<IHostEnvironment>().IsDevelopment())
-                throw new InvalidOperationException("Seed:AdminPassword must be set before seeding outside Development.");
-            adminPassword = "Enhance2026!";
+            if (!isDevelopment)
+                throw new InvalidOperationException(
+                    "Seed:AdminPassword must be set before seeding outside Development. Refusing to create an admin account without it.");
+            adminPassword = GeneratePassword();
+            logger.LogWarning("Seed:AdminPassword was not set; generated a one-off admin password for this development run: {Password}", adminPassword);
         }
 
         var created = await users.CreateAsync(admin, adminPassword);
@@ -100,35 +104,50 @@ public static class SeedData
         }
         else logger.LogWarning("Admin seed failed: {Errors}", string.Join("; ", created.Errors.Select(e => e.Description)));
 
-        var agent = new AppUser
+        // Demo staff belong to the development seed and nowhere else. A production seed creates the tenant, the
+        // admin account and the content, and no other account at all.
+        var agent = admin;
+        var manager = admin;
+        if (isDevelopment)
         {
-            UserName = "sara@enhance.local",
-            Email = "sara@enhance.local",
-            FullName = "Sara Mansour",
-            JobTitle = "Senior property advisor",
-            EmailConfirmed = true
-        };
-        if ((await users.CreateAsync(agent, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(agent, "Sales");
+            var sara = new AppUser
+            {
+                UserName = "sara@enhance.local",
+                Email = "sara@enhance.local",
+                FullName = "Sara Mansour",
+                JobTitle = "Senior property advisor",
+                EmailConfirmed = true
+            };
+            if ((await users.CreateAsync(sara, adminPassword)).Succeeded)
+            {
+                await users.AddToRoleAsync(sara, "Sales");
+                agent = sara;
+            }
 
-        var manager = new AppUser
-        {
-            UserName = "omar@enhance.local",
-            Email = "omar@enhance.local",
-            FullName = "Omar Fahmy",
-            JobTitle = "Sales manager",
-            EmailConfirmed = true
-        };
-        if ((await users.CreateAsync(manager, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(manager, "Manager");
+            manager = new AppUser
+            {
+                UserName = "omar@enhance.local",
+                Email = "omar@enhance.local",
+                FullName = "Omar Fahmy",
+                JobTitle = "Sales manager",
+                EmailConfirmed = true
+            };
+            if ((await users.CreateAsync(manager, adminPassword)).Succeeded)
+            {
+                await users.AddToRoleAsync(manager, "Manager");
+            }
+            else manager = admin;
 
-        var editor = new AppUser
-        {
-            UserName = "mona@enhance.local",
-            Email = "mona@enhance.local",
-            FullName = "Mona Adel",
-            JobTitle = "Content editor",
-            EmailConfirmed = true
-        };
-        if ((await users.CreateAsync(editor, "Enhance2026!")).Succeeded) await users.AddToRoleAsync(editor, "Editor");
+            var editor = new AppUser
+            {
+                UserName = "mona@enhance.local",
+                Email = "mona@enhance.local",
+                FullName = "Mona Adel",
+                JobTitle = "Content editor",
+                EmailConfirmed = true
+            };
+            if ((await users.CreateAsync(editor, adminPassword)).Succeeded) await users.AddToRoleAsync(editor, "Editor");
+        }
 
         var settings = new List<SiteSetting>
         {
@@ -237,7 +256,9 @@ public static class SeedData
         };
         db.Properties.AddRange(properties);
 
-        var leadSeeds = new[]
+        // Demo enquiries are development-only for the same reason as the demo staff: a production workspace must
+        // not open with invented people in its inbox.
+        var leadSeeds = !isDevelopment ? Array.Empty<(string, string, string?, string, LeadStatus, int)>() : new[]
         {
             ("Omar Fathy", "omar.fathy@example.com", "+20 100 111 2233", "Interested in the Palm Hills villa. Is the price negotiable?", LeadStatus.New, 0),
             ("Mariam Adel", "mariam.adel@example.com", "+20 101 222 3344", "Can I see the penthouse on Saturday morning?", LeadStatus.Contacted, 1),
@@ -513,6 +534,15 @@ public static class SeedData
     /// The account that runs the platform is the only one that sees every workspace. A workspace created by
     /// signup gets Admin inside its own tenant and nothing else, so this role is never handed out by signup.
     /// </summary>
+    /// <summary>A one-off password for a development seed that did not supply one. Never logged outside that path.</summary>
+    private static string GeneratePassword()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+        var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(20);
+        var chars = bytes.Select(b => alphabet[b % alphabet.Length]).ToArray();
+        return new string(chars) + "aA1!";
+    }
+
     private static async Task EnsurePlatformOwnerAsync(UserManager<AppUser> users, string email, ILogger logger)
     {
         var owner = await users.FindByEmailAsync(email);
