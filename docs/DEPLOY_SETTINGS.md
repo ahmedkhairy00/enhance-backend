@@ -7,7 +7,49 @@ first start. Secrets are never written here: they live in the vault and are set 
 
 1. Applies the SQL Server migrations in `Data/Migrations`.
 2. Applies `Data/SchemaPatches` (additive columns, no-op when they are already there).
-3. Seeds demo data **only** when `Seed:Enabled` is true. Production sets it to `false`.
+3. Seeds the owner's workspace when `Seed:Enabled` is true, which is the default in every environment. Production
+   sets it explicitly to `true`. Outside Development the seed refuses to invent an admin password, so a fresh
+   database needs `Seed__AdminPassword` set.
+4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is also the default.
+
+### The two switches
+
+They are separate on purpose, and neither one implies the other. Both default to **on**, so a start that sets nothing
+creates the owner's workspace and the four demo workspaces.
+
+| | `Seed__Enabled` off | `Seed__Enabled` on (default) |
+| --- | --- | --- |
+| **`Seed__DemoTenants` on (default)** | The four demo workspaces and nothing else. | The owner's workspace and the four demo workspaces. |
+| **`Seed__DemoTenants` off** | Nothing is seeded. | The owner's workspace only, exactly as it was before the demo workspaces existed. |
+
+What a bare production start does, stated plainly: it creates the workspace the site resolves at its own host, with
+`admin@enhance.local` and the password `Seed__AdminPassword` supplies, and the four demo workspaces beside it. On a
+database that already holds the owner's workspace the seed exits early, so nothing is duplicated; the demo seeder
+only creates slugs that are absent. The owner's workspace is never renamed, given a demo user, or otherwise touched.
+
+`Tenancy__DefaultSlug` is the slug the owner's workspace is created with, and it has to be the first label of the
+site's own host: production sets it to `enahnce`, which is the host the API answers on. A workspace with any other
+slug cannot be reached from that host, because a request is resolved by its host label before anything else.
+
+Each demo workspace is created once. Where one already exists the seeder logs that and moves on, so a restart costs
+nothing and creates no duplicate.
+
+### Finding and removing the demo workspaces
+
+The marker is the slug prefix. Every demo workspace's slug starts with `demo-`, and every demo user's address ends in
+`@demo-<company>.example`:
+
+```sql
+SELECT Id, Slug, Name FROM Tenants WHERE Slug LIKE 'demo-%';
+```
+
+Every row a workspace owns carries its tenant key, so one predicate reaches all of it. Hard-deleting by hand has to
+follow the foreign keys, in this order, all with `WHERE TenantId IN (SELECT Id FROM Tenants WHERE Slug LIKE 'demo-%')`:
+`EmailRecipients` (through its campaign), `EmailCampaigns`, `EmailSuppressions`, `Viewings`, `Leads`,
+`MediaVariants` (through its asset), `MediaAssets`, `PropertyFeatures`, `Properties`, `Projects`, `Translations`,
+`SectionItems`, `SiteSections`, `SitePages`, `SiteSettings`, `NavItems`, `ComponentPermissions`, `UploadSessions`,
+`Subscriptions`, then `AspNetUserRoles`, `AspNetUserClaims`, `AspNetUserLogins` and `AspNetUserTokens` for the demo
+users, `AspNetUsers`, and last the four `Tenants` rows.
 
 Consequence worth knowing: the schema work happens before the server starts listening. A wrong connection string
 therefore means the site does not start at all (IIS shows a 500.30 style error), not a failing request later. That is
@@ -32,7 +74,9 @@ sections.
 | `Media__VideoMode` | `Passthrough` (no FFmpeg on a Free plan) |
 | `Media__WorkspaceQuotaBytes` | `3221225472` (3 GB) while storage is local; `8589934592` once media lives in R2 |
 | `Swagger__Enabled` | `false` |
-| `Seed__Enabled` | `false` |
+| `Seed__Enabled` | `true` |
+| `Seed__DemoTenants` | unset; the default is `true` |
+| `Tenancy__DefaultSlug` | `enahnce` (the first label of the site's own host) |
 | `Cors__AllowedOrigins__0` | the Vercel site origin, exactly as the browser sends it |
 | `Email__Provider` | `File` until SMTP credentials exist, then `Smtp` |
 | `Email__PublicWebUrl` / `Email__PublicApiUrl` | the Vercel site URL and the site's own URL |
@@ -83,9 +127,10 @@ until they are deleted by hand.
    like the subdomain.
 5. **Sign in** on the admin URL with that account and set the brand name, the languages and the site content. Nothing
    the site shows is hard-coded in the frontend, so this is configuration rather than a deploy.
-6. **Never turn `Seed__Enabled` on in production.** It creates the demo tenant with `admin@enhance.local`, three more
-   demo logins whose password is in this repository, and sample properties: exactly what must not exist on a real site.
-   The plans a workspace needs are reference data and are created on every start without seeding.
+6. **Seeding runs in production, on purpose.** It creates the workspace the site resolves at its host, with the
+   admin whose password is `Seed__AdminPassword`, and the four demo workspaces. On a database that is already seeded
+   it exits early and changes nothing. `Seed__Enabled=false` is the way to stop it.
+7. `Seed__DemoTenants` turns the four demonstration workspaces off on their own, and touches nothing else.
 
 ## Still missing before this is a real site
 

@@ -16,6 +16,13 @@ Development uses SQLite (`App_Data/enhance.db`), writes media to `storage/` and 
 The first run creates the schema and seeds one tenant, five languages, an admin user, three projects,
 eight properties with generated media, six leads and the site content in English and Arabic.
 
+Four demonstration workspaces, two in Egypt and two in the UAE, come with a seed of their own. It is on by
+default; turn it off with `Seed__DemoTenants=false`.
+
+Each one has an admin, two brokers and a sales manager, a project and five properties with Arabic
+translations. `docs/DEPLOY_SETTINGS.md` describes what each switch creates on its own; the logins are the ones
+in `Data/DemoTenantSeed.cs`.
+
 Swagger UI: http://localhost:5080/swagger
 
 Seeded admin: `admin@enhance.local` / `Enhance2026!` (from `Seed:AdminEmail` / `Seed:AdminPassword`; change it).

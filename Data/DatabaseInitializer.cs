@@ -27,10 +27,11 @@ public static class DatabaseInitializer
         // Plans and anything else the app needs to work at all, before any demo content.
         await ReferenceData.EnsureAsync(db, logger, ct);
 
-        // Seeding is a development convenience that production has to ask for explicitly. The old default was
-        // "on", which meant a deployment that forgot the setting would try to seed a public database.
-        var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
-        var seedEnabled = config.GetValue<bool?>("Seed:Enabled") ?? environment.IsDevelopment();
+        // The owner's workspace and the four demo workspaces are both on by default, each with its own switch to
+        // turn it off. A bare production start therefore creates the workspace the site resolves at its own host,
+        // with the admin Seed:AdminPassword supplies, and the four demo workspaces beside it. Outside Development
+        // the seed still refuses to invent an admin password, so a fresh database needs Seed:AdminPassword set.
+        var seedEnabled = config.GetValue<bool?>("Seed:Enabled") ?? true;
         if (seedEnabled)
         {
             await SeedData.SeedAsync(scope.ServiceProvider, config, logger, ct);
@@ -38,6 +39,20 @@ public static class DatabaseInitializer
         else
         {
             logger.LogInformation("Seeding is disabled for this environment");
+        }
+
+        // The four demo workspaces have a switch of their own. It defaults to on, so a production start creates them
+        // alongside the owner's workspace without anybody setting anything, and it can be turned off on its own when
+        // the demonstration is no longer wanted. Ordinary seeding cannot produce them, and this never touches the
+        // workspace the owner already has.
+        var demoTenants = config.GetValue<bool?>(DemoTenantSeed.ConfigKey) ?? true;
+        if (demoTenants)
+        {
+            await DemoTenantSeed.SeedAsync(services, logger, ct);
+        }
+        else
+        {
+            logger.LogInformation("Demo workspaces are disabled");
         }
     }
 }
