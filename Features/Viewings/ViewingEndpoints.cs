@@ -64,6 +64,9 @@ public static class ViewingEndpoints
                 .Custom("notes", request.Notes is { Length: > RuleSet.MessageMax }, $"notes must be at most {RuleSet.MessageMax} characters.");
             if (errors.Any) return errors.Problem();
 
+            // Same honeypot as the enquiry form: a bot that fills the hidden field gets a quiet ok and no booking.
+            if (!string.IsNullOrWhiteSpace(request.Company)) return Results.Ok(new { status = "ignored" });
+
             var property = await db.Properties.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == request.PropertyId && p.IsPublished, ct);
             if (property is null)
@@ -243,13 +246,24 @@ public static class ViewingEndpoints
     private static async Task<IReadOnlyList<DateTimeOffset>> NextFreeAsync(AppDbContext db, Guid propertyId, Guid? ownerId,
         DateTimeOffset after, ViewingSchedule schedule, CancellationToken ct)
     {
+        // One query for the whole horizon, then the overlap test in memory, instead of a query per candidate slot.
+        var lastDay = schedule.FirstDay.AddDays(schedule.DaysAhead - 1);
+        var rows = await db.Viewings.AsNoTracking()
+            .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
+                        && v.StartsAt >= schedule.DayStartUtc(schedule.FirstDay) && v.StartsAt < schedule.DayEndUtc(lastDay))
+            .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId, v.OwnerId })
+            .ToListAsync(ct);
+
         var free = new List<DateTimeOffset>();
         foreach (var day in schedule.Days(schedule.DaysAhead))
         {
             foreach (var slot in schedule.SlotsFor(day))
             {
                 if (slot <= after || slot < schedule.Earliest) continue;
-                if (await IsBusyAsync(db, propertyId, ownerId, slot, slot.AddMinutes(schedule.SlotMinutes), ct)) continue;
+                var end = slot.AddMinutes(schedule.SlotMinutes);
+                var clash = rows.Any(v => (v.PropertyId == propertyId || (ownerId is not null && v.OwnerId == ownerId))
+                                          && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > slot);
+                if (clash) continue;
                 free.Add(slot);
                 if (free.Count == 3) return free;
             }

@@ -2,7 +2,7 @@ using Enhance.Api.Domain;
 
 namespace Enhance.Api.Features.Viewings;
 
-public sealed record ViewingRequest(Guid PropertyId, string Name, string Email, string? Phone, DateTimeOffset StartsAt, string? Notes);
+public sealed record ViewingRequest(Guid PropertyId, string Name, string Email, string? Phone, DateTimeOffset StartsAt, string? Notes, string? Company = null);
 
 public sealed record ViewingSlotDto(DateTimeOffset StartsAt, string LocalTime, bool Available);
 
