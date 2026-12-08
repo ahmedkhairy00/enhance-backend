@@ -7,24 +7,29 @@ first start. Secrets are never written here: they live in the vault and are set 
 
 1. Applies the SQL Server migrations in `Data/Migrations`.
 2. Applies `Data/SchemaPatches` (additive columns, no-op when they are already there).
-3. Seeds demo data **only** when `Seed:Enabled` is true. Production sets it to `false`.
-4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is the default. It does not depend on
-   `Seed:Enabled`: the demonstration is published on a site whose ordinary seeding stays off.
+3. Seeds the owner's workspace when `Seed:Enabled` is true, which is the default in every environment. Production
+   sets it explicitly to `true`. Outside Development the seed refuses to invent an admin password, so a fresh
+   database needs `Seed__AdminPassword` set.
+4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is also the default.
 
 ### The two switches
 
-They are separate on purpose, and neither one implies the other. `Seed__DemoTenants` defaults to **on**, so a start
-that sets nothing produces the four demo workspaces.
+They are separate on purpose, and neither one implies the other. Both default to **on**, so a start that sets nothing
+creates the owner's workspace and the four demo workspaces.
 
-| | `Seed__Enabled` off (how production is configured today) | `Seed__Enabled` on |
+| | `Seed__Enabled` off | `Seed__Enabled` on (default) |
 | --- | --- | --- |
-| **`Seed__DemoTenants` on (default)** | The four demo workspaces and nothing else: two real-estate companies in Egypt, two in the United Arab Emirates, each with an admin, two brokers and a sales manager, a project, five properties and their Arabic translations. | The owner's workspace exactly as before, plus the four demo workspaces. |
+| **`Seed__DemoTenants` on (default)** | The four demo workspaces and nothing else. | The owner's workspace and the four demo workspaces. |
 | **`Seed__DemoTenants` off** | Nothing is seeded. | The owner's workspace only, exactly as it was before the demo workspaces existed. |
 
-What a bare production start does, stated plainly: `Seed__Enabled` is `false` in `appsettings.Production.json` and
-`Seed__DemoTenants` is unset, so it creates the four demo workspaces. On a database that already holds the owner's
-workspace, that means the deploy adds four workspaces next to it. The owner's workspace is never renamed, given a
-demo user, or otherwise touched: the seeder only creates slugs that are not in the database yet.
+What a bare production start does, stated plainly: it creates the workspace the site resolves at its own host, with
+`admin@enhance.local` and the password `Seed__AdminPassword` supplies, and the four demo workspaces beside it. On a
+database that already holds the owner's workspace the seed exits early, so nothing is duplicated; the demo seeder
+only creates slugs that are absent. The owner's workspace is never renamed, given a demo user, or otherwise touched.
+
+`Tenancy__DefaultSlug` is the slug the owner's workspace is created with, and it has to be the first label of the
+site's own host: production sets it to `enahnce`, which is the host the API answers on. A workspace with any other
+slug cannot be reached from that host, because a request is resolved by its host label before anything else.
 
 Each demo workspace is created once. Where one already exists the seeder logs that and moves on, so a restart costs
 nothing and creates no duplicate.
@@ -69,8 +74,9 @@ sections.
 | `Media__VideoMode` | `Passthrough` (no FFmpeg on a Free plan) |
 | `Media__WorkspaceQuotaBytes` | `3221225472` (3 GB) while storage is local; `8589934592` once media lives in R2 |
 | `Swagger__Enabled` | `false` |
-| `Seed__Enabled` | `false` |
+| `Seed__Enabled` | `true` |
 | `Seed__DemoTenants` | unset; the default is `true` |
+| `Tenancy__DefaultSlug` | `enahnce` (the first label of the site's own host) |
 | `Cors__AllowedOrigins__0` | the Vercel site origin, exactly as the browser sends it |
 | `Email__Provider` | `File` until SMTP credentials exist, then `Smtp` |
 | `Email__PublicWebUrl` / `Email__PublicApiUrl` | the Vercel site URL and the site's own URL |
@@ -121,12 +127,10 @@ until they are deleted by hand.
    like the subdomain.
 5. **Sign in** on the admin URL with that account and set the brand name, the languages and the site content. Nothing
    the site shows is hard-coded in the frontend, so this is configuration rather than a deploy.
-6. **Never turn `Seed__Enabled` on in production.** It creates the demo tenant with `admin@enhance.local`, three more
-   demo logins whose password is in this repository, and sample properties: exactly what must not exist on a real site.
-   The plans a workspace needs are reference data and are created on every start without seeding.
-7. `Seed__DemoTenants` is a different switch with a different job: it adds four demonstration workspaces and their
-   logins, and touches nothing else. Turning it on in production is a decision to publish those four companies, not a
-   step in setting the site up.
+6. **Seeding runs in production, on purpose.** It creates the workspace the site resolves at its host, with the
+   admin whose password is `Seed__AdminPassword`, and the four demo workspaces. On a database that is already seeded
+   it exits early and changes nothing. `Seed__Enabled=false` is the way to stop it.
+7. `Seed__DemoTenants` turns the four demonstration workspaces off on their own, and touches nothing else.
 
 ## Still missing before this is a real site
 
