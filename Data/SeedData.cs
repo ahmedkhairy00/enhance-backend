@@ -81,7 +81,6 @@ public static class SeedData
             UserName = config["Seed:AdminEmail"] ?? "admin@enhance.local",
             Email = config["Seed:AdminEmail"] ?? "admin@enhance.local",
             FullName = config["Seed:AdminFullName"] ?? "Admin",
-            JobTitle = "Managing director",
             EmailConfirmed = true
         };
         // The password is never a literal and never defaulted. Outside development seeding refuses to create an
@@ -313,12 +312,12 @@ public static class SeedData
         Tr("ar", "page", home.Id.ToString(), "title", "إنهانس - عقارات فاخرة");
         Tr("ar", "page", home.Id.ToString(), "metaDescription", "فيلات وبنتهاوس وشقق مختارة في مصر، بصور تليق بالعقار.");
         Tr("ar", "page", offering.Id.ToString(), "title", "ما نقدمه");
-        Tr("ar", "page", offering.Id.ToString(), "metaDescription", "المنتج اللي ورا الموقع: كتالوج عقارات، خط معالجة صور، لوحة تحكم، وخمس لغات.");
+        Tr("ar", "page", offering.Id.ToString(), "metaDescription", "المنتج الذي يقف خلف الموقع: كتالوج عقارات، وخط معالجة صور، ولوحة تحكم، وخمس لغات.");
 
         Tr("ar", "section", hero.Id.ToString(), "eyebrow", "عقارات فاخرة");
-        Tr("ar", "section", hero.Id.ToString(), "title", "اختار بيت يشبه طريقة عيشك");
-        Tr("ar", "section", hero.Id.ToString(), "subtitle", "كتالوج مختار من الفيلات والبنتهاوس والشقق، بأسعار متأكد منها وصور تقدر تثق فيها.");
-        Tr("ar", "section", hero.Id.ToString(), "actionLabel", "اتفرج على العقارات");
+        Tr("ar", "section", hero.Id.ToString(), "title", "اختر منزلًا يشبه طريقة حياتك");
+        Tr("ar", "section", hero.Id.ToString(), "subtitle", "كتالوج مختار من الفيلات والبنتهاوس والشقق، بأسعار موثوقة وصور يمكنك الوثوق بها.");
+        Tr("ar", "section", hero.Id.ToString(), "actionLabel", "تصفح العقارات");
         Tr("ar", "section", featured.Id.ToString(), "eyebrow", "مختار بعناية");
         Tr("ar", "section", featured.Id.ToString(), "title", "عقارات|مميزة");
         Tr("ar", "section", categories.Id.ToString(), "title", "أنواع|العقارات");
@@ -331,8 +330,8 @@ public static class SeedData
         Tr("ar", "section", projectsSection.Id.ToString(), "actionLabel", "كل المشاريع");
         Tr("ar", "section", offeringTeaser.Id.ToString(), "eyebrow", "ما نقدمه");
         Tr("ar", "section", offeringTeaser.Id.ToString(), "title", "منصة واحدة للعقار والصور والعملاء");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "subtitle", "نفس التطبيق بيشغل الموقع ولوحة التحكم وخط الصور. مفيش حاجة مكتوبة مرتين، ومفيش حاجة متحجرة في الصفحة.");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "actionLabel", "إزاي بيشتغل");
+        Tr("ar", "section", offeringTeaser.Id.ToString(), "subtitle", "التطبيق نفسه يشغّل الموقع ولوحة التحكم وخط الصور. لا شيء مكتوب مرتين، ولا شيء ثابت في الصفحة.");
+        Tr("ar", "section", offeringTeaser.Id.ToString(), "actionLabel", "كيف يعمل");
         Tr("ar", "section", stats.Id.ToString(), "title", "الكتالوج اليوم");
         Tr("ar", "section", vision.Id.ToString(), "eyebrow", "الرؤية");
         Tr("ar", "section", vision.Id.ToString(), "title", "العقار ليس مجرد عملية شراء. | إنه إرث.");
@@ -345,19 +344,18 @@ public static class SeedData
         Tr("ar", "section", cta.Id.ToString(), "eyebrow", "ابدأ رحلتك");
         Tr("ar", "section", cta.Id.ToString(), "title", "العقار الذي تحلم به|ينتظرك.");
         Tr("ar", "section", cta.Id.ToString(), "body", "أخبرنا بما تبحث عنه وسيطابقه أحد مستشارينا بما لدينا.");
-        Tr("ar", "section", cta.Id.ToString(), "subtitle", "ابعت الطلب ومستشار يرد عليك في يوم عمل.");
-        Tr("ar", "section", cta.Id.ToString(), "actionLabel", "اتكلم مع مستشار");
+        Tr("ar", "section", cta.Id.ToString(), "actionLabel", "تحدث مع مستشار");
         Tr("ar", "section", contact.Id.ToString(), "eyebrow", "اتصل بنا");
-        Tr("ar", "section", contact.Id.ToString(), "title", "ابدأ الكلام");
+        Tr("ar", "section", contact.Id.ToString(), "title", "ابدأ المحادثة");
         Tr("ar", "section", contact.Id.ToString(), "subtitle", "اترك بياناتك وسنتصل بك.");
         Tr("ar", "section", offIntro.Id.ToString(), "eyebrow", "المنتج");
         Tr("ar", "section", offIntro.Id.ToString(), "title", "الموقع الذي أمامك هو المنتج");
         Tr("ar", "section", offIntro.Id.ToString(), "subtitle", "إنهانس منصة عقارات: كتالوج عام، خط معالجة صور، لوحة تحكم، وطبقة ترجمة، في تطبيق واحد.");
-        Tr("ar", "section", problem.Id.ToString(), "title", "مواقع العقارات بروشور بيقدم");
-        Tr("ar", "section", problem.Id.ToString(), "body", "العقارات في شيت إكسل، الصور تترفع بإيد، النسخة العربية نسخة من الإنجليزية، والطلب بيروح على إيميل محدش مسؤوله. وأي تغيير محتاج مبرمج.");
+        Tr("ar", "section", problem.Id.ToString(), "title", "مواقع العقارات كتيّبات تقدم");
+        Tr("ar", "section", problem.Id.ToString(), "body", "العقارات في ملف إكسل، والصور تُرفع يدويًا، والنسخة العربية نسخة من الإنجليزية، والطلب يصل إلى بريد لا يتابعه أحد. وأي تغيير يحتاج مبرمجًا.");
         Tr("ar", "section", solution.Id.ToString(), "title", "ما بنيناه");
         Tr("ar", "section", solution.Id.ToString(), "body", "العقارات والمشاريع كيانات حقيقية بعلاقات. تُعالج الصور مرة واحدة بخمسة مقاسات وتُقدَّم من تخزين خارجي. المحتوى والترجمات في قاعدة البيانات، فيتغير الموقع دون نشر. ولوحة التحكم ترى كل شيء وترسل بريدًا إلى كل جمهور بضغطة واحدة.");
-        Tr("ar", "section", offerItems.Id.ToString(), "title", "أربع حاجات شغالة من الأول للآخر");
+        Tr("ar", "section", offerItems.Id.ToString(), "title", "أربع وظائف تعمل من البداية إلى النهاية");
         Tr("ar", "section", howItWorks.Id.ToString(), "title", "ما يشغلها");
 
         for (var i = 0; i < properties.Count; i++)
@@ -368,11 +366,11 @@ public static class SeedData
             Tr("ar", "property", p.Id.ToString(), "description", descAr);
         }
         Tr("ar", "project", projectAurora.Id.ToString(), "name", "أورورا ريزيدنسز");
-        Tr("ar", "project", projectAurora.Id.ToString(), "description", "تسعون شقة ودوبلكس حوالين حديقة مركزية في القاهرة الجديدة، بتسليم على مراحل.");
+        Tr("ar", "project", projectAurora.Id.ToString(), "description", "تسعون شقة ودوبلكس حول حديقة مركزية في القاهرة الجديدة، بتسليم على مراحل.");
         Tr("ar", "project", projectMarina.Id.ToString(), "name", "مارينا هايتس");
-        Tr("ar", "project", projectMarina.Id.ToString(), "description", "شاليهات وبنتهاوس على البحر في الساحل الشمالي بشرية خاصة ومارينا.");
+        Tr("ar", "project", projectMarina.Id.ToString(), "description", "شاليهات وبنتهاوس على البحر في الساحل الشمالي بشاطئ خاص ومارينا.");
         Tr("ar", "project", projectGrove.Id.ToString(), "name", "ذا جروف");
-        Tr("ar", "project", projectGrove.Id.ToString(), "description", "ثمانية وعشرين فيلا مستقلة في كومباوند مسور في الشيخ زايد، تم التسليم.");
+        Tr("ar", "project", projectGrove.Id.ToString(), "description", "ثمانية وعشرين فيلا مستقلة في مجمع مسور في الشيخ زايد، تم التسليم.");
 
         foreach (var page in new[] { home, offering })
         foreach (var section in page.Sections)
