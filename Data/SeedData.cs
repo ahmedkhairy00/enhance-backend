@@ -135,10 +135,7 @@ public static class SeedData
             new() { Key = "brand.name", Value = "Enhance", Group = "brand" },
             new() { Key = "brand.tagline", Value = "Luxury property, handled properly", Group = "brand" },
             new() { Key = "brand.legalName", Value = "Enhance Real Estate", Group = "brand" },
-            new() { Key = "contact.email", Value = "hello@enhance.example", Group = "contact" },
-            new() { Key = "contact.phone", Value = "+20 100 000 0000", Group = "contact" },
             new() { Key = "contact.whatsapp", Value = "+20 100 000 0000", Group = "contact" },
-            new() { Key = "contact.address", Value = "New Cairo, Cairo, Egypt", Group = "contact" },
             new() { Key = "contact.hours", Value = "Sun to Thu, 10:00 to 19:00", Group = "contact" },
             new() { Key = "footer.note", Value = "Registered brokerage. Prices exclude transfer fees.", Group = "footer" }
         };
@@ -185,16 +182,17 @@ public static class SeedData
         stats.Items.Add(new SectionItem { Value = "3", Label = "Projects" });
         stats.Items.Add(new SectionItem { Value = "5", Label = "Languages" });
 
-        // The vision band's words are the business's own claim about itself, so the slots are seeded empty and the
-        // block renders nothing until a workspace fills them. Eyebrow, title (| marks the gold italic line), body
-        // and an optional button.
-        var vision = Section(home, "vision", SectionKind.RichText, null, "", null, null, null, null);
+        // The vision band: brand tone, not a factual claim. The headline is the template's own line, the paragraph
+        // describes what this product actually does, and all of it is editable in the admin.
+        var vision = Section(home, "vision", SectionKind.RichText, "THE VISION", "Property is not just a purchase. | It is a legacy.",
+            null,
+            "Every home on this page is published from the same workspace that answers the enquiry behind it: the photographs run through the media pipeline, the words are translated into five languages, and the reply lands in the admin for an advisor to pick up. Nothing you see here is a static brochure.",
+            "Our philosophy", "/offering");
         var testimonials = Section(home, "testimonials", SectionKind.Testimonials, "CLIENTS", "What clients say", null, null, null, null);
-        testimonials.Items.Add(new SectionItem { Title = "Nour H.", Label = "Bought in Sheikh Zayed", Body = "The advisor knew the compound, the fees and the paperwork. No surprises at signing." });
-        testimonials.Items.Add(new SectionItem { Title = "Karim A.", Label = "Sold in New Cairo", Body = "The photos and the floor plan were ready before the first viewing, so viewings were serious." });
-        testimonials.Items.Add(new SectionItem { Title = "Laila S.", Label = "Rented in Zamalek", Body = "Everything was in writing before I paid a deposit. That is rare here." });
+        // No quotes are seeded: a client endorsement and a client's name are claims about real people that nobody
+        // here can back. The block renders only the testimonials a workspace publishes.
 
-        var cta = Section(home, "cta", SectionKind.Cta, null, "Tell us what you are looking for", "Send the brief and an advisor replies within one working day.", null, "Talk to an advisor", "/contact");
+        var cta = Section(home, "cta", SectionKind.Cta, null, "Tell us what you are looking for", null, null, "Talk to an advisor", "/contact");
         var contact = Section(home, "contact", SectionKind.Contact, "CONTACT", "Start a conversation", "Leave your details and we will call you back.", null, null, null);
 
         var offIntro = Section(offering, "intro", SectionKind.Hero, "THE PRODUCT", "The site you are looking at is the product",
@@ -313,6 +311,10 @@ public static class SeedData
         Tr("ar", "section", offeringTeaser.Id.ToString(), "subtitle", "نفس التطبيق بيشغل الموقع ولوحة التحكم وخط الصور. مفيش حاجة مكتوبة مرتين، ومفيش حاجة متحجرة في الصفحة.");
         Tr("ar", "section", offeringTeaser.Id.ToString(), "actionLabel", "إزاي بيشتغل");
         Tr("ar", "section", stats.Id.ToString(), "title", "الكتالوج النهاردة");
+        Tr("ar", "section", vision.Id.ToString(), "eyebrow", "الرؤية");
+        Tr("ar", "section", vision.Id.ToString(), "title", "العقار ليس مجرد عملية شراء. | إنه إرث.");
+        Tr("ar", "section", vision.Id.ToString(), "body", "كل عقار على هذه الصفحة يُنشر من المساحة نفسها التي ترد على الاستفسار عنه: الصور تمر عبر خط معالجة الوسائط، والنص يُترجم إلى خمس لغات، والرد يصل إلى لوحة التحكم ليأخذه مستشار. لا شيء هنا بروشور ثابت.");
+        Tr("ar", "section", vision.Id.ToString(), "actionLabel", "فلسفتنا");
         Tr("ar", "section", testimonials.Id.ToString(), "eyebrow", "عملاء");
         Tr("ar", "section", testimonials.Id.ToString(), "title", "العملاء بيقولوا إيه");
         Tr("ar", "section", cta.Id.ToString(), "title", "قوللنا بتدور على إيه");
