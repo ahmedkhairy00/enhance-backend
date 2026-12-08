@@ -3,29 +3,22 @@
 Written before the first deploy, from their own documentation and from what this repository actually needs. Nothing
 here has been executed against a real site yet.
 
-## The one thing that blocks a release build today
+## Release builds
 
-`dotnet publish -c Release` **fails**:
+`dotnet publish` used to fail on ImageSharp 4 ("No Six Labors license found"). On 8 Dec 2026 ImageSharp was replaced
+with **Magick.NET** (`Magick.NET-Q8-AnyCPU`, Apache License 2.0), which keeps both jobs the product depends on: decoding
+a file to prove it really is an image before anything is stored, and resizing to WebP for the stored copy and its five
+renditions. TIFF, BMP, GIF, PNG, JPEG and WebP all still decode.
+
+Publish for this host with a single runtime, which keeps the payload small because the any-CPU package otherwise ships
+native binaries for every platform:
 
 ```
-error : No Six Labors license found. Set $(SixLaborsLicenseKey), set $(SixLaborsLicenseFile),
-        or add a 'sixlabors.lic' file to the project/workspace.
+dotnet publish Enhance.Api.csproj -c Release -r win-x64 --self-contained false -o publish
 ```
 
-ImageSharp 4 is used for two things this product depends on: turning uploads into resized WebP variants
-(`Infrastructure/Media/ImagePipeline.cs`) and validating that a file really is an image by decoding it
-(`Infrastructure/Media/FileTypeValidator.cs`, the "never trust the extension" rule). Debug builds run without a key;
-Release builds do not.
-
-Three ways out, and it is a spending decision rather than a technical one:
-
-1. Buy a Six Labors licence and set `SixLaborsLicenseKey` (or drop `sixlabors.lic` in the project) on the build machine.
-2. Qualify for their free split licence, which covers open-source projects. This codebase is not open source.
-3. Replace ImageSharp with a permissively licensed alternative. That is a real change to the upload path, not a
-   one-line swap, and it must keep the decode check that rejects a renamed file.
-
-Until one of those is chosen, the deploy is a Debug build or no deploy at all. Do not publish a Debug build to
-production as a workaround: it is slower, ships symbols, and hides the decision instead of making it.
+That produces about 56 MB. Publishing without `-r` produces about 358 MB because all platform runtimes are copied.
+Do not trim the assembly or the Magick.NET native assets: image decoding is a native library.
 
 ## What the host provides (read from their docs, 8 Dec 2026)
 
