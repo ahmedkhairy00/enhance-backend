@@ -150,7 +150,8 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
 
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+var swaggerEnabled = config.GetValue("Swagger:Enabled", true);
+if (swaggerEnabled) builder.Services.AddSwaggerGen();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
@@ -185,8 +186,11 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseCors();
 app.UseMiddleware<TenantResolutionMiddleware>();
-app.UseSwagger();
-app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "Enhance API v1"));
+if (swaggerEnabled)
+{
+    app.UseSwagger();
+    app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "Enhance API v1"));
+}
 app.UseAuthentication();
 app.UseAuthorization();
 

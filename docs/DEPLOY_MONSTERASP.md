@@ -54,9 +54,9 @@ Set these as environment variables in the control panel, not in a committed file
 | `Jwt__Key` | 32+ random characters. Never reuse the development key. |
 | `Jwt__Issuer` | the API's public URL, e.g. `https://<site>.runasp.net` |
 | `Jwt__Audience` | `enhance-web` |
-| `Storage__Provider` | `S3` (Cloudflare R2); the full list is in `docs/DEPLOY_R2.md` |
-| `Storage__S3__Bucket` / `__ServiceUrl` / `__AccessKey` / `__SecretKey` / `__PublicBaseUrl` | the R2 values from the vault. The API will not start while any of them is empty |
-| `Storage__PublicBaseUrl` | the public media base (R2 public host); also the base for the email logo |
+| `Storage__Provider` | `Local` for the first deploy; `S3` (Cloudflare R2) once the bucket values exist. Full list in `docs/DEPLOY_SETTINGS.md`, R2 specifics in `docs/DEPLOY_R2.md` |
+| `Storage__S3__Bucket` / `__ServiceUrl` / `__AccessKey` / `__SecretKey` / `__PublicBaseUrl` | the R2 values from the vault, only when `Provider=S3`. The API will not start while any of them is empty |
+| `Storage__PublicBaseUrl` | the public media base: the site's own URL while storage is local, the R2 public host afterwards |
 | `Email__Provider` | `Smtp` |
 | `Email__Smtp__Host` / `__Port` / `__UserName` / `__Password` | the mailbox he supplies |
 | `Email__FromAddress` / `Email__FromName` | the sender the product shows |
@@ -65,9 +65,9 @@ Set these as environment variables in the control panel, not in a committed file
 | `Cors__AllowedOrigins__0` | the Vercel origin, exactly as the browser sends it |
 | `Media__VideoMode` | `Passthrough`, so video is stored as sent and FFmpeg is not needed on the host |
 
-`appsettings.Production.json` already carries the R2 shape with empty credentials. Set the five `Storage__S3__*`
-values from the vault before the first start; the API refuses to start while they are empty rather than failing on the
-first upload. `Storage__Provider=Local` remains available for a site that wants files on disk instead.
+`appsettings.Production.json` starts with `Storage__Provider=Local` so the first deploy can run before the R2 bucket
+exists, and carries the R2 shape with empty credentials for the switch afterwards. With `Provider=S3` the API refuses
+to start while any of the five `Storage__S3__*` values is empty rather than failing on the first upload.
 
 ## First admin user
 
