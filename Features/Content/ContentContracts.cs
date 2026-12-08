@@ -6,7 +6,8 @@ public sealed record SectionItemDto(Guid Id, string? Title, string? Body, string
     string? Icon, string? ImageUrl, string? Url);
 
 public sealed record SectionDto(Guid Id, string Key, string Kind, string? Eyebrow, string Title, string? Subtitle,
-    string? Body, string? ImageUrl, string? ActionLabel, string? ActionUrl, IReadOnlyList<SectionItemDto> Items);
+    string? Body, string? ImageUrl, string? ActionLabel, string? ActionUrl, IReadOnlyList<SectionItemDto> Items,
+    string? DataJson = null);
 
 public sealed record PageDto(Guid Id, string Slug, string Title, string? MetaDescription, IReadOnlyList<SectionDto> Sections);
 

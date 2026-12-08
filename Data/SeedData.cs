@@ -170,7 +170,7 @@ public static class SeedData
         var projectsSection = Section(home, "projects", SectionKind.Projects, "DEVELOPMENTS", "Landmark projects",
             "New developments we represent, with availability and completion dates.", null, "See all projects", "/projects");
 
-        var offeringTeaser = Section(home, "offering-teaser", SectionKind.Offering, "WHAT WE OFFER", "One platform for property, media and clients",
+        var offeringTeaser = Section(home, "offering-teaser", SectionKind.Offering, "WHAT WE OFFER", "One platform for property,|media and clients",
             "The same application runs the public site, the media pipeline and the admin back office. Nothing is typed twice, and nothing is hardcoded in the page.", null,
             "How it works", "/offering");
         offeringTeaser.Items.Add(new SectionItem { Title = "Property catalogue", Body = "Properties, projects, features and media with real relations, not a flat table.", Icon = "home", Value = "01" });

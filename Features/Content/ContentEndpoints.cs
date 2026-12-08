@@ -329,7 +329,7 @@ public static class ContentEndpoints
                         loc.T("sectionItem", i.Id.ToString(), "body", i.Body),
                         loc.T("sectionItem", i.Id.ToString(), "label", i.Label),
                         loc.T("sectionItem", i.Id.ToString(), "value", i.Value),
-                        i.Icon, i.ImageUrl, i.Url)).ToList());
+                        i.Icon, i.ImageUrl, i.Url)).ToList(), s.DataJson);
             }).ToList());
     }
 }
