@@ -22,9 +22,9 @@ public sealed record ProjectUpsertRequest(string Name, string? Description, stri
     string? ApprovalReference = null, string? ApprovalAuthority = null);
 
 /// <summary>What the back office sees about a project, including whether it may be advertised and why not.</summary>
-public sealed record ProjectAdminDto(Guid Id, string Slug, string Name, string City, string District, string Status,
-    bool IsPublished, DateOnly? CompletionDate, int PropertyCount, string? ApprovalReference, string? ApprovalAuthority,
-    bool IsAdvertisable, string? NotAdvertisableReason);
+public sealed record ProjectAdminDto(Guid Id, string Slug, string Name, string? Description, string City, string District,
+    string? Developer, string Status, bool IsPublished, bool IsFeatured, DateOnly? CompletionDate, int PropertyCount,
+    string? ApprovalReference, string? ApprovalAuthority, bool IsAdvertisable, string? NotAdvertisableReason);
 
 public static class ProjectEndpoints
 {
@@ -168,9 +168,9 @@ public static class ProjectEndpoints
     private static ProjectAdminDto ToAdmin(Project p)
     {
         var (advertisable, reason) = AdvertisableRule.Evaluate(p.ApprovalReference, p.ApprovalAuthority);
-        return new ProjectAdminDto(p.Id, p.Slug, p.Name, p.City, p.District, p.Status.ToString().ToLowerInvariant(),
-            p.IsPublished, p.CompletionDate, p.Properties.Count, p.ApprovalReference, p.ApprovalAuthority,
-            advertisable, reason);
+        return new ProjectAdminDto(p.Id, p.Slug, p.Name, p.Description, p.City, p.District, p.Developer,
+            p.Status.ToString().ToLowerInvariant(), p.IsPublished, p.IsFeatured, p.CompletionDate, p.Properties.Count,
+            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason);
     }
 
     private static ProjectSummaryDto ToSummary(Project p, Localizer loc, IStorageService storage)

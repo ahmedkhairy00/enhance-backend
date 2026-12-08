@@ -136,3 +136,16 @@ Two more browser checks run the same way, against the same running app:
 `check-errors.mjs` asserts what a screen-reader user depends on: the first invalid field takes focus, it
 carries `aria-invalid="true"`, and its `aria-describedby` points at text with `role="alert"`. Run it after
 any change to a form, a field component or the focus handling.
+
+## Additive schema changes while `dotnet ef` is unavailable (added 2026-12-08)
+
+The EF tooling does not run in the build environment, so additive columns are applied at startup by
+`Data/SchemaPatches.cs`: each statement is guarded by an existence check against the provider's own catalog
+(`pragma_table_info` on SQLite, `sys.columns` on SQL Server), so starting the app twice changes nothing. It runs
+after `EnsureCreated`/`Migrate` and before seeding, and logs every column it adds.
+
+Rules for this path:
+- Add the column to the entity, then add one line to the `Columns` list in `SchemaPatches`.
+- Never put a destructive statement there. Drops, renames and type changes wait for a real migration.
+- When `dotnet ef` is available, generate the migration and check that it describes exactly the columns in that
+  list, then remove them from the list in the same commit so the two cannot diverge.
