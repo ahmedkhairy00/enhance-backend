@@ -86,3 +86,41 @@ until they are deleted by hand.
 - SMTP credentials, so email campaigns and password resets leave the server;
 - the final hostname, for `Jwt__Issuer`, `Cors__AllowedOrigins__0` and `Storage__PublicBaseUrl`;
 - the Vercel site, with `API_BASE_URL` pointing at this API.
+
+## How this repository gets deployed
+
+Deployment is **Git deploy in the MonsterASP control panel**: their server pulls this repository, runs `dotnet publish`
+itself, and copies only the compiled output into `/wwwroot`. There is no deploy workflow in this repository, and no Web
+Deploy credentials are needed.
+
+Git deploy settings for the site:
+
+| Field | Value |
+| --- | --- |
+| GitHub repository URL | `https://github.com/ahmedkhairy00/enhance-backend.git` |
+| Branch to deploy | `main` |
+| Deployment type | `Build .NET app` |
+| Project to build | `Enhance.Api.csproj` (the only project, at the repository root) |
+| Protected files | `storage/` |
+
+Three things worth knowing about how their publish behaves:
+
+- **Files the repository does not track are left alone.** `storage/` (every uploaded image), `App_Data/` and `outbox/`
+  are in `.gitignore`, so a deploy does not touch them. Listing `storage/` under Protected files makes that explicit.
+- **Deploy on push is a Premium feature.** On the Free plan the deploy is manual: Control Panel -> Git deploy -> Pull
+  latest, then Build & publish. The GitHub Actions workflow below still checks every pull request, so what gets merged is
+  known to build; it just does not push to the host.
+- **The build runs with whatever .NET SDK their server has.** Their platform documents .NET 10 support, which is what
+  `net10.0` needs. If a build ever fails with `NETSDK1045` ("current .NET SDK does not support targeting .NET 10"), the
+  cause is the SDK on the build server, not this repository.
+
+Their `dotnet publish` does not pass a runtime identifier, so the output carries the native libraries of every platform
+(about 358 MB instead of 56 MB). It works as it is; if their build page ever offers extra arguments, `-r win-x64
+--self-contained false` brings it down to 56 MB.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on main: restore, Release build, and a `win-x64` publish with
+the shared runtime. A publish that would fail at deploy time therefore fails on the pull request.
+
+The web app is checked separately in its own repository, and Vercel builds and deploys it from GitHub.
