@@ -1,0 +1,273 @@
+using System.Security.Claims;
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Enhance.Api.Domain.Validation;
+using Enhance.Api.Infrastructure.Leads;
+using Microsoft.EntityFrameworkCore;
+
+namespace Enhance.Api.Features.Viewings;
+
+/// <summary>
+/// Real viewings: the customer picks a property and a free time, and the appointment lands on the calendar of
+/// the salesperson who owns that property. Nothing here is an enquiry disguised as a booking.
+/// </summary>
+public static class ViewingEndpoints
+{
+    private static readonly Dictionary<ViewingStatus, ViewingStatus[]> AllowedTransitions = new()
+    {
+        [ViewingStatus.Requested] = [ViewingStatus.Confirmed, ViewingStatus.Cancelled],
+        [ViewingStatus.Confirmed] = [ViewingStatus.Completed, ViewingStatus.Cancelled, ViewingStatus.NoShow],
+        [ViewingStatus.Cancelled] = [ViewingStatus.Requested],
+        [ViewingStatus.Completed] = [],
+        [ViewingStatus.NoShow] = []
+    };
+
+    public static IEndpointRouteBuilder MapViewingEndpoints(this IEndpointRouteBuilder app)
+    {
+        var viewings = app.MapGroup("/viewings").WithTags("Viewings");
+
+        viewings.MapGet("/availability", async (Guid propertyId, int? days, AppDbContext db, ViewingSchedule schedule,
+            CancellationToken ct) =>
+        {
+            var property = await db.Properties.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == propertyId && p.IsPublished, ct);
+            if (property is null) return ApiResults.NotFound("That property is not on the market.");
+
+            var daysAhead = Math.Clamp(days ?? schedule.DaysAhead, 1, schedule.DaysAhead);
+            var lastDay = schedule.FirstDay.AddDays(daysAhead - 1);
+            var busy = await BusyStartsAsync(db, propertyId, schedule.DayStartUtc(schedule.FirstDay),
+                schedule.DayEndUtc(lastDay), ct);
+
+            var slots = new List<ViewingSlotDto>();
+            foreach (var day in schedule.Days(daysAhead))
+            {
+                foreach (var slot in schedule.SlotsFor(day))
+                {
+                    if (slot < schedule.Earliest) continue;
+                    slots.Add(new ViewingSlotDto(slot, schedule.Label(slot), !busy.Contains(slot.UtcTicks)));
+                }
+            }
+
+            return Results.Ok(new AvailabilityDto(schedule.TimeZoneId, schedule.SlotMinutes, slots));
+        })
+        .WithName("GetViewingAvailability")
+        .AllowAnonymous();
+
+        viewings.MapPost("/", async (ViewingRequest request, AppDbContext db, ViewingSchedule schedule,
+            LeadRoutingService routing, CancellationToken ct) =>
+        {
+            var errors = new FieldErrors()
+                .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
+                .Email("email", request.Email)
+                .Phone("phone", request.Phone)
+                .Custom("notes", request.Notes is { Length: > RuleSet.MessageMax }, $"notes must be at most {RuleSet.MessageMax} characters.");
+            if (errors.Any) return errors.Problem();
+
+            // Same honeypot as the enquiry form: a bot that fills the hidden field gets a quiet ok and no booking.
+            if (!string.IsNullOrWhiteSpace(request.Company)) return Results.Ok(new { status = "ignored" });
+
+            var property = await db.Properties.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == request.PropertyId && p.IsPublished, ct);
+            if (property is null)
+                return new FieldErrors().Custom("propertyId", true, "propertyId must be a property that is on the market.").Problem();
+
+            var start = request.StartsAt.ToUniversalTime();
+            if (!schedule.IsSlotStart(start))
+                return new FieldErrors().Custom("startsAt", true, "Pick one of the offered times.").Problem();
+            if (start < schedule.Earliest)
+                return new FieldErrors().Custom("startsAt", true, $"A viewing needs at least {schedule.LeadTimeHours} hours notice.").Problem();
+            var lastDay = schedule.FirstDay.AddDays(schedule.DaysAhead - 1);
+            if (start >= schedule.DayEndUtc(lastDay))
+                return new FieldErrors().Custom("startsAt", true, "That date is too far ahead.").Problem();
+
+            var end = start.AddMinutes(schedule.SlotMinutes);
+            var (owner, reason) = await routing.PickOwnerAsync(property.Id, property.ProjectId, ct);
+
+            if (await IsBusyAsync(db, property.Id, owner?.Id, start, end, ct))
+            {
+                var next = await NextFreeAsync(db, property.Id, owner?.Id, start, schedule, ct);
+                return Results.Problem(
+                    title: "That time was just taken",
+                    detail: next.Count == 0
+                        ? "That time is no longer free. Pick another slot."
+                        : $"That time is no longer free. The next openings are {string.Join(", ", next.Select(schedule.Label))}.",
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?> { ["alternatives"] = next });
+            }
+
+            var lead = new Lead
+            {
+                Name = request.Name.Trim(),
+                Email = request.Email.Trim().ToLowerInvariant(),
+                Phone = request.Phone?.Trim(),
+                Message = request.Notes?.Trim(),
+                Source = "viewing",
+                PropertyId = property.Id,
+                OwnerId = owner?.Id,
+                AssignedAt = owner is null ? null : DateTimeOffset.UtcNow,
+                RoutingReason = reason,
+                NextStep = $"Meet the customer at {property.Title}",
+                NextStepDueAt = start
+            };
+            db.Leads.Add(lead);
+
+            var viewing = new Viewing
+            {
+                PropertyId = property.Id,
+                Lead = lead,
+                Name = lead.Name,
+                Email = lead.Email,
+                Phone = lead.Phone,
+                Notes = lead.Message,
+                StartsAt = start,
+                DurationMinutes = schedule.SlotMinutes,
+                Status = ViewingStatus.Requested,
+                OwnerId = owner?.Id
+            };
+            db.Viewings.Add(viewing);
+            await db.SaveChangesAsync(ct);
+
+            if (owner is not null)
+                await routing.NotifyOwnerAsync(lead, owner, property.Title, "Enhance", ct);
+
+            viewing.Property = property;
+            viewing.Owner = owner;
+            return Results.Created($"/api/admin/viewings/{viewing.Id}", viewing.ToDto());
+        })
+        .WithName("BookViewing")
+        .AllowAnonymous();
+
+        var admin = app.MapGroup("/admin/viewings").WithTags("Admin: Viewings").RequireAuthorization("Staff");
+
+        admin.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct,
+            DateTimeOffset? from = null, DateTimeOffset? to = null, bool? mine = null, string? status = null) =>
+        {
+            var query = db.Viewings.AsNoTracking().Include(v => v.Property).Include(v => v.Owner).AsQueryable();
+
+            if (!IsManager(principal) || mine == true)
+            {
+                if (!TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
+                query = query.Where(v => v.OwnerId == me);
+            }
+
+            if (from is not null) query = query.Where(v => v.StartsAt >= from);
+            if (to is not null) query = query.Where(v => v.StartsAt < to);
+            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ViewingStatus>(status, true, out var parsed))
+                query = query.Where(v => v.Status == parsed);
+
+            var items = await query.OrderBy(v => v.StartsAt).Take(500).ToListAsync(ct);
+            return Results.Ok(items.Select(v => v.ToDto()).ToList());
+        })
+        .WithName("ListViewings");
+
+        admin.MapPatch("/{id:guid}/status", async (Guid id, ViewingStatusRequest request, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Owner)
+                .FirstOrDefaultAsync(v => v.Id == id, ct);
+            if (viewing is null) return ApiResults.NotFound("That viewing is not on the calendar.");
+            if (!IsManager(principal))
+            {
+                if (!TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
+                if (viewing.OwnerId != me) return ApiResults.Forbidden("That appointment belongs to another advisor.");
+            }
+
+            if (!Enum.TryParse<ViewingStatus>(request.Status, true, out var next))
+                return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
+            if (!AllowedTransitions[viewing.Status].Contains(next))
+                return ApiResults.Conflict($"A viewing that is {viewing.Status.ToString().ToLowerInvariant()} cannot become {next.ToString().ToLowerInvariant()}.");
+
+            viewing.Status = next;
+            viewing.StatusReason = request.Reason?.Trim();
+            viewing.DecidedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(viewing.ToDto());
+        })
+        .WithName("SetViewingStatus");
+
+        admin.MapPut("/{id:guid}/owner", async (Guid id, ViewingOwnerRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Lead)
+                .FirstOrDefaultAsync(v => v.Id == id, ct);
+            if (viewing is null) return ApiResults.NotFound("That viewing is not on the calendar.");
+
+            var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
+            if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+
+            viewing.OwnerId = owner.Id;
+            viewing.Owner = owner;
+            if (viewing.Lead is not null)
+            {
+                viewing.Lead.OwnerId = owner.Id;
+                viewing.Lead.AssignedAt = DateTimeOffset.UtcNow;
+                viewing.Lead.RoutingReason = "Viewing reassigned by hand";
+            }
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(viewing.ToDto());
+        })
+        .RequireAuthorization("Manager")
+        .WithName("AssignViewing");
+
+        return app;
+    }
+
+    internal static bool IsManager(ClaimsPrincipal principal) =>
+        principal.IsInRole("Admin") || principal.IsInRole("Manager");
+
+    internal static bool TryGetUserId(ClaimsPrincipal principal, out Guid id) =>
+        Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out id);
+
+    private static async Task<HashSet<long>> BusyStartsAsync(AppDbContext db, Guid propertyId,
+        DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken ct)
+    {
+        var rows = await db.Viewings.AsNoTracking()
+            .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
+                        && v.StartsAt >= windowStart && v.StartsAt < windowEnd)
+            .Select(v => new { v.StartsAt, v.PropertyId })
+            .ToListAsync(ct);
+        return rows.Where(r => r.PropertyId == propertyId).Select(r => r.StartsAt.UtcTicks).ToHashSet();
+    }
+
+    private static async Task<bool> IsBusyAsync(AppDbContext db, Guid propertyId, Guid? ownerId,
+        DateTimeOffset start, DateTimeOffset end, CancellationToken ct)
+    {
+        // A short window keeps the overlap check in memory, where a duration stored per row is easy to honour.
+        var rows = await db.Viewings.AsNoTracking()
+            .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
+                        && v.StartsAt >= start.AddHours(-4) && v.StartsAt <= end.AddHours(4))
+            .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId, v.OwnerId })
+            .ToListAsync(ct);
+
+        return rows.Any(v => (v.PropertyId == propertyId || (ownerId is not null && v.OwnerId == ownerId))
+                             && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > start);
+    }
+
+    private static async Task<IReadOnlyList<DateTimeOffset>> NextFreeAsync(AppDbContext db, Guid propertyId, Guid? ownerId,
+        DateTimeOffset after, ViewingSchedule schedule, CancellationToken ct)
+    {
+        // One query for the whole horizon, then the overlap test in memory, instead of a query per candidate slot.
+        var lastDay = schedule.FirstDay.AddDays(schedule.DaysAhead - 1);
+        var rows = await db.Viewings.AsNoTracking()
+            .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
+                        && v.StartsAt >= schedule.DayStartUtc(schedule.FirstDay) && v.StartsAt < schedule.DayEndUtc(lastDay))
+            .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId, v.OwnerId })
+            .ToListAsync(ct);
+
+        var free = new List<DateTimeOffset>();
+        foreach (var day in schedule.Days(schedule.DaysAhead))
+        {
+            foreach (var slot in schedule.SlotsFor(day))
+            {
+                if (slot <= after || slot < schedule.Earliest) continue;
+                var end = slot.AddMinutes(schedule.SlotMinutes);
+                var clash = rows.Any(v => (v.PropertyId == propertyId || (ownerId is not null && v.OwnerId == ownerId))
+                                          && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > slot);
+                if (clash) continue;
+                free.Add(slot);
+                if (free.Count == 3) return free;
+            }
+        }
+        return free;
+    }
+}

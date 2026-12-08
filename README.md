@@ -71,6 +71,8 @@ Public:
 | GET | `/api/projects`, `/api/projects/{slug}` | projects and their properties |
 | POST | `/api/leads` | enquiry form; `company` is a honeypot |
 | GET | `/api/public/unsubscribe?token=` | one-click unsubscribe |
+| GET | `/api/viewings/availability?propertyId=&days=` | free viewing slots for a property, in the tenant's working hours |
+| POST | `/api/viewings` | book a viewing; creates the customer and assigns the advisor |
 
 Admin (`Authorization: Bearer <token>`):
 
@@ -85,10 +87,23 @@ Admin (`Authorization: Bearer <token>`):
 | GET | `/api/admin/tenants` | tenants and whether they use a dedicated database |
 | POST | `/api/admin/media` | multipart `file` + `propertyId` or `projectId` |
 | GET | `/api/admin/leads` | lead inbox |
+| GET | `/api/admin/viewings` | the viewing calendar; a manager sees all, an advisor their own |
+| PATCH | `/api/admin/viewings/{id}/status` | confirm, complete, cancel or mark a no-show |
+| PUT | `/api/admin/viewings/{id}/owner` | manager: hand the viewing and its customer to another advisor |
+| GET | `/api/sales/workspace` | the salesperson's desk: today, the week, their customers and counts |
+| POST | `/api/me/avatar` | multipart `file`; stores the photo and keeps only the URL on the user |
 | POST | `/api/admin/campaigns` | create campaign (`audience`: users, leads, everyone, custom) |
 | POST | `/api/admin/campaigns/{id}/send` | queue and send to the whole audience |
 | GET | `/api/admin/content/missing?language=ar` | untranslated fields |
 | POST | `/api/admin/content/translations` | upsert translations |
+
+## Viewings and the sales desk
+
+A viewing is an appointment, not an enquiry. The visitor picks a free slot, the server puts it on the calendar of
+the salesperson who owns the property (project owner, then the property's advisor, then the least loaded), and
+the appointment appears on that person's desk at `/api/sales/workspace` with the customer attached.
+Working hours, slot length, notice period and how far ahead bookings open live under `Viewings` in
+`appsettings.json`. Details, statuses and the endpoint list: [docs/VIEWINGS_AND_SALES.md](docs/VIEWINGS_AND_SALES.md).
 
 ## Media pipeline
 

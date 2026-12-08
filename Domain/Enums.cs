@@ -12,6 +12,9 @@ public enum MediaStatus { Pending = 0, Processing = 1, Ready = 2, Failed = 3 }
 
 public enum LeadStatus { New = 0, Contacted = 1, Qualified = 2, Closed = 3, Spam = 4 }
 
+/// <summary>Requested means the customer booked and nobody has confirmed yet.</summary>
+public enum ViewingStatus { Requested = 0, Confirmed = 1, Completed = 2, Cancelled = 3, NoShow = 4 }
+
 public enum CampaignStatus { Draft = 0, Queued = 1, Sending = 2, Sent = 3, PartiallyFailed = 4, Failed = 5 }
 
 public enum RecipientStatus { Pending = 0, Sent = 1, Failed = 2, Skipped = 3 }
