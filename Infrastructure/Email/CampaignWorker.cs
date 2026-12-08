@@ -1,0 +1,170 @@
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Enhance.Api.Infrastructure.Tenancy;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Enhance.Api.Infrastructure.Email;
+
+public sealed class CampaignWorker : BackgroundService
+{
+    private readonly CampaignQueue _queue;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ILogger<CampaignWorker> _log;
+
+    public CampaignWorker(CampaignQueue queue, IServiceScopeFactory scopes, ILogger<CampaignWorker> log)
+    {
+        _queue = queue;
+        _scopes = scopes;
+        _log = log;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await foreach (var campaignId in _queue.ReadAllAsync(stoppingToken))
+        {
+            try
+            {
+                await SendAsync(campaignId, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Campaign {CampaignId} failed", campaignId);
+            }
+        }
+    }
+
+    private async Task SendAsync(Guid campaignId, CancellationToken ct)
+    {
+        // The worker has no HTTP request, so it resolves the tenant from the campaign itself
+        // before it opens the scope that owns the database connection.
+        Guid tenantId;
+        Tenant? tenant;
+        using (var probe = _scopes.CreateScope())
+        {
+            var probeDb = probe.ServiceProvider.GetRequiredService<AppDbContext>();
+            var probeCampaign = await probeDb.EmailCampaigns.AsNoTracking().FirstOrDefaultAsync(c => c.Id == campaignId, ct);
+            if (probeCampaign is null) return;
+            tenantId = probeCampaign.TenantId;
+            tenant = await probeDb.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId, ct);
+        }
+
+        using var scope = _scopes.CreateScope();
+        scope.ServiceProvider.GetRequiredService<ITenantContext>().Set(new Tenant
+        {
+            Id = tenantId,
+            Slug = tenant?.Slug ?? string.Empty,
+            ConnectionString = tenant?.ConnectionString
+        });
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var sender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
+        var options = scope.ServiceProvider.GetRequiredService<IOptions<EmailOptions>>().Value;
+        var brand = await db.SiteSettings.AsNoTracking()
+            .Where(s => s.Key == "brand.name").Select(s => s.Value).FirstOrDefaultAsync(ct) ?? "Enhance";
+
+        var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == campaignId, ct);
+        if (campaign is null || campaign.Status is CampaignStatus.Sent) return;
+
+        if (!await db.EmailRecipients.AnyAsync(r => r.CampaignId == campaignId, ct))
+        {
+            var targets = await ResolveAudienceAsync(db, campaign, ct);
+            var suppressed = await db.EmailSuppressions.AsNoTracking().Select(s => s.Email.ToLower()).ToListAsync(ct);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var target in targets)
+            {
+                if (string.IsNullOrWhiteSpace(target.Email)) continue;
+                if (!seen.Add(target.Email)) continue;
+                var recipient = new EmailRecipient
+                {
+                    CampaignId = campaign.Id,
+                    Email = target.Email,
+                    Name = target.Name,
+                    UnsubscribeToken = Guid.NewGuid().ToString("N"),
+                    Status = suppressed.Contains(target.Email.ToLower()) ? RecipientStatus.Skipped : RecipientStatus.Pending
+                };
+                db.EmailRecipients.Add(recipient);
+            }
+            await db.SaveChangesAsync(ct);
+        }
+
+        campaign.Status = CampaignStatus.Sending;
+        campaign.StartedAt ??= DateTimeOffset.UtcNow;
+        campaign.TotalCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId, ct);
+        await db.SaveChangesAsync(ct);
+
+        var pending = await db.EmailRecipients
+            .Where(r => r.CampaignId == campaignId && r.Status == RecipientStatus.Pending)
+            .OrderBy(r => r.Email)
+            .Take(500)
+            .ToListAsync(ct);
+
+        foreach (var recipient in pending)
+        {
+            if (ct.IsCancellationRequested) break;
+            var unsubscribeUrl = $"{options.PublicApiUrl.TrimEnd('/')}/api/public/unsubscribe?token={recipient.UnsubscribeToken}";
+            var html = EmailTemplates.Wrap(brand, campaign.Subject, campaign.HtmlBody, unsubscribeUrl, null);
+            try
+            {
+                await sender.SendAsync(new EmailMessage(recipient.Email, recipient.Name, campaign.Subject, html,
+                    campaign.TextBody, unsubscribeUrl), ct);
+                recipient.Status = RecipientStatus.Sent;
+                recipient.SentAt = DateTimeOffset.UtcNow;
+                recipient.Error = null;
+                campaign.SentCount++;
+            }
+            catch (Exception ex)
+            {
+                recipient.Status = RecipientStatus.Failed;
+                recipient.Error = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
+                campaign.FailedCount++;
+            }
+            await db.SaveChangesAsync(ct);
+        }
+
+        campaign.SkippedCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId && r.Status == RecipientStatus.Skipped, ct);
+        campaign.TotalCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId, ct);
+        campaign.CompletedAt = DateTimeOffset.UtcNow;
+        campaign.Status = campaign.FailedCount > 0 && campaign.SentCount == 0
+            ? CampaignStatus.Failed
+            : campaign.FailedCount > 0 ? CampaignStatus.PartiallyFailed : CampaignStatus.Sent;
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task<List<(string Email, string? Name)>> ResolveAudienceAsync(AppDbContext db, EmailCampaign campaign, CancellationToken ct)
+    {
+        var result = new List<(string, string?)>();
+
+        if (campaign.Audience is AudienceKind.Users or AudienceKind.Everyone)
+        {
+            var users = await db.Users.AsNoTracking()
+                .Where(u => u.IsActive && u.Email != null)
+                .Select(u => new { u.Email, u.FullName })
+                .ToListAsync(ct);
+            result.AddRange(users.Select(u => (u.Email!, (string?)u.FullName)));
+        }
+
+        if (campaign.Audience is AudienceKind.Leads or AudienceKind.Everyone)
+        {
+            var leads = await db.Leads.AsNoTracking()
+                .Where(l => l.Status != LeadStatus.Spam)
+                .Select(l => new { l.Email, l.Name })
+                .ToListAsync(ct);
+            result.AddRange(leads.Select(l => (l.Email, (string?)l.Name)));
+        }
+
+        if (campaign.Audience is AudienceKind.Custom && !string.IsNullOrWhiteSpace(campaign.CustomRecipients))
+        {
+            foreach (var raw in campaign.CustomRecipients.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var email = raw.Trim();
+                if (email.Contains('@')) result.Add((email, null));
+            }
+        }
+
+        return result;
+    }
+}

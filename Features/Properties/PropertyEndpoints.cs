@@ -1,0 +1,257 @@
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Enhance.Api.Infrastructure.Storage;
+using Enhance.Api.Features.Media;
+using Microsoft.EntityFrameworkCore;
+
+namespace Enhance.Api.Features.Properties;
+
+public static class PropertyEndpoints
+{
+    public static IEndpointRouteBuilder MapPropertyEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/properties").WithTags("Properties");
+
+        group.MapGet("/", async (AppDbContext db, IStorageService storage, LanguageCatalog languages, HttpContext http,
+            string? q, string? type, string? status, string? city, decimal? minPrice, decimal? maxPrice, int? beds,
+            CancellationToken ct, bool? featured, string? sort, int page = 1, int pageSize = 12, string? lang = null) =>
+        {
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, new[] { "property" }, ct);
+
+            var query = db.Properties.AsNoTracking()
+                .Include(p => p.Media).ThenInclude(m => m.Variants)
+                .Include(p => p.Project)
+                .Where(p => p.IsPublished && p.Status != ListingStatus.Draft);
+
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.Trim();
+                query = query.Where(p => EF.Functions.Like(p.Title, $"%{term}%") || EF.Functions.Like(p.City, $"%{term}%") || EF.Functions.Like(p.District, $"%{term}%"));
+            }
+            if (!string.IsNullOrWhiteSpace(type) && Enum.TryParse<PropertyType>(type, true, out var parsedType))
+                query = query.Where(p => p.Type == parsedType);
+            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ListingStatus>(status, true, out var parsedStatus))
+                query = query.Where(p => p.Status == parsedStatus);
+            if (!string.IsNullOrWhiteSpace(city))
+                query = query.Where(p => p.City == city);
+            if (minPrice.HasValue) query = query.Where(p => p.Price >= minPrice.Value);
+            if (maxPrice.HasValue) query = query.Where(p => p.Price <= maxPrice.Value);
+            if (beds.HasValue) query = query.Where(p => p.Bedrooms >= beds.Value);
+            if (featured.HasValue) query = query.Where(p => p.IsFeatured == featured.Value);
+
+            query = sort switch
+            {
+                "price-asc" => query.OrderBy(p => p.Price),
+                "price-desc" => query.OrderByDescending(p => p.Price),
+                "area" => query.OrderByDescending(p => p.AreaSqm),
+                _ => query.OrderByDescending(p => p.CreatedAt)
+            };
+
+            var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
+            var total = await query.CountAsync(ct);
+            var items = await query.Skip(skip).Take(size).ToListAsync(ct);
+
+            var mapped = items.Select(p => ToSummary(p, loc, storage)).ToList();
+            return Results.Ok(new PagedResult<PropertySummaryDto>(mapped, currentPage, size, total));
+        })
+        .WithName("ListProperties")
+        .AllowAnonymous();
+
+        group.MapGet("/{slug}", async (string slug, AppDbContext db, IStorageService storage, LanguageCatalog languages,
+            HttpContext http, CancellationToken ct, string? lang = null) =>
+        {
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, new[] { "property" }, ct);
+
+            var property = await db.Properties.AsNoTracking()
+                .Include(p => p.Media).ThenInclude(m => m.Variants)
+                .Include(p => p.Features)
+                .Include(p => p.Project)
+                .Include(p => p.Agent)
+                .FirstOrDefaultAsync(p => p.Slug == slug, ct);
+
+            if (property is null || !property.IsPublished) return ApiResults.NotFound($"Property '{slug}' was not found.");
+
+            var media = property.Media.OrderBy(m => m.SortOrder).Select(m => MediaMapper.ToDto(m, storage)).ToList();
+            var features = property.Features.OrderBy(f => f.SortOrder).Select(f => loc.T("property", property.Id.ToString(), $"feature:{f.Id}", f.Label)).ToArray();
+
+            var dto = new PropertyDetailDto(
+                property.Id, property.Slug,
+                loc.T("property", property.Id.ToString(), "title", property.Title),
+                loc.T("property", property.Id.ToString(), "description", property.Description),
+                property.Type.ToString().ToLowerInvariant(),
+                property.Status.ToString().ToLowerInvariant(),
+                property.Price, property.Currency, property.Bedrooms, property.Bathrooms, property.AreaSqm,
+                property.ParkingSpaces, property.Floor, property.City, property.District, property.Address,
+                property.Latitude, property.Longitude, property.IsPublished, property.IsFeatured,
+                property.ProjectId,
+                property.Project is null ? null : loc.T("project", property.Project.Id.ToString(), "name", property.Project.Name),
+                property.Project?.Slug,
+                property.AgentId, property.Agent?.FullName,
+                features, media, property.CreatedAt, property.UpdatedAt);
+
+            return Results.Ok(dto);
+        })
+        .WithName("GetProperty")
+        .AllowAnonymous();
+
+        var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Admin");
+
+        admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1, int pageSize = 20) =>
+        {
+            var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
+            var query = db.Properties.AsNoTracking()
+                .Include(p => p.Media).ThenInclude(m => m.Variants)
+                .Include(p => p.Project)
+                .OrderByDescending(p => p.CreatedAt);
+            var total = await query.CountAsync(ct);
+            var items = await query.Skip(skip).Take(size).ToListAsync(ct);
+            var loc = Localizer.Empty;
+            return Results.Ok(new PagedResult<PropertySummaryDto>(items.Select(p => ToSummary(p, loc, storage)).ToList(), currentPage, size, total));
+        });
+
+        admin.MapPost("/", async (PropertyUpsertRequest request, AppDbContext db,
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
+        {
+            var validation = Validate(request);
+            if (validation is not null) return validation;
+
+            var limitReached = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Properties, 1, ct);
+            if (limitReached is not null) return ApiResults.Forbidden(limitReached);
+
+            var slug = await Slugger.UniqueAsync(
+                Slugger.Create(string.IsNullOrWhiteSpace(request.Slug) ? request.Title : request.Slug, "property"),
+                async candidate => await db.Properties.AnyAsync(p => p.Slug == candidate, ct));
+
+            var property = new Property
+            {
+                Slug = slug,
+                Title = request.Title.Trim(),
+                Description = request.Description,
+                Type = Enum.TryParse<PropertyType>(request.Type, true, out var type) ? type : PropertyType.Apartment,
+                Status = Enum.TryParse<ListingStatus>(request.Status, true, out var status) ? status : ListingStatus.Draft,
+                Price = request.Price,
+                Currency = string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency,
+                Bedrooms = request.Bedrooms,
+                Bathrooms = request.Bathrooms,
+                AreaSqm = request.AreaSqm,
+                ParkingSpaces = request.ParkingSpaces,
+                Floor = request.Floor,
+                City = request.City.Trim(),
+                District = request.District.Trim(),
+                Address = request.Address,
+                Latitude = request.Latitude,
+                Longitude = request.Longitude,
+                ProjectId = request.ProjectId,
+                AgentId = request.AgentId,
+                IsPublished = request.IsPublished,
+                IsFeatured = request.IsFeatured
+            };
+
+            if (request.Features is { Length: > 0 })
+            {
+                var order = 0;
+                foreach (var label in request.Features.Where(f => !string.IsNullOrWhiteSpace(f)))
+                    property.Features.Add(new PropertyFeature { Label = label.Trim(), SortOrder = order++ });
+            }
+
+            db.Properties.Add(property);
+            await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/properties/{property.Slug}", new { property.Id, property.Slug });
+        });
+
+        admin.MapPut("/{id:guid}", async (Guid id, PropertyUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var validation = Validate(request);
+            if (validation is not null) return validation;
+
+            var property = await db.Properties.Include(p => p.Features).FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (property is null) return ApiResults.NotFound("Property not found.");
+
+            property.Title = request.Title.Trim();
+            property.Description = request.Description;
+            if (Enum.TryParse<PropertyType>(request.Type, true, out var type)) property.Type = type;
+            if (Enum.TryParse<ListingStatus>(request.Status, true, out var status)) property.Status = status;
+            property.Price = request.Price;
+            property.Currency = string.IsNullOrWhiteSpace(request.Currency) ? property.Currency : request.Currency;
+            property.Bedrooms = request.Bedrooms;
+            property.Bathrooms = request.Bathrooms;
+            property.AreaSqm = request.AreaSqm;
+            property.ParkingSpaces = request.ParkingSpaces;
+            property.Floor = request.Floor;
+            property.City = request.City.Trim();
+            property.District = request.District.Trim();
+            property.Address = request.Address;
+            property.Latitude = request.Latitude;
+            property.Longitude = request.Longitude;
+            property.ProjectId = request.ProjectId;
+            property.AgentId = request.AgentId;
+            property.IsPublished = request.IsPublished;
+            property.IsFeatured = request.IsFeatured;
+            property.UpdatedAt = DateTimeOffset.UtcNow;
+
+            if (!string.IsNullOrWhiteSpace(request.Slug) && request.Slug != property.Slug)
+            {
+                property.Slug = await Slugger.UniqueAsync(Slugger.Create(request.Slug, "property"),
+                    async candidate => await db.Properties.AnyAsync(p => p.Slug == candidate && p.Id != property.Id, ct));
+            }
+
+            if (request.Features is not null)
+            {
+                db.PropertyFeatures.RemoveRange(property.Features);
+                property.Features.Clear();
+                var order = 0;
+                foreach (var label in request.Features.Where(f => !string.IsNullOrWhiteSpace(f)))
+                    property.Features.Add(new PropertyFeature { Label = label.Trim(), SortOrder = order++ });
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var property = await db.Properties.FindAsync(new object?[] { id }, ct);
+            if (property is null) return ApiResults.NotFound("Property not found.");
+            db.Properties.Remove(property);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        return app;
+    }
+
+    private static IResult? Validate(PropertyUpsertRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title)) return ApiResults.BadRequest("Title is required.");
+        if (request.Title.Length > 240) return ApiResults.BadRequest("Title must be 240 characters or fewer.");
+        if (request.Price < 0) return ApiResults.BadRequest("Price cannot be negative.");
+        if (request.Bedrooms < 0 || request.Bathrooms < 0) return ApiResults.BadRequest("Bedrooms and bathrooms cannot be negative.");
+        if (request.AreaSqm <= 0) return ApiResults.BadRequest("Area must be greater than zero.");
+        if (string.IsNullOrWhiteSpace(request.City)) return ApiResults.BadRequest("City is required.");
+        if (string.IsNullOrWhiteSpace(request.District)) return ApiResults.BadRequest("District is required.");
+        return null;
+    }
+
+    private static PropertySummaryDto ToSummary(Property p, Localizer loc, IStorageService storage)
+    {
+        var key = p.Id.ToString();
+        var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
+        var excerpt = loc.T("property", key, "description", p.Description);
+        return new PropertySummaryDto(
+            p.Id, p.Slug,
+            loc.T("property", key, "title", p.Title),
+            string.IsNullOrWhiteSpace(excerpt) ? null : (excerpt.Length > 160 ? excerpt[..160].TrimEnd() + "..." : excerpt),
+            p.Type.ToString().ToLowerInvariant(),
+            p.Status.ToString().ToLowerInvariant(),
+            p.Price, p.Currency, p.Bedrooms, p.Bathrooms, p.AreaSqm, p.City, p.District, p.IsFeatured,
+            cover is null ? null : storage.PublicUrl(cover.StorageKey),
+            cover?.Lqip,
+            p.Project is null ? null : loc.T("project", p.Project.Id.ToString(), "name", p.Project.Name),
+            p.Media.Count);
+    }
+}

@@ -1,0 +1,15 @@
+bin/
+obj/
+App_Data/*.db
+App_Data/*.db-*
+storage/
+outbox/
+publish/
+*.user
+.vs/
+.idea/
+.env
+App_Data/uploads/
+appsettings.*.local.json
+*.db-shm
+*.db-wal
