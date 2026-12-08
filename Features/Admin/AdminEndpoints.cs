@@ -121,22 +121,36 @@ public static class AdminEndpoints
             var projects = await db.Projects.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
                 .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
-            rows.AddRange(projects.Select(x => new DeletedRecordDto("project", x.Id, x.Name, x.Slug, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+            rows.AddRange(projects.Select(x => new DeletedRecordDto("project", x.Id, x.Name, x.Slug, x.DeletedAt, x.DeletedByUserId, null, x.DeletedReason)));
 
             var properties = await db.Properties.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
                 .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
-            rows.AddRange(properties.Select(x => new DeletedRecordDto("property", x.Id, x.Title, x.Slug, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+            rows.AddRange(properties.Select(x => new DeletedRecordDto("property", x.Id, x.Title, x.Slug, x.DeletedAt, x.DeletedByUserId, null, x.DeletedReason)));
 
             var leads = await db.Leads.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
                 .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
-            rows.AddRange(leads.Select(x => new DeletedRecordDto("lead", x.Id, x.Name, x.Email, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+            rows.AddRange(leads.Select(x => new DeletedRecordDto("lead", x.Id, x.Name, x.Email, x.DeletedAt, x.DeletedByUserId, null, x.DeletedReason)));
 
             var users = await db.Users.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
                 .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
-            rows.AddRange(users.Select(x => new DeletedRecordDto("user", x.Id, x.FullName, x.Email ?? string.Empty, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+            rows.AddRange(users.Select(x => new DeletedRecordDto("user", x.Id, x.FullName, x.Email ?? string.Empty, x.DeletedAt, x.DeletedByUserId, null, x.DeletedReason)));
+
+            // Who did it, by name. A restore decision needs the person, not a guid, and the actor may since have
+            // been deleted themselves, so the lookup includes marked rows.
+            var actors = rows.Select(r => r.DeletedByUserId).Where(x => x is not null).Select(x => x!.Value).Distinct().ToList();
+            if (actors.Count > 0)
+            {
+                var names = await db.Users.IgnoreQueryFilters().AsNoTracking()
+                    .Where(u => actors.Contains(u.Id))
+                    .Select(u => new { u.Id, u.FullName })
+                    .ToDictionaryAsync(x => x.Id, x => x.FullName, ct);
+                rows = rows.Select(r => r.DeletedByUserId is { } actor && names.TryGetValue(actor, out var name)
+                    ? r with { DeletedBy = string.IsNullOrWhiteSpace(name) ? null : name }
+                    : r).ToList();
+            }
 
             return Results.Ok(rows.OrderByDescending(r => r.DeletedAt).ToList());
         });
@@ -211,4 +225,4 @@ public interface ITenantInfo
 }
 
 public record DeletedRecordDto(string Kind, Guid Id, string Label, string Reference, DateTimeOffset? DeletedAt,
-    Guid? DeletedByUserId, string? DeletedReason);
+    Guid? DeletedByUserId, string? DeletedBy, string? DeletedReason);
