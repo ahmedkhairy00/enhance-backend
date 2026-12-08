@@ -16,6 +16,12 @@ public class Lead : ITenantEntity
     public Guid? PropertyId { get; set; }
     public Property? Property { get; set; }
 
+    public Guid? ProjectId { get; set; }
+    public Project? Project { get; set; }
+
+    // What the site assistant gathered: budget, preferences, the unit discussed, and the transcript.
+    public string? AssistantContextJson { get; set; }
+
     // Routing: who owns the enquiry and what happens next.
     public Guid? OwnerId { get; set; }
     public AppUser? Owner { get; set; }

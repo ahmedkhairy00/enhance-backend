@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
@@ -8,12 +9,17 @@ using System.Security.Claims;
 
 namespace Enhance.Api.Features.Leads;
 
-public sealed record LeadRequest(string Name, string Email, string? Phone, string? Message, Guid? PropertyId, string? Source, string? Company);
+public sealed record LeadRequest(string Name, string Email, string? Phone, string? Message, Guid? PropertyId, string? Source, string? Company,
+    Guid? ProjectId = null, AssistantContextRequest? AssistantContext = null);
+
+/// <summary>What the site assistant gathered. Stored with the lead so the advisor opens a conversation, not a name.</summary>
+public sealed record AssistantContextRequest(decimal? Budget, string? Currency, string? Location, int? Beds, string? Readiness,
+    string? PreferredPropertyTitle, string[]? Transcript);
 
 public sealed record LeadDto(Guid Id, string Name, string Email, string? Phone, string? Message, string Status,
     string? Source, Guid? PropertyId, string? PropertyTitle, DateTimeOffset CreatedAt,
     Guid? OwnerId, string? OwnerName, string? NextStep, DateTimeOffset? NextStepDueAt, string? RoutingReason,
-    int FollowUpCount, bool IsOverdue);
+    int FollowUpCount, bool IsOverdue, System.Text.Json.JsonElement? AssistantContext);
 
 public sealed record LeadStatusRequest(string Status);
 public sealed record AssignLeadRequest(Guid OwnerId);
@@ -23,6 +29,15 @@ public sealed record RoutingDto(int Unassigned, int Overdue, IReadOnlyList<Routi
 
 public static class LeadEndpoints
 {
+    private static readonly JsonSerializerOptions ContextJson = new(JsonSerializerDefaults.Web);
+
+    private static System.Text.Json.JsonElement? ParseContext(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { using var doc = System.Text.Json.JsonDocument.Parse(json); return doc.RootElement.Clone(); }
+        catch { return null; }
+    }
+
     public static IEndpointRouteBuilder MapLeadEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/leads", async (LeadRequest request, AppDbContext db, LeadRoutingService routing, CancellationToken ct) =>
@@ -32,12 +47,18 @@ public static class LeadEndpoints
                 .Email("email", request.Email)
                 .Phone("phone", request.Phone)
                 .Custom("message", request.Message is { Length: > RuleSet.MessageMax }, $"message must be at most {RuleSet.MessageMax} characters.")
-                .Custom("source", request.Source is { Length: > 60 }, "source must be at most 60 characters.");
+                .Custom("source", request.Source is { Length: > 60 }, "source must be at most 60 characters.")
+                .Custom("assistantContext.budget", request.AssistantContext?.Budget is { } b && (b < RuleSet.BudgetMin || b > RuleSet.BudgetMax),
+                    $"assistantContext.budget must be between {RuleSet.BudgetMin} and {RuleSet.BudgetMax}.")
+                .Custom("assistantContext.transcript", request.AssistantContext?.Transcript is { Length: > 200 }, "assistantContext.transcript must be at most 200 lines.")
+                .Custom("assistantContext.transcript", request.AssistantContext?.Transcript?.Any(l => l.Length > 2000) == true, "each transcript line must be at most 2000 characters.");
             if (errors.Any) return errors.Problem();
             if (!string.IsNullOrWhiteSpace(request.Company)) return Results.Ok(new { id = Guid.Empty, status = "ignored" });
 
             if (request.PropertyId is not null && !await db.Properties.AnyAsync(p => p.Id == request.PropertyId, ct))
                 return ApiResults.NotFound("Property not found.");
+            if (request.ProjectId is not null && !await db.Projects.AnyAsync(p => p.Id == request.ProjectId, ct))
+                return new FieldErrors().Custom("projectId", true, "projectId must be an existing project.").Problem();
 
             var lead = new Lead
             {
@@ -46,7 +67,11 @@ public static class LeadEndpoints
                 Phone = request.Phone?.Trim(),
                 Message = request.Message?.Trim(),
                 Source = string.IsNullOrWhiteSpace(request.Source) ? "website" : request.Source.Trim(),
-                PropertyId = request.PropertyId
+                PropertyId = request.PropertyId,
+                ProjectId = request.ProjectId,
+                AssistantContextJson = request.AssistantContext is null
+                    ? null
+                    : JsonSerializer.Serialize(request.AssistantContext, ContextJson)
             };
             db.Leads.Add(lead);
 
@@ -93,7 +118,8 @@ public static class LeadEndpoints
             var mapped = items.Select(l => new LeadDto(l.Id, l.Name, l.Email, l.Phone, l.Message,
                 l.Status.ToString().ToLowerInvariant(), l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt,
                 l.OwnerId, l.Owner?.FullName, l.NextStep, l.NextStepDueAt, l.RoutingReason, l.FollowUpCount,
-                l.NextStepDueAt is not null && l.NextStepDueAt <= now && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam)).ToList();
+                l.NextStepDueAt is not null && l.NextStepDueAt <= now && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam,
+                ParseContext(l.AssistantContextJson))).ToList();
             return Results.Ok(new PagedResult<LeadDto>(mapped, currentPage, size, total));
         });
 

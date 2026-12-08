@@ -246,6 +246,10 @@ public static class SeedData
         var projectAurora = new Project { Slug = "aurora-residences", Name = "Aurora Residences", Description = "Ninety apartments and duplexes around a central garden in New Cairo, delivered in phases.", City = "New Cairo", District = "Fifth Settlement", Developer = "Aurora Development", CompletionDate = new DateOnly(2027, 6, 1), Status = ProjectStatus.Selling, IsFeatured = true };
         var projectMarina = new Project { Slug = "marina-heights", Name = "Marina Heights", Description = "Sea-facing chalets and penthouses on the North Coast with a private beach and marina.", City = "North Coast", District = "Sidi Heneish", Developer = "Marina Group", CompletionDate = new DateOnly(2026, 8, 1), Status = ProjectStatus.Selling, IsFeatured = true };
         var projectGrove = new Project { Slug = "the-grove", Name = "The Grove", Description = "Twenty-eight standalone villas on a gated site in Sheikh Zayed, completed and handed over.", City = "Sheikh Zayed", District = "Zayed 2000", Developer = "Grove Estates", CompletionDate = new DateOnly(2025, 11, 1), Status = ProjectStatus.Completed };
+        // Each development has one owner, and enquiries on its units go to them before the unit's own advisor.
+        // The Grove is deliberately left without an owner so the fallback can be seen working.
+        projectAurora.OwnerId = manager.Id;
+        projectMarina.OwnerId = manager.Id;
         db.Projects.AddRange(projectAurora, projectMarina, projectGrove);
 
         var properties = new List<Property>
