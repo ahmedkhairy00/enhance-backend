@@ -8,8 +8,9 @@ first start. Secrets are never written here: they live in the vault and are set 
 1. Applies the SQL Server migrations in `Data/Migrations`.
 2. Applies `Data/SchemaPatches` (additive columns, no-op when they are already there).
 3. Seeds the owner's workspace when `Seed:Enabled` is true, which is the default in every environment. Production
-   sets it explicitly to `true`. Outside Development the seed refuses to invent an admin password, so a fresh
-   database needs `Seed__AdminPassword` set.
+   sets it explicitly to `true`. Outside Development the seed never invents an admin password: on a fresh database
+   without `Seed__AdminPassword` the whole seed is skipped, one warning says why, and the API starts and serves with
+   no workspace rather than refusing to start.
 4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is also the default.
 
 ### The two switches
@@ -23,9 +24,12 @@ creates the owner's workspace and the four demo workspaces.
 | **`Seed__DemoTenants` off** | Nothing is seeded. | The owner's workspace only, exactly as it was before the demo workspaces existed. |
 
 What a bare production start does, stated plainly: it creates the workspace the site resolves at its own host, with
-`admin@enhance.local` and the password `Seed__AdminPassword` supplies, and the four demo workspaces beside it. On a
-database that already holds the owner's workspace the seed exits early, so nothing is duplicated; the demo seeder
-only creates slugs that are absent. The owner's workspace is never renamed, given a demo user, or otherwise touched.
+`admin@enhance.local` and the password `Seed__AdminPassword` supplies, and the four demo workspaces beside it. If
+`Seed__AdminPassword` is missing on a fresh database, nothing is seeded at all (no tenant row, no demo workspaces), a
+single warning is logged, and the API starts normally: a site with an empty catalogue can be fixed by setting the
+variable and restarting, an API that will not start cannot. On a database that already holds the owner's workspace the
+seed exits early, so nothing is duplicated; the demo seeder only creates slugs that are absent. The owner's workspace
+is never renamed, given a demo user, or otherwise touched.
 
 `Tenancy__DefaultSlug` is the slug the owner's workspace is created with, and it has to be the first label of the
 site's own host: production sets it to `enahnce`, which is the host the API answers on. A workspace with any other
