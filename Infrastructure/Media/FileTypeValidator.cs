@@ -1,4 +1,4 @@
-using SixLabors.ImageSharp;
+using ImageMagick;
 
 namespace Enhance.Api.Infrastructure.Media;
 
@@ -80,8 +80,9 @@ public static class FileTypeValidator
         {
             try
             {
-                var info = await Image.IdentifyAsync(stream, ct);
-                if (info is null) return "The image could not be read.";
+                // Header-only read: proves the bytes parse as the image format the signature claims.
+                var info = new MagickImageInfo(stream);
+                if (info.Width == 0 || info.Height == 0) return "The image could not be read.";
             }
             catch (Exception)
             {
