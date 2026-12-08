@@ -16,6 +16,12 @@ namespace Enhance.Api.Features.Content;
 public static class HeroEndpoints
 {
     private const string HeroKey = "hero";
+
+    /// <summary>
+    /// The three shapes an admin can pick for the hero. A hero with none of them saved keeps inferring its shape
+    /// from the data, which is how every workspace rendered before this existed.
+    /// </summary>
+    private static readonly string[] HeroTypes = ["slider", "video", "basic"];
     private const string SectionNamespace = "section";
     private const string ItemNamespace = "sectionItem";
 
@@ -29,6 +35,7 @@ public static class HeroEndpoints
         VideoUrl: null,
         IntervalMs: 7000,
         IsPublished: true,
+        Type: null,
         Slides: new List<HeroSlideDto>
         {
             new(null, "/assets/images/hero-1.jpg", "New Cairo at dusk", 1),
@@ -79,7 +86,8 @@ public static class HeroEndpoints
                 Slides: section.Items
                     .OrderBy(i => i.SortOrder)
                     .Select(i => new HeroSlideDto(i.Id, i.ImageUrl ?? "", Caption(i), i.SortOrder))
-                    .ToList()));
+                    .ToList(),
+                Type: extra.Type));
         })
         .WithName("GetHero")
         .AllowAnonymous();
@@ -123,6 +131,7 @@ public static class HeroEndpoints
                 IsPublished: section.IsPublished,
                 Slides: section.Items.OrderBy(i => i.SortOrder)
                     .Select(i => new HeroSlideDto(i.Id, i.ImageUrl ?? "", i.Title, i.SortOrder)).ToList(),
+                Type: extra.Type,
                 Translations: translations));
         })
         .WithName("GetHeroAdmin");
@@ -135,6 +144,11 @@ public static class HeroEndpoints
             if (request.SecondaryLabel is not null && !IsUrl(request.SecondaryUrl)) return ApiResults.BadRequest("secondaryUrl must be a path starting with / or an absolute http(s) URL.");
             if (request.VideoUrl is not null && !IsAbsoluteHttp(request.VideoUrl)) return ApiResults.BadRequest("videoUrl must be an absolute http(s) URL.");
             if (request.IntervalMs is < 2000 or > 20000) return ApiResults.BadRequest("intervalMs must be between 2000 and 20000.");
+
+            // Null is a real answer: it means the workspace has not chosen, and the hero keeps inferring its shape.
+            var heroType = string.IsNullOrWhiteSpace(request.Type) ? null : request.Type.Trim().ToLowerInvariant();
+            if (heroType is not null && !HeroTypes.Contains(heroType))
+                return ApiResults.BadRequest("type must be slider, video or basic.");
 
             var slides = request.Slides ?? Array.Empty<HeroSlideInput>();
             if (slides.Count > 8) return ApiResults.BadRequest("A hero holds at most 8 slides.");
@@ -169,7 +183,7 @@ public static class HeroEndpoints
             section.ActionUrl = request.PrimaryUrl;
             section.IsPublished = request.IsPublished ?? true;
             section.DataJson = HeroExtra.Write(new HeroExtra(
-                request.SecondaryLabel, request.SecondaryUrl, request.VideoUrl, request.IntervalMs ?? Defaults.IntervalMs));
+                request.SecondaryLabel, request.SecondaryUrl, request.VideoUrl, request.IntervalMs ?? Defaults.IntervalMs, heroType));
 
             // Delete and insert through the set itself. Adding a slide through the loaded navigation left the
             // new row tracked as modified, so the save issued an UPDATE for a row that did not exist yet.
@@ -256,21 +270,21 @@ public static class HeroEndpoints
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 
     /// <summary>The parts of the hero that have no column of their own, kept together in the section's DataJson.</summary>
-    private sealed record HeroExtra(string? SecondaryLabel, string? SecondaryUrl, string? VideoUrl, int IntervalMs)
+    private sealed record HeroExtra(string? SecondaryLabel, string? SecondaryUrl, string? VideoUrl, int IntervalMs, string? Type)
     {
         private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
         public static HeroExtra Read(string? json)
         {
-            if (string.IsNullOrWhiteSpace(json)) return new(null, null, null, 7000);
+            if (string.IsNullOrWhiteSpace(json)) return new(null, null, null, 7000, null);
             try
             {
                 var parsed = JsonSerializer.Deserialize<HeroExtra>(json, Options);
-                return parsed ?? new HeroExtra(null, null, null, 7000);
+                return parsed ?? new HeroExtra(null, null, null, 7000, null);
             }
             catch (JsonException)
             {
-                return new HeroExtra(null, null, null, 7000);
+                return new HeroExtra(null, null, null, 7000, null);
             }
         }
 
@@ -295,6 +309,7 @@ public sealed record HeroDto(
     int IntervalMs,
     bool IsPublished,
     IReadOnlyList<HeroSlideDto> Slides,
+    string? Type = null,
     IReadOnlyDictionary<string, HeroTextDto>? Translations = null);
 
 public sealed record HeroSlideInput(string ImageUrl, string? Caption);
@@ -311,4 +326,5 @@ public sealed record HeroUpdateRequest(
     int? IntervalMs,
     bool? IsPublished,
     IReadOnlyList<HeroSlideInput>? Slides,
-    IReadOnlyDictionary<string, HeroTextDto>? Translations);
+    IReadOnlyDictionary<string, HeroTextDto>? Translations,
+    string? Type = null);
