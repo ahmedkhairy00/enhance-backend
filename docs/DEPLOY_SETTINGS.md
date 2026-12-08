@@ -64,27 +64,35 @@ until they are deleted by hand.
 
 1. **The site starts** and the migrations run. If it does not come up, the connection string is the first suspect:
    check it against the panel, keeping in mind that the app needs the **local** connection string, not the remote one.
-2. **Create the first admin through signup, not the seed.** Production has no users and no demo data. One call creates
-   the workspace, its trial subscription and the first admin:
+2. **Check `/api/health`** returns `{"status":"ok"}`. Health answers before any workspace exists, so it is the
+   right thing to check on a fresh deployment.
+3. **Create the first workspace through signup, not the seed.** Production has no users and no demo data. One call
+   creates the workspace, its trial subscription and the first admin:
 
    ```
    POST /api/auth/signup
-   { "workspaceName": "...", "slug": "...", "email": "...", "password": "...", "fullName": "..." }
+   { "companyName": "Enhance", "fullName": "...", "email": "...", "password": "..." }
    ```
 
-   The slug is the workspace's public identity; the trial is 14 days on the Growth plan, no card, and the data stays
-   when it ends.
-3. **Sign in** on the admin URL with that account and set the brand name, the languages and the site content. Nothing
+   The slug is generated from `companyName` and cannot be chosen: lowercase, and anything that is not a letter or a
+   digit becomes a dash, so "Enhance" becomes `enhance` and "Enhance Real Estate" becomes `enhance-real-estate`. The
+   trial is 14 days on the Growth plan, no card, and the data stays when it ends.
+4. **The slug has to match the host.** A request to `enhance.runasp.net` is resolved by its first label, so the site
+   only finds its workspace when the slug is `enhance`; the web app sends the same value as the `X-Tenant` header. A
+   workspace with any other slug cannot be reached from the deployed site, so the company name has to read exactly
+   like the subdomain.
+5. **Sign in** on the admin URL with that account and set the brand name, the languages and the site content. Nothing
    the site shows is hard-coded in the frontend, so this is configuration rather than a deploy.
-4. **Check `/api/health`** returns `{"status":"ok"}`.
-5. **Never turn `Seed__Enabled` on in production.** It creates the demo tenant with `admin@enhance.local` and sample
-   properties, which is exactly the account that must not exist on a real site.
+6. **Never turn `Seed__Enabled` on in production.** It creates the demo tenant with `admin@enhance.local`, three more
+   demo logins whose password is in this repository, and sample properties: exactly what must not exist on a real site.
+   The plans a workspace needs are reference data and are created on every start without seeding.
 
 ## Still missing before this is a real site
 
 - the R2 values (account id, bucket, access key id, secret access key, public base) to move media off local disk;
 - SMTP credentials, so email campaigns and password resets leave the server;
-- the final hostname, for `Jwt__Issuer`, `Cors__AllowedOrigins__0` and `Storage__PublicBaseUrl`;
+- the Vercel site URL, for `Cors__AllowedOrigins__0` and `Email__PublicWebUrl`; the API host itself is known
+  (`https://enhance.runasp.net`) and belongs in `Jwt__Issuer`, `Storage__PublicBaseUrl` and `Email__PublicApiUrl`;
 - the Vercel site, with `API_BASE_URL` pointing at this API.
 
 ## How this repository gets deployed

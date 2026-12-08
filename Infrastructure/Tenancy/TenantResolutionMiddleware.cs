@@ -7,6 +7,18 @@ public sealed class TenantResolutionMiddleware
 {
     public const string HeaderName = "X-Tenant";
 
+    /// <summary>
+    /// Endpoints that must answer before any tenant exists. Health is the liveness probe a deployment is
+    /// checked with, and signup is how the first workspace is created, so both have to be reachable on a
+    /// database that has no tenant yet. Nothing else is exempt: with no tenant context the entity query
+    /// filters widen to every tenant, so an exempt endpoint must not read tenant-scoped data.
+    /// </summary>
+    private static readonly PathString[] TenantFreePaths =
+    {
+        "/api/health",
+        "/api/auth/signup"
+    };
+
     private readonly RequestDelegate _next;
     private readonly ILogger<TenantResolutionMiddleware> _log;
 
@@ -18,6 +30,15 @@ public sealed class TenantResolutionMiddleware
 
     public async Task InvokeAsync(HttpContext context, ITenantContext tenantContext, TenantStore tenants, IConfiguration config)
     {
+        foreach (var path in TenantFreePaths)
+        {
+            if (context.Request.Path.StartsWithSegments(path))
+            {
+                await _next(context);
+                return;
+            }
+        }
+
         var candidate = context.Request.Headers[HeaderName].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(candidate)) candidate = ResolveFromHost(context.Request.Host.Host);
 
