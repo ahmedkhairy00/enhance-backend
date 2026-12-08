@@ -47,6 +47,38 @@ public sealed class MediaService
         var extension = Path.GetExtension(fileName);
         if (string.IsNullOrWhiteSpace(extension)) extension = isVideo ? ".mp4" : ".bin";
 
+        // A video that is stored as sent never needs to sit in memory: it goes through a temp file, so a
+        // 200 MB upload costs disk instead of RAM. The host this runs on has 256 MB of it.
+        if (isVideo && VideoPassthrough)
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"{asset.Id}{extension.ToLowerInvariant()}");
+            try
+            {
+                await using (var file = File.Create(temp))
+                    await stream.CopyToAsync(file, ct);
+
+                asset.SizeBytes = new FileInfo(temp).Length;
+                // No re-encode happens on this path, so the key keeps the uploaded extension.
+                var passthroughKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
+                await using (var read = File.OpenRead(temp))
+                    await _storage.SaveAsync(read, passthroughKey, contentType, ct);
+                asset.StorageKey = passthroughKey;
+                asset.Status = MediaStatus.Ready;
+                asset.Error = null;
+                _log.LogInformation("Stored video {Key} without transcoding", baseKey);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+
+            if (asset.IsCover) await ClearOtherCoversAsync(propertyId, projectId, asset.Id, ct);
+
+            _db.MediaAssets.Add(asset);
+            await _db.SaveChangesAsync(ct);
+            return asset;
+        }
+
         await using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, ct);
         buffer.Position = 0;
@@ -119,14 +151,6 @@ public sealed class MediaService
 
     private async Task ProcessVideoAsync(MediaAsset asset, MemoryStream buffer, string baseKey, CancellationToken ct)
     {
-        if (VideoPassthrough)
-        {
-            // Media:VideoMode=Passthrough: the upload is stored and served exactly as it arrived.
-            // No FFmpeg on the host, so no duration probe, no poster and no 720p rendition.
-            _log.LogInformation("Stored video {Key} without transcoding", baseKey);
-            return;
-        }
-
         var temp = Path.Combine(Path.GetTempPath(), $"{asset.Id}{Path.GetExtension(asset.OriginalFileName)}");
         await File.WriteAllBytesAsync(temp, buffer.ToArray(), ct);
         try
