@@ -154,9 +154,7 @@ public static class SeedData
             new() { Key = "brand.name", Value = "Enhance", Group = "brand" },
             new() { Key = "brand.tagline", Value = "Luxury property, handled properly", Group = "brand" },
             new() { Key = "brand.legalName", Value = "Enhance Real Estate", Group = "brand" },
-            new() { Key = "contact.whatsapp", Value = "+20 100 000 0000", Group = "contact" },
             new() { Key = "contact.hours", Value = "Sun to Thu, 10:00 to 19:00", Group = "contact" },
-            new() { Key = "footer.note", Value = "Registered brokerage. Prices exclude transfer fees.", Group = "footer" }
         };
         db.SiteSettings.AddRange(settings);
 
