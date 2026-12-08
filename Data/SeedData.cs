@@ -184,7 +184,6 @@ public static class SeedData
         stats.Items.Add(new SectionItem { Value = "8", Label = "Properties" });
         stats.Items.Add(new SectionItem { Value = "3", Label = "Projects" });
         stats.Items.Add(new SectionItem { Value = "5", Label = "Languages" });
-        stats.Items.Add(new SectionItem { Value = "48h", Label = "Median time to first reply" });
 
         var testimonials = Section(home, "testimonials", SectionKind.Testimonials, "CLIENTS", "What clients say", null, null, null, null);
         testimonials.Items.Add(new SectionItem { Title = "Nour H.", Label = "Bought in Sheikh Zayed", Body = "The advisor knew the compound, the fees and the paperwork. No surprises at signing." });
