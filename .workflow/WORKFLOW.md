@@ -112,3 +112,16 @@ Follow `.workflow/` and `tasks/<id>/` files. They are the source of truth after 
 ## 12. Definition of done (per task)
 
 All acceptance criteria met with evidence; PLAN.md approved and WORK_LOG.md complete; lint and tests green; E2E report written and BUGS.md with zero open items; UI matches the design with no hardcoded values and all states covered; FRONTEND_API_CHANGES.md written from real responses; cleanup confirmed by him.
+
+## Browser-level form check (added 2026-12-08)
+
+The HTTP-level stage is not enough on its own: it passed while every reactive form in the app was
+unbound (nx-field was not a ControlValueAccessor, so no keystroke reached the model).
+
+Before calling any form work done, run the real forms in a real browser:
+
+    node scripts/e2e-forms.mjs          # in enhance-web, with the app and API running
+
+It fills the public enquiry form with bad input and asserts three field errors appear, fills it
+correctly and asserts the confirmation, then tries the staff login with a wrong password and asserts
+it is rejected before signing in properly. It exits non-zero on any failure, so it can gate a build.
