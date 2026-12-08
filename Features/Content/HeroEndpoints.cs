@@ -1,0 +1,285 @@
+using System.Text.Json;
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Enhance.Api.Features.Content;
+
+/// <summary>
+/// The hero is a page section like any other, so it inherits the translation pipeline, the tenant filter and the
+/// publish flag. What this file adds is a shape an admin screen can actually edit: one headline, one subline, two
+/// actions, a set of slides and an optional video, all of it read and written through a single pair of endpoints.
+/// A workspace that has never touched the hero still renders a complete one, because the defaults below are
+/// returned rather than an empty section.
+/// </summary>
+public static class HeroEndpoints
+{
+    private const string HeroKey = "hero";
+    private const string SectionNamespace = "section";
+    private const string ItemNamespace = "sectionItem";
+
+    private static readonly HeroDto Defaults = new(
+        IsConfigured: false,
+        Eyebrow: "Luxury real estate",
+        Headline: "Homes worth the move",
+        Subline: "A curated catalogue of homes, with verified pricing, honest photography and an advisor who answers.",
+        Primary: new HeroActionDto("Browse properties", "/properties"),
+        Secondary: new HeroActionDto("Talk to an advisor", "/#contact"),
+        VideoUrl: null,
+        IntervalMs: 7000,
+        IsPublished: true,
+        Slides: new List<HeroSlideDto>
+        {
+            new(null, "/assets/images/hero-1.jpg", "New Cairo at dusk", 1),
+            new(null, "/assets/images/hero-2.jpg", "Sheikh Zayed, west facing", 2),
+            new(null, "/assets/images/hero-3.jpg", "North Coast, sea line", 3)
+        });
+
+    public static IEndpointRouteBuilder MapHeroEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/content/hero", async (AppDbContext db, LanguageCatalog languages, HttpContext http, CancellationToken ct, string? lang = null) =>
+        {
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, new[] { SectionNamespace, ItemNamespace }, ct);
+
+            var section = await LoadAsync(db, ct);
+            if (section is null) return Results.Ok(Defaults);
+
+            var extra = HeroExtra.Read(section.DataJson);
+            return Results.Ok(new HeroDto(
+                IsConfigured: true,
+                Eyebrow: loc.T(SectionNamespace, section.Id.ToString(), "eyebrow", section.Eyebrow ?? ""),
+                Headline: loc.T(SectionNamespace, section.Id.ToString(), "title", section.Title),
+                Subline: loc.T(SectionNamespace, section.Id.ToString(), "subtitle", section.Subtitle ?? ""),
+                Primary: new HeroActionDto(
+                    loc.T(SectionNamespace, section.Id.ToString(), "actionLabel", section.ActionLabel ?? Defaults.Primary.Label),
+                    section.ActionUrl ?? Defaults.Primary.Url),
+                Secondary: extra.SecondaryLabel is null
+                    ? Defaults.Secondary
+                    : new HeroActionDto(extra.SecondaryLabel, extra.SecondaryUrl ?? Defaults.Secondary!.Url),
+                VideoUrl: extra.VideoUrl,
+                IntervalMs: extra.IntervalMs,
+                IsPublished: section.IsPublished,
+                Slides: section.Items
+                    .OrderBy(i => i.SortOrder)
+                    .Select(i => new HeroSlideDto(i.Id, i.ImageUrl ?? "", loc.T(ItemNamespace, i.Id.ToString(), "title", i.Title), i.SortOrder))
+                    .ToList()));
+        })
+        .WithName("GetHero")
+        .AllowAnonymous();
+
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+
+        admin.MapGet("/hero", async (AppDbContext db, LanguageCatalog languages, CancellationToken ct) =>
+        {
+            var section = await LoadAsync(db, ct);
+            if (section is null) return Results.Ok(Defaults);
+
+            var extra = HeroExtra.Read(section.DataJson);
+            var languagesActive = (await languages.ActiveAsync(ct)).Select(l => l.Code).ToList();
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+
+            var rows = await db.Translations.AsNoTracking()
+                .Where(t => (t.Namespace == SectionNamespace && t.EntityKey == section.Id.ToString())
+                         || (t.Namespace == ItemNamespace && section.Items.Select(i => i.Id.ToString()).Contains(t.EntityKey)))
+                .ToListAsync(ct);
+
+            var translations = languagesActive
+                .Where(code => !string.Equals(code, defaultLanguage, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(
+                    code => code,
+                    code => new HeroTextDto(
+                        Text(rows, code, section.Id, "eyebrow"),
+                        Text(rows, code, section.Id, "title"),
+                        Text(rows, code, section.Id, "subtitle"),
+                        Text(rows, code, section.Id, "actionLabel"),
+                        null));
+
+            return Results.Ok(new HeroDto(
+                IsConfigured: true,
+                Eyebrow: section.Eyebrow ?? "",
+                Headline: section.Title,
+                Subline: section.Subtitle ?? "",
+                Primary: new HeroActionDto(section.ActionLabel ?? Defaults.Primary.Label, section.ActionUrl ?? Defaults.Primary.Url),
+                Secondary: extra.SecondaryLabel is null ? Defaults.Secondary : new HeroActionDto(extra.SecondaryLabel, extra.SecondaryUrl ?? Defaults.Secondary!.Url),
+                VideoUrl: extra.VideoUrl,
+                IntervalMs: extra.IntervalMs,
+                IsPublished: section.IsPublished,
+                Slides: section.Items.OrderBy(i => i.SortOrder)
+                    .Select(i => new HeroSlideDto(i.Id, i.ImageUrl ?? "", i.Title, i.SortOrder)).ToList(),
+                Translations: translations));
+        })
+        .WithName("GetHeroAdmin");
+
+        admin.MapPut("/hero", async (HeroUpdateRequest request, AppDbContext db, LanguageCatalog languages, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Headline)) return ApiResults.BadRequest("headline is required.");
+            if (string.IsNullOrWhiteSpace(request.PrimaryLabel)) return ApiResults.BadRequest("primaryLabel is required.");
+            if (!IsUrl(request.PrimaryUrl)) return ApiResults.BadRequest("primaryUrl must be a path starting with / or an absolute http(s) URL.");
+            if (request.SecondaryLabel is not null && !IsUrl(request.SecondaryUrl)) return ApiResults.BadRequest("secondaryUrl must be a path starting with / or an absolute http(s) URL.");
+            if (request.VideoUrl is not null && !IsAbsoluteHttp(request.VideoUrl)) return ApiResults.BadRequest("videoUrl must be an absolute http(s) URL.");
+            if (request.IntervalMs is < 2000 or > 20000) return ApiResults.BadRequest("intervalMs must be between 2000 and 20000.");
+
+            var slides = request.Slides ?? Array.Empty<HeroSlideInput>();
+            if (slides.Count > 8) return ApiResults.BadRequest("A hero holds at most 8 slides.");
+            foreach (var slide in slides)
+            {
+                if (!IsUrl(slide.ImageUrl)) return ApiResults.BadRequest("Every slide needs an image path or URL.");
+            }
+
+            var activeLanguages = (await languages.ActiveAsync(ct)).Select(l => l.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (request.Translations is not null)
+            {
+                foreach (var code in request.Translations.Keys)
+                {
+                    if (!activeLanguages.Contains(code)) return ApiResults.BadRequest($"Unknown language '{code}'.");
+                }
+            }
+
+            var section = await LoadAsync(db, ct);
+            if (section is null)
+            {
+                var page = await db.SitePages.OrderBy(p => p.Slug).FirstOrDefaultAsync(ct);
+                if (page is null) return ApiResults.BadRequest("The site has no page to hold a hero yet.");
+                section = new SiteSection { PageId = page.Id, Key = HeroKey, Kind = SectionKind.Hero, SortOrder = 0 };
+                db.SiteSections.Add(section);
+                await db.SaveChangesAsync(ct);
+            }
+
+            section.Eyebrow = request.Eyebrow;
+            section.Title = request.Headline.Trim();
+            section.Subtitle = request.Subline;
+            section.ActionLabel = request.PrimaryLabel.Trim();
+            section.ActionUrl = request.PrimaryUrl;
+            section.IsPublished = request.IsPublished ?? true;
+            section.DataJson = HeroExtra.Write(new HeroExtra(
+                request.SecondaryLabel, request.SecondaryUrl, request.VideoUrl, request.IntervalMs ?? Defaults.IntervalMs));
+
+            db.SectionItems.RemoveRange(section.Items);
+            section.Items.Clear();
+            var order = 1;
+            foreach (var slide in slides)
+            {
+                section.Items.Add(new SectionItem
+                {
+                    ImageUrl = slide.ImageUrl,
+                    Title = slide.Caption ?? string.Empty,
+                    SortOrder = order++
+                });
+            }
+
+            if (request.Translations is not null)
+            {
+                foreach (var (code, text) in request.Translations)
+                {
+                    await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "eyebrow", text.Eyebrow, ct);
+                    await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "title", text.Headline, ct);
+                    await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "subtitle", text.Subline, ct);
+                    await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "actionLabel", text.PrimaryLabel, ct);
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { saved = true, sectionId = section.Id, slides = slides.Count });
+        })
+        .WithName("UpdateHeroAdmin");
+
+        return app;
+    }
+
+    private static Task<SiteSection?> LoadAsync(AppDbContext db, CancellationToken ct) =>
+        db.SiteSections
+            .Include(s => s.Items.OrderBy(i => i.SortOrder))
+            .Where(s => s.Key == HeroKey)
+            .OrderBy(s => s.SortOrder)
+            .FirstOrDefaultAsync(ct);
+
+    private static string? Text(IEnumerable<Translation> rows, string code, Guid entityId, string field) =>
+        rows.FirstOrDefault(t => t.LanguageCode == code
+                              && t.Namespace == SectionNamespace
+                              && t.EntityKey == entityId.ToString()
+                              && t.Field == field)?.Value;
+
+    private static async Task UpsertAsync(AppDbContext db, string code, string ns, string key, string field, string? value, CancellationToken ct)
+    {
+        if (value is null) return;
+        var existing = await db.Translations.FirstOrDefaultAsync(
+            t => t.LanguageCode == code && t.Namespace == ns && t.EntityKey == key && t.Field == field, ct);
+        if (existing is null)
+        {
+            db.Translations.Add(new Translation { LanguageCode = code, Namespace = ns, EntityKey = key, Field = field, Value = value });
+        }
+        else
+        {
+            existing.Value = value;
+            existing.UpdatedAt = DateTimeOffset.UtcNow;
+        }
+    }
+
+    private static bool IsUrl(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && (value.StartsWith('/') || IsAbsoluteHttp(value));
+
+    private static bool IsAbsoluteHttp(string? value) =>
+        !string.IsNullOrWhiteSpace(value)
+        && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>The parts of the hero that have no column of their own, kept together in the section's DataJson.</summary>
+    private sealed record HeroExtra(string? SecondaryLabel, string? SecondaryUrl, string? VideoUrl, int IntervalMs)
+    {
+        private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+
+        public static HeroExtra Read(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return new(null, null, null, 7000);
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<HeroExtra>(json, Options);
+                return parsed ?? new HeroExtra(null, null, null, 7000);
+            }
+            catch (JsonException)
+            {
+                return new HeroExtra(null, null, null, 7000);
+            }
+        }
+
+        public static string Write(HeroExtra extra) => JsonSerializer.Serialize(extra, Options);
+    }
+}
+
+public sealed record HeroActionDto(string Label, string Url);
+
+public sealed record HeroSlideDto(Guid? Id, string ImageUrl, string? Caption, int SortOrder);
+
+public sealed record HeroTextDto(string? Eyebrow, string? Headline, string? Subline, string? PrimaryLabel, string? SecondaryLabel);
+
+public sealed record HeroDto(
+    bool IsConfigured,
+    string Eyebrow,
+    string Headline,
+    string Subline,
+    HeroActionDto Primary,
+    HeroActionDto? Secondary,
+    string? VideoUrl,
+    int IntervalMs,
+    bool IsPublished,
+    IReadOnlyList<HeroSlideDto> Slides,
+    IReadOnlyDictionary<string, HeroTextDto>? Translations = null);
+
+public sealed record HeroSlideInput(string ImageUrl, string? Caption);
+
+public sealed record HeroUpdateRequest(
+    string? Eyebrow,
+    string Headline,
+    string Subline,
+    string PrimaryLabel,
+    string PrimaryUrl,
+    string? SecondaryLabel,
+    string? SecondaryUrl,
+    string? VideoUrl,
+    int? IntervalMs,
+    bool? IsPublished,
+    IReadOnlyList<HeroSlideInput>? Slides,
+    IReadOnlyDictionary<string, HeroTextDto>? Translations);
