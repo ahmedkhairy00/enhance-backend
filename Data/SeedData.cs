@@ -185,6 +185,10 @@ public static class SeedData
         stats.Items.Add(new SectionItem { Value = "3", Label = "Projects" });
         stats.Items.Add(new SectionItem { Value = "5", Label = "Languages" });
 
+        // The vision band's words are the business's own claim about itself, so the slots are seeded empty and the
+        // block renders nothing until a workspace fills them. Eyebrow, title (| marks the gold italic line), body
+        // and an optional button.
+        var vision = Section(home, "vision", SectionKind.RichText, null, "", null, null, null, null);
         var testimonials = Section(home, "testimonials", SectionKind.Testimonials, "CLIENTS", "What clients say", null, null, null, null);
         testimonials.Items.Add(new SectionItem { Title = "Nour H.", Label = "Bought in Sheikh Zayed", Body = "The advisor knew the compound, the fees and the paperwork. No surprises at signing." });
         testimonials.Items.Add(new SectionItem { Title = "Karim A.", Label = "Sold in New Cairo", Body = "The photos and the floor plan were ready before the first viewing, so viewings were serious." });
