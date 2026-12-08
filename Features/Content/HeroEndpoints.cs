@@ -48,23 +48,37 @@ public static class HeroEndpoints
             if (section is null) return Results.Ok(Defaults);
 
             var extra = HeroExtra.Read(section.DataJson);
+
+            // One hero, one language. The columns on the section hold the default language, and every other
+            // language lives in a translation row; a field with no row in the requested language comes back empty
+            // rather than in the default language, so an Arabic hero never carries an English button. The page
+            // then uses its own translated default for that field.
+            var isDefaultLanguage = string.Equals(language, defaultLanguage, StringComparison.OrdinalIgnoreCase);
+            var rows = await db.Translations.AsNoTracking()
+                .Where(t => t.Namespace == SectionNamespace || t.Namespace == ItemNamespace)
+                .Where(t => t.EntityKey == section.Id.ToString() || section.Items.Select(i => i.Id.ToString()).Contains(t.EntityKey))
+                .ToListAsync(ct);
+            string? Copy(string field, string? own) => isDefaultLanguage ? own : Row(rows, language, section.Id, field);
+            string? Caption(SectionItem item) => isDefaultLanguage ? item.Title : Row(rows, language, item.Id, "title");
+
+            var secondaryLabel = Copy("secondaryLabel", extra.SecondaryLabel);
             return Results.Ok(new HeroDto(
                 IsConfigured: true,
-                Eyebrow: loc.T(SectionNamespace, section.Id.ToString(), "eyebrow", section.Eyebrow ?? ""),
-                Headline: loc.T(SectionNamespace, section.Id.ToString(), "title", section.Title),
-                Subline: loc.T(SectionNamespace, section.Id.ToString(), "subtitle", section.Subtitle ?? ""),
+                Eyebrow: Copy("eyebrow", section.Eyebrow ?? "") ?? "",
+                Headline: Copy("title", section.Title) ?? "",
+                Subline: Copy("subtitle", section.Subtitle ?? "") ?? "",
                 Primary: new HeroActionDto(
-                    loc.T(SectionNamespace, section.Id.ToString(), "actionLabel", section.ActionLabel ?? Defaults.Primary.Label),
+                    Copy("actionLabel", section.ActionLabel ?? Defaults.Primary.Label) ?? "",
                     section.ActionUrl ?? Defaults.Primary.Url),
-                Secondary: extra.SecondaryLabel is null
-                    ? Defaults.Secondary
-                    : new HeroActionDto(extra.SecondaryLabel, extra.SecondaryUrl ?? Defaults.Secondary!.Url),
+                Secondary: secondaryLabel is null
+                    ? (isDefaultLanguage ? Defaults.Secondary : null)
+                    : new HeroActionDto(secondaryLabel, extra.SecondaryUrl ?? Defaults.Secondary!.Url),
                 VideoUrl: extra.VideoUrl,
                 IntervalMs: extra.IntervalMs,
                 IsPublished: section.IsPublished,
                 Slides: section.Items
                     .OrderBy(i => i.SortOrder)
-                    .Select(i => new HeroSlideDto(i.Id, i.ImageUrl ?? "", loc.T(ItemNamespace, i.Id.ToString(), "title", i.Title), i.SortOrder))
+                    .Select(i => new HeroSlideDto(i.Id, i.ImageUrl ?? "", Caption(i), i.SortOrder))
                     .ToList()));
         })
         .WithName("GetHero")
@@ -95,7 +109,7 @@ public static class HeroEndpoints
                         Text(rows, code, section.Id, "title"),
                         Text(rows, code, section.Id, "subtitle"),
                         Text(rows, code, section.Id, "actionLabel"),
-                        null));
+                        Text(rows, code, section.Id, "secondaryLabel")));
 
             return Results.Ok(new HeroDto(
                 IsConfigured: true,
@@ -186,6 +200,7 @@ public static class HeroEndpoints
                     await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "title", text.Headline, ct);
                     await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "subtitle", text.Subline, ct);
                     await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "actionLabel", text.PrimaryLabel, ct);
+                    await UpsertAsync(db, code, SectionNamespace, section.Id.ToString(), "secondaryLabel", text.SecondaryLabel, ct);
                 }
             }
 
@@ -203,6 +218,12 @@ public static class HeroEndpoints
             .Where(s => s.Key == HeroKey)
             .OrderBy(s => s.SortOrder)
             .FirstOrDefaultAsync(ct);
+
+    private static string? Row(IEnumerable<Translation> rows, string code, Guid entityId, string field) =>
+        rows.FirstOrDefault(t => t.LanguageCode == code
+                              && t.Namespace == SectionNamespace
+                              && t.EntityKey == entityId.ToString()
+                              && t.Field == field)?.Value;
 
     private static string? Text(IEnumerable<Translation> rows, string code, Guid entityId, string field) =>
         rows.FirstOrDefault(t => t.LanguageCode == code
