@@ -6,6 +6,7 @@ using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Admin;
 using Enhance.Api.Features.Auth;
+using Enhance.Api.Features.Tenancy;
 using Enhance.Api.Features.Content;
 using Enhance.Api.Features.Email;
 using Enhance.Api.Features.Leads;
@@ -102,6 +103,7 @@ builder.Services.AddAuthorization(options =>
 });
 
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<Enhance.Api.Features.Tenancy.WorkspaceFactory>();
 builder.Services.AddScoped<Enhance.Api.Infrastructure.Subscriptions.EntitlementService>();
 builder.Services.AddScoped<LanguageCatalog>();
 builder.Services.AddScoped<Enhance.Api.Features.Admin.ITenantInfo, Enhance.Api.Common.TenantInfo>();
@@ -219,6 +221,7 @@ api.MapGet("/health", () => Results.Ok(new
 
 api.MapAuthEndpoints();
 api.MapSignupEndpoints();
+api.MapTenantBulkEndpoints();
 api.MapPropertyEndpoints();
 api.MapProjectEndpoints();
 api.MapMediaEndpoints();
