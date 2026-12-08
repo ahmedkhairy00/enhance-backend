@@ -79,6 +79,23 @@ public static class ContentEndpoints
             return Results.Ok(MapPage(page, Localizer.Empty));
         });
 
+        admin.MapGet("/pages", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var pages = await db.SitePages.AsNoTracking()
+                .Include(p => p.Sections)
+                .OrderBy(p => p.Slug)
+                .ToListAsync(ct);
+            return Results.Ok(pages.Select(p => new
+            {
+                p.Id,
+                p.Slug,
+                p.Title,
+                p.IsPublished,
+                Sections = p.Sections.Count
+            }).ToList());
+        })
+        .WithName("ListContentPagesAdmin");
+
         admin.MapPut("/sections/{id:guid}", async (Guid id, SectionUpdateRequest request, AppDbContext db, CancellationToken ct) =>
         {
             var section = await db.SiteSections.FirstOrDefaultAsync(s => s.Id == id, ct);
