@@ -294,7 +294,7 @@ public static class SeedData
         Tr("ar", "section", hero.Id.ToString(), "subtitle", "كتالوج مختار من الفيلات والبنتهاوس والشقق، بأسعار متأكد منها وصور تقدر تثق فيها.");
         Tr("ar", "section", hero.Id.ToString(), "actionLabel", "اتفرج على العقارات");
         Tr("ar", "section", featured.Id.ToString(), "eyebrow", "مختار بعناية");
-        Tr("ar", "section", featured.Id.ToString(), "title", "عقارات مميزة");
+        Tr("ar", "section", featured.Id.ToString(), "title", "عقارات|مميزة");
         Tr("ar", "section", featured.Id.ToString(), "subtitle", "اختيار الأسبوع من الكتالوج.");
         Tr("ar", "section", featured.Id.ToString(), "actionLabel", "كل العقارات");
         Tr("ar", "section", projectsSection.Id.ToString(), "eyebrow", "مشاريع");
