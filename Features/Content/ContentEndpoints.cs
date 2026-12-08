@@ -25,9 +25,14 @@ public static class ContentEndpoints
         // the email address never is, and the photograph only appears when someone uploaded one.
         group.MapGet("/team", async (AppDbContext db, CancellationToken ct) =>
         {
-            var staffRoles = new[] { "Admin", "Manager", "Sales", "Editor" };
+            // The tenant owner is not "the team": on a fresh workspace that would be a one-card block under
+            // "meet our advisors". Staff accounts only.
+            var ownerRoleId = await db.Roles.Where(r => r.Name == "PlatformOwner").Select(r => r.Id).FirstOrDefaultAsync(ct);
+            var ownerIds = ownerRoleId == Guid.Empty
+                ? new List<Guid>()
+                : await db.UserRoles.Where(ur => ur.RoleId == ownerRoleId).Select(ur => ur.UserId).ToListAsync(ct);
             var rows = await db.Users.AsNoTracking()
-                .Where(u => u.IsActive)
+                .Where(u => u.IsActive && !ownerIds.Contains(u.Id))
                 .OrderBy(u => u.FullName)
                 .Select(u => new { u.FullName, u.JobTitle, u.AvatarUrl })
                 .ToListAsync(ct);
