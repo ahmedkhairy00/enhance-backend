@@ -179,6 +179,8 @@ public static class SeedData
         offeringTeaser.Items.Add(new SectionItem { Title = "Five languages", Body = "Content is translated in the database, not in the template.", Icon = "globe", Value = "04" });
 
         var stats = Section(home, "stats", SectionKind.Stats, null, "The catalogue today", null, null, null, null);
+        var categories = Section(home, "categories", SectionKind.Categories, "BROWSE BY TYPE", "Property|Categories",
+            null, null, null, null);
         stats.Items.Add(new SectionItem { Value = "8", Label = "Properties" });
         stats.Items.Add(new SectionItem { Value = "3", Label = "Projects" });
         stats.Items.Add(new SectionItem { Value = "5", Label = "Languages" });
@@ -295,6 +297,8 @@ public static class SeedData
         Tr("ar", "section", hero.Id.ToString(), "actionLabel", "اتفرج على العقارات");
         Tr("ar", "section", featured.Id.ToString(), "eyebrow", "مختار بعناية");
         Tr("ar", "section", featured.Id.ToString(), "title", "عقارات|مميزة");
+        Tr("ar", "section", categories.Id.ToString(), "title", "أنواع|العقارات");
+        Tr("ar", "section", categories.Id.ToString(), "eyebrow", "تصفح حسب النوع");
         Tr("ar", "section", featured.Id.ToString(), "subtitle", "اختيار الأسبوع من الكتالوج.");
         Tr("ar", "section", featured.Id.ToString(), "actionLabel", "كل العقارات");
         Tr("ar", "section", projectsSection.Id.ToString(), "eyebrow", "مشاريع");
