@@ -389,6 +389,59 @@ public static class SeedData
         db.Translations.AddRange(translations);
         await db.SaveChangesAsync(ct);
 
+        // A sales desk with real work in it on a fresh database: a few enquiries routed to the seeded salesperson,
+        // and viewings on the calendar at times the booking grid actually offers.
+        if (!await db.Viewings.AnyAsync(ct) && await db.Properties.AnyAsync(ct))
+        {
+            var routed = await db.Leads.OrderBy(l => l.CreatedAt).Take(4).ToListAsync(ct);
+            var steps = new[] { "Call back about the asking price", "Send the floor plans", "Confirm the viewing", "Answer the mortgage question" };
+            for (var i = 0; i < routed.Count; i++)
+            {
+                routed[i].OwnerId = agent.Id;
+                routed[i].AssignedAt = DateTimeOffset.UtcNow.AddDays(-2);
+                routed[i].RoutingReason = "Advisor on the property";
+                routed[i].NextStep = steps[i];
+                routed[i].NextStepDueAt = DateTimeOffset.UtcNow.AddHours(i == 0 ? -6 : 24 * i);
+            }
+            await db.SaveChangesAsync(ct);
+
+            var cairo = TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo");
+            DateTimeOffset Slot(DateTime day, int hour)
+            {
+                var local = day.Date.AddHours(hour);
+                return new DateTimeOffset(local, cairo.GetUtcOffset(local)).ToUniversalTime();
+            }
+
+            var today = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, cairo).Date;
+            var byEmail = await db.Leads.ToDictionaryAsync(l => l.Email, l => l, ct);
+            Viewing Make(Property property, DateTimeOffset startsAt, ViewingStatus status, string email, AppUser? owner, string? notes)
+            {
+                byEmail.TryGetValue(email, out var lead);
+                return new Viewing
+                {
+                    PropertyId = property.Id,
+                    Property = property,
+                    LeadId = lead?.Id,
+                    Name = lead?.Name ?? "Walk-in",
+                    Email = lead?.Email ?? "walkin@example.com",
+                    Phone = lead?.Phone,
+                    Notes = notes,
+                    StartsAt = startsAt,
+                    DurationMinutes = 60,
+                    Status = status,
+                    OwnerId = owner?.Id,
+                    DecidedAt = status == ViewingStatus.Requested ? null : DateTimeOffset.UtcNow.AddHours(-1)
+                };
+            }
+
+            db.Viewings.AddRange(
+                Make(properties[1], Slot(today, 12), ViewingStatus.Confirmed, "mariam.adel@example.com", agent, "Wants to see the terrace light in the afternoon."),
+                Make(properties[0], Slot(today.AddDays(1), 10), ViewingStatus.Requested, "omar.fathy@example.com", agent, "Bring the price history."),
+                Make(properties[3], Slot(today.AddDays(1), 15), ViewingStatus.Requested, "hana.samir@example.com", null, "Nobody has picked this one up yet."),
+                Make(properties[4], Slot(today.AddDays(3), 11), ViewingStatus.Confirmed, "youssef.i@example.com", agent, "Cash buyer, wants the management contract too."));
+            await db.SaveChangesAsync(ct);
+        }
+
         var mediaPlan = new List<(Guid OwnerId, bool IsProperty, int Count)>();
         foreach (var project in new[] { projectAurora, projectMarina, projectGrove }) mediaPlan.Add((project.Id, false, 1));
         foreach (var property in properties) mediaPlan.Add((property.Id, true, 2));

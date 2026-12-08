@@ -26,6 +26,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
     public DbSet<MediaVariant> MediaVariants => Set<MediaVariant>();
     public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<Viewing> Viewings => Set<Viewing>();
     public DbSet<EmailCampaign> EmailCampaigns => Set<EmailCampaign>();
     public DbSet<EmailRecipient> EmailRecipients => Set<EmailRecipient>();
     public DbSet<EmailSuppression> EmailSuppressions => Set<EmailSuppression>();
@@ -163,6 +164,22 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.NextStep).HasMaxLength(300);
             e.HasIndex(x => new { x.OwnerId, x.Status });
             e.HasIndex(x => x.NextStepDueAt);
+        });
+
+        b.Entity<Viewing>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Email).HasMaxLength(320).IsRequired();
+            e.Property(x => x.Phone).HasMaxLength(40);
+            e.Property(x => x.Notes).HasMaxLength(4000);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.StatusReason).HasMaxLength(300);
+            e.HasIndex(x => x.StartsAt);
+            e.HasIndex(x => new { x.OwnerId, x.StartsAt });
+            e.HasIndex(x => new { x.PropertyId, x.StartsAt });
+            e.HasOne(x => x.Property).WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<EmailCampaign>(e =>
@@ -322,6 +339,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<Subscription>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<ComponentPermission>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<UploadSession>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Viewing>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
 
         // SQLite has no native DateTimeOffset ordering; store it as a sortable binary value in development.
         if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
