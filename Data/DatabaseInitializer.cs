@@ -27,9 +27,17 @@ public static class DatabaseInitializer
         // Plans and anything else the app needs to work at all, before any demo content.
         await ReferenceData.EnsureAsync(db, logger, ct);
 
-        if (config.GetValue("Seed:Enabled", true))
+        // Seeding is a development convenience that production has to ask for explicitly. The old default was
+        // "on", which meant a deployment that forgot the setting would try to seed a public database.
+        var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
+        var seedEnabled = config.GetValue<bool?>("Seed:Enabled") ?? environment.IsDevelopment();
+        if (seedEnabled)
         {
             await SeedData.SeedAsync(scope.ServiceProvider, config, logger, ct);
+        }
+        else
+        {
+            logger.LogInformation("Seeding is disabled for this environment");
         }
     }
 }
