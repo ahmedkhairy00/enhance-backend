@@ -21,6 +21,24 @@ public static class ContentEndpoints
         .WithName("ListLanguages")
         .AllowAnonymous();
 
+        // The team block's only honest source: the workspace's own staff accounts. Name and job title are public,
+        // the email address never is, and the photograph only appears when someone uploaded one.
+        group.MapGet("/team", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var staffRoles = new[] { "Admin", "Manager", "Sales", "Editor" };
+            var rows = await db.Users.AsNoTracking()
+                .Where(u => u.IsActive)
+                .OrderBy(u => u.FullName)
+                .Select(u => new { u.FullName, u.JobTitle, u.AvatarUrl })
+                .ToListAsync(ct);
+            return Results.Ok(rows
+                .Where(u => !string.IsNullOrWhiteSpace(u.FullName))
+                .Select(u => new TeamMemberDto(u.FullName, u.JobTitle, u.AvatarUrl))
+                .ToList());
+        })
+        .WithName("ListTeam")
+        .AllowAnonymous();
+
         group.MapGet("/site", async (AppDbContext db, LanguageCatalog languages, HttpContext http, CancellationToken ct, string? lang = null) =>
         {
             var (language, isRtl) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
@@ -333,3 +351,5 @@ public static class ContentEndpoints
             }).ToList());
     }
 }
+
+public sealed record TeamMemberDto(string FullName, string? JobTitle, string? AvatarUrl);

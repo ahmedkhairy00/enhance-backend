@@ -21,4 +21,4 @@ public enum RecipientStatus { Pending = 0, Sent = 1, Failed = 2, Skipped = 3 }
 
 public enum AudienceKind { Users = 0, Leads = 1, Everyone = 2, Custom = 3 }
 
-public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10 }
+public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10, Team = 11 }
