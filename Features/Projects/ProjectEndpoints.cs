@@ -1,6 +1,7 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Domain.Advertising;
 using Enhance.Api.Features.Media;
 using Enhance.Api.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +18,13 @@ public sealed record ProjectDetailDto(Guid Id, string Slug, string Name, string?
 public sealed record PropertyBriefDto(Guid Id, string Slug, string Title, decimal Price, string Currency, int Bedrooms, double AreaSqm, string? CoverUrl);
 
 public sealed record ProjectUpsertRequest(string Name, string? Description, string City, string District, string? Developer,
-    DateOnly? CompletionDate, string? Status, bool IsPublished, bool IsFeatured, string? Slug);
+    DateOnly? CompletionDate, string? Status, bool IsPublished, bool IsFeatured, string? Slug,
+    string? ApprovalReference = null, string? ApprovalAuthority = null);
+
+/// <summary>What the back office sees about a project, including whether it may be advertised and why not.</summary>
+public sealed record ProjectAdminDto(Guid Id, string Slug, string Name, string City, string District, string Status,
+    bool IsPublished, DateOnly? CompletionDate, int PropertyCount, string? ApprovalReference, string? ApprovalAuthority,
+    bool IsAdvertisable, string? NotAdvertisableReason);
 
 public static class ProjectEndpoints
 {
@@ -80,6 +87,16 @@ public static class ProjectEndpoints
 
         var admin = app.MapGroup("/admin/projects").WithTags("Admin: Projects").RequireAuthorization("Admin");
 
+        admin.MapGet("/", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var projects = await db.Projects.AsNoTracking()
+                .Include(p => p.Properties)
+                .OrderByDescending(p => p.CreatedAt)
+                .ToListAsync(ct);
+            return Results.Ok(projects.Select(ToAdmin).ToList());
+        })
+        .WithName("ListProjectsAdmin");
+
         admin.MapPost("/", async (ProjectUpsertRequest request, AppDbContext db,
             Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
         {
@@ -104,7 +121,9 @@ public static class ProjectEndpoints
                 CompletionDate = request.CompletionDate,
                 Status = Enum.TryParse<ProjectStatus>(request.Status, true, out var status) ? status : ProjectStatus.Selling,
                 IsPublished = request.IsPublished,
-                IsFeatured = request.IsFeatured
+                IsFeatured = request.IsFeatured,
+                ApprovalReference = Clean(request.ApprovalReference),
+                ApprovalAuthority = Clean(request.ApprovalAuthority)
             };
             db.Projects.Add(project);
             await db.SaveChangesAsync(ct);
@@ -125,6 +144,8 @@ public static class ProjectEndpoints
             if (Enum.TryParse<ProjectStatus>(request.Status, true, out var status)) project.Status = status;
             project.IsPublished = request.IsPublished;
             project.IsFeatured = request.IsFeatured;
+            project.ApprovalReference = Clean(request.ApprovalReference);
+            project.ApprovalAuthority = Clean(request.ApprovalAuthority);
             project.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -140,6 +161,16 @@ public static class ProjectEndpoints
         });
 
         return app;
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static ProjectAdminDto ToAdmin(Project p)
+    {
+        var (advertisable, reason) = AdvertisableRule.Evaluate(p.ApprovalReference, p.ApprovalAuthority);
+        return new ProjectAdminDto(p.Id, p.Slug, p.Name, p.City, p.District, p.Status.ToString().ToLowerInvariant(),
+            p.IsPublished, p.CompletionDate, p.Properties.Count, p.ApprovalReference, p.ApprovalAuthority,
+            advertisable, reason);
     }
 
     private static ProjectSummaryDto ToSummary(Project p, Localizer loc, IStorageService storage)

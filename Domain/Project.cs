@@ -17,6 +17,11 @@ public class Project : ITenantEntity
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    // The approval a project must hold before it may be advertised in Egypt: the decree or city-agency
+    // statement, and who issued it. Empty means the project cannot be advertised, and the admin says why.
+    public string? ApprovalReference { get; set; }
+    public string? ApprovalAuthority { get; set; }
+
     // The salesperson who owns this development. An enquiry on one of its units goes to them first.
     public Guid? OwnerId { get; set; }
     public AppUser? Owner { get; set; }
