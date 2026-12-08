@@ -132,6 +132,7 @@ Two more browser checks run the same way, against the same running app:
 
     node scripts/check-keyboard.mjs     # Tab through every screen: no invisible focus, no trap
     node scripts/check-errors.mjs       # submit each form empty: announced error, focus on first invalid field
+    node scripts/check-assistant.mjs    # the assistant through to a stored lead, with its conversation
 
 `check-errors.mjs` asserts what a screen-reader user depends on: the first invalid field takes focus, it
 carries `aria-invalid="true"`, and its `aria-describedby` points at text with `role="alert"`. Run it after
@@ -149,3 +150,8 @@ Rules for this path:
 - Never put a destructive statement there. Drops, renames and type changes wait for a real migration.
 - When `dotnet ef` is available, generate the migration and check that it describes exactly the columns in that
   list, then remove them from the list in the same commit so the two cannot diverge.
+
+`check-assistant.mjs` answers the four questions, takes the nearest option, fills the enquiry form and submits
+it, then asserts the request carried the chosen project and the conversation rows. It types with real key
+events: setting `.value` and dispatching a synthetic `input` event races the re-render and can leave a form that
+looks filled but is empty in the model.
