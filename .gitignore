@@ -9,3 +9,7 @@ publish/
 .vs/
 .idea/
 .env
+App_Data/uploads/
+appsettings.*.local.json
+*.db-shm
+*.db-wal

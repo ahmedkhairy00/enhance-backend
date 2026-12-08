@@ -145,3 +145,16 @@ user and plan management require `Admin`.
 `ComponentPermission` holds one row per component key and role or user. `GET /api/permissions/me` resolves it for the
 signed in person: their own override, then their role's, then visible. The Angular directive `*nxVisible="'site.testimonials'"`
 reads that answer. The registry of addressable keys is `Features/Permissions/ComponentRegistry.cs`.
+
+## Documents
+
+| File | What it holds |
+| --- | --- |
+| `.workflow/WORKFLOW.md` | how the work is done: schema patches, the browser checks, the report format |
+| `docs/ASSISTANT_FLOW.md` | the assistant: questions, matching, what the lead carries |
+| `docs/AD_PLATFORM_CONSTRAINTS.md` | Egyptian advertising rules and the approval fields they require |
+| `docs/PRICING.md` | the pricing model and the market survey behind it |
+
+## Licence
+
+Proprietary. See `LICENSE`.
