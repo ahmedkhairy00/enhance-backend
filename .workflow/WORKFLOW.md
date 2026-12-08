@@ -124,4 +124,15 @@ Before calling any form work done, run the real forms in a real browser:
 
 It fills the public enquiry form with bad input and asserts three field errors appear, fills it
 correctly and asserts the confirmation, then tries the staff login with a wrong password and asserts
-it is rejected before signing in properly. It exits non-zero on any failure, so it can gate a build.
+it is rejected before signing in properly. It also captures the request sent to `/api/leads` and fails
+if the typed name or email is missing from the payload, so a value that disappears on the way out is
+caught and not only a form that looks right on screen. It exits non-zero on any failure.
+
+Two more browser checks run the same way, against the same running app:
+
+    node scripts/check-keyboard.mjs     # Tab through every screen: no invisible focus, no trap
+    node scripts/check-errors.mjs       # submit each form empty: announced error, focus on first invalid field
+
+`check-errors.mjs` asserts what a screen-reader user depends on: the first invalid field takes focus, it
+carries `aria-invalid="true"`, and its `aria-describedby` points at text with `role="alert"`. Run it after
+any change to a form, a field component or the focus handling.
