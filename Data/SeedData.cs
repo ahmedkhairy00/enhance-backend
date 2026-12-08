@@ -18,7 +18,7 @@ public static class SeedData
         var mediaService = sp.GetRequiredService<MediaService>();
         var images = sp.GetRequiredService<ImagePipeline>();
 
-        foreach (var role in new[] { "Admin", "Manager", "Sales", "Editor", "Customer" })
+        foreach (var role in new[] { "Admin", "Manager", "Sales", "Editor", "Customer", "PlatformOwner" })
         {
             if (!await roles.RoleExistsAsync(role))
                 await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
@@ -53,6 +53,10 @@ public static class SeedData
             });
             await db.SaveChangesAsync(ct);
         }
+
+        // Before the "already seeded" exit, so a database seeded before this role existed picks it up on the
+        // next start instead of losing the operator's view for good.
+        await EnsurePlatformOwnerAsync(users, config["Seed:AdminEmail"] ?? "admin@enhance.local", logger);
 
         if (await db.Languages.AnyAsync(ct))
         {
@@ -89,7 +93,11 @@ public static class SeedData
         }
 
         var created = await users.CreateAsync(admin, adminPassword);
-        if (created.Succeeded) await users.AddToRoleAsync(admin, "Admin");
+        if (created.Succeeded)
+        {
+            await users.AddToRoleAsync(admin, "Admin");
+            await users.AddToRoleAsync(admin, "PlatformOwner");
+        }
         else logger.LogWarning("Admin seed failed: {Errors}", string.Join("; ", created.Errors.Select(e => e.Description)));
 
         var agent = new AppUser
@@ -474,4 +482,20 @@ public static class SeedData
         6 => ("شقة ووتر واي", "شقة تلات غرف على كورنيش الووتر واي، بحمام سباحة وصالة جيم مشتركة."),
         _ => ("فيلا زايد ريجنسي", "فيلا أربع غرف على ناصية بحديقة من تلات جهات وغرفة خدم منفصلة.")
     };
+
+    /// <summary>
+    /// The account that runs the platform is the only one that sees every workspace. A workspace created by
+    /// signup gets Admin inside its own tenant and nothing else, so this role is never handed out by signup.
+    /// </summary>
+    private static async Task EnsurePlatformOwnerAsync(UserManager<AppUser> users, string email, ILogger logger)
+    {
+        var owner = await users.FindByEmailAsync(email);
+        if (owner is null) return;
+        if (!await users.IsInRoleAsync(owner, "PlatformOwner"))
+        {
+            var result = await users.AddToRoleAsync(owner, "PlatformOwner");
+            if (!result.Succeeded)
+                logger.LogWarning("Platform owner grant failed: {Errors}", string.Join("; ", result.Errors.Select(e => e.Description)));
+        }
+    }
 }

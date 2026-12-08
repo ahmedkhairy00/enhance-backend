@@ -29,7 +29,7 @@ public static class AdminEndpoints
     {
         var admin = app.MapGroup("/admin").WithTags("Admin").RequireAuthorization("Admin");
 
-        admin.MapGet("/overview", async (AppDbContext db, ITenantInfo tenantInfo, CancellationToken ct) =>
+        admin.MapGet("/overview", async (AppDbContext db, ITenantInfo tenantInfo, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var overview = new AdminOverviewDto(
                 await db.Properties.CountAsync(ct),
@@ -44,7 +44,7 @@ public static class AdminEndpoints
                 await db.EmailCampaigns.CountAsync(ct),
                 await db.Translations.CountAsync(ct),
                 tenantInfo.Slug,
-                await db.Tenants.CountAsync(t => t.IsActive, ct));
+                user.IsInRole("PlatformOwner") ? await db.Tenants.CountAsync(t => t.IsActive, ct) : 1);
             return Results.Ok(overview);
         });
 
@@ -97,9 +97,21 @@ public static class AdminEndpoints
             return Results.NoContent();
         });
 
-        admin.MapGet("/tenants", async (AppDbContext db, CancellationToken ct) =>
+        admin.MapGet("/tenants", async (AppDbContext db, UserManager<AppUser> users, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            var tenants = await db.Tenants.AsNoTracking().OrderBy(t => t.CreatedAt).ToListAsync(ct);
+            // A workspace admin runs one workspace; the list of every workspace on the platform is the
+            // operator's view and belongs to the platform-owner role, which signup never grants. The scope
+            // comes from the caller's own record, not from the host the request arrived on, so a crafted
+            // header cannot widen it.
+            var query = db.Tenants.AsNoTracking();
+            if (!user.IsInRole("PlatformOwner"))
+            {
+                var me = await users.FindByIdAsync(user.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty);
+                if (me is null) return Results.Ok(Array.Empty<TenantDto>());
+                var ownTenantId = me.TenantId;
+                query = query.Where(t => t.Id == ownTenantId);
+            }
+            var tenants = await query.OrderBy(t => t.CreatedAt).ToListAsync(ct);
             return Results.Ok(tenants.Select(t => new TenantDto(t.Id, t.Slug, t.Name, t.PrimaryDomain,
                 !string.IsNullOrWhiteSpace(t.ConnectionString), t.Plan, t.IsActive)).ToList());
         });
