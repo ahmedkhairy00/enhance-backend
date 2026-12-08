@@ -52,14 +52,44 @@ public static class PermissionEndpoints
 
         var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin");
 
-        admin.MapGet("/", async (AppDbContext db, UserManager<AppUser> users, CancellationToken ct) =>
+        // `subject` is role:Sales or user:<id>. With it, the server resolves each component's visibility
+        // (person override, then role, then visible) so the screen displays the same answer the API enforces.
+        admin.MapGet("/", async (string? subject, AppDbContext db, UserManager<AppUser> users, CancellationToken ct) =>
         {
             var overrides = await db.ComponentPermissions.AsNoTracking().OrderBy(o => o.ComponentKey).ToListAsync(ct);
             var userEmails = await db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Email ?? string.Empty, ct);
 
+            Guid? userId = null;
+            string? roleName = null;
+            if (!string.IsNullOrWhiteSpace(subject))
+            {
+                if (subject.StartsWith("user:", StringComparison.OrdinalIgnoreCase) && Guid.TryParse(subject[5..], out var parsed))
+                {
+                    userId = parsed;
+                    roleName = await db.UserRoles.Where(r => r.UserId == parsed)
+                        .Join(db.Roles, ur => ur.RoleId, r => r.Id, (ur, r) => r.Name)
+                        .FirstOrDefaultAsync(ct);
+                }
+                else if (subject.StartsWith("role:", StringComparison.OrdinalIgnoreCase))
+                {
+                    roleName = subject[5..];
+                }
+            }
+
+            var components = ComponentRegistry.All.Select(c =>
+            {
+                var own = userId is null ? null : overrides.FirstOrDefault(o => o.ComponentKey == c.Key && o.UserId == userId);
+                var byRole = roleName is null ? null : overrides.FirstOrDefault(o => o.ComponentKey == c.Key && o.RoleName == roleName);
+                var visible = own?.IsVisible ?? byRole?.IsVisible ?? true;
+                var source = own is not null ? "user" : byRole is not null ? "role" : "default";
+                return new ComponentStateDto(c.Key, c.Label, c.Group, c.Description, visible, source);
+            }).ToList();
+
             return Results.Ok(new
             {
-                components = ComponentRegistry.All,
+                subject,
+                role = roleName,
+                components,
                 overrides = overrides.Select(o => new PermissionOverrideDto(o.Id, o.ComponentKey, o.RoleName, o.UserId,
                     o.UserId is null ? null : userEmails.GetValueOrDefault(o.UserId.Value), o.IsVisible, o.UpdatedAt)),
                 roles = new[] { "Admin", "Manager", "Sales", "Editor", "Customer" }
