@@ -24,6 +24,9 @@ public static class DatabaseInitializer
         // Additive columns for databases that already exist; no-op when they are already there.
         await SchemaPatches.ApplyAsync(db, logger, ct);
 
+        // Plans and anything else the app needs to work at all, before any demo content.
+        await ReferenceData.EnsureAsync(db, logger, ct);
+
         if (config.GetValue("Seed:Enabled", true))
         {
             await SeedData.SeedAsync(scope.ServiceProvider, config, logger, ct);
