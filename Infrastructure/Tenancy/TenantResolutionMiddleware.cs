@@ -16,7 +16,8 @@ public sealed class TenantResolutionMiddleware
     private static readonly PathString[] TenantFreePaths =
     {
         "/api/health",
-        "/api/auth/signup"
+        "/api/auth/signup",
+        "/api/public/unsubscribe"
     };
 
     private readonly RequestDelegate _next;
