@@ -80,6 +80,7 @@ Admin (`Authorization: Bearer <token>`):
 | --- | --- | --- |
 | POST | `/api/auth/login` | returns JWT + user |
 | GET | `/api/auth/me` | current user |
+| POST | `/api/auth/signup` | start a workspace on the 14 day Growth trial, no card |
 | GET | `/api/admin/overview` | counts across the tenant |
 | GET/POST | `/api/admin/users` | list and create staff |
 | PATCH | `/api/admin/users/{id}/active` | enable or disable |
@@ -96,6 +97,12 @@ Admin (`Authorization: Bearer <token>`):
 | POST | `/api/admin/campaigns/{id}/send` | queue and send to the whole audience |
 | GET | `/api/admin/content/missing?language=ar` | untranslated fields |
 | POST | `/api/admin/content/translations` | upsert translations |
+
+## Trial and subscription
+
+A new workspace starts on a 14 day trial of the Growth plan with no card. Nothing is deleted when the trial ends:
+the workspace goes read-only and comes back the moment it subscribes. The rules, the signup call and the verified
+responses: [docs/TRIAL_AND_BILLING.md](docs/TRIAL_AND_BILLING.md).
 
 ## Viewings and the sales desk
 
