@@ -25,6 +25,22 @@ public sealed class ImagePipeline
 
     public ImagePipeline(IOptions<MediaOptions> options) => _options = options.Value;
 
+    /// <summary>
+    /// Re-encodes any accepted image as WebP. The stored original goes through this, so no JPEG or PNG
+    /// is written to disk even for the file the client sent; the renditions are WebP already.
+    /// </summary>
+    public async Task<MemoryStream> ToWebpAsync(Stream input, CancellationToken ct = default)
+    {
+        if (input.CanSeek) input.Position = 0;
+        using var image = await Image.LoadAsync(input, ct);
+        image.Mutate(x => x.AutoOrient());
+
+        var output = new MemoryStream();
+        await image.SaveAsync(output, new WebpEncoder { Quality = _options.WebpQuality }, ct);
+        output.Position = 0;
+        return output;
+    }
+
     public async Task<ImageProcessResult> ProcessAsync(Stream input, CancellationToken ct = default)
     {
         using var image = await Image.LoadAsync(input, ct);

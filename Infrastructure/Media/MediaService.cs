@@ -49,17 +49,28 @@ public sealed class MediaService
 
         await using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer, ct);
-        asset.SizeBytes = buffer.Length;
         buffer.Position = 0;
 
+        // Images are re-encoded before anything is written, so the stored original is WebP as well.
+        var payload = buffer;
+        if (!isVideo)
+        {
+            payload = await _images.ToWebpAsync(buffer, ct);
+            extension = ".webp";
+            contentType = "image/webp";
+            asset.ContentType = contentType;
+        }
+
+        asset.SizeBytes = payload.Length;
+        payload.Position = 0;
         var originalKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
-        await _storage.SaveAsync(buffer, originalKey, contentType, ct);
+        await _storage.SaveAsync(payload, originalKey, contentType, ct);
         asset.StorageKey = originalKey;
 
         try
         {
-            if (isVideo) await ProcessVideoAsync(asset, buffer, baseKey, ct);
-            else await ProcessImageAsync(asset, buffer, baseKey, ct);
+            if (isVideo) await ProcessVideoAsync(asset, payload, baseKey, ct);
+            else await ProcessImageAsync(asset, payload, baseKey, ct);
 
             asset.Status = MediaStatus.Ready;
             asset.Error = null;
@@ -70,6 +81,8 @@ public sealed class MediaService
             asset.Error = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
             _log.LogError(ex, "Media processing failed for {Key}", baseKey);
         }
+
+        if (!ReferenceEquals(payload, buffer)) await payload.DisposeAsync();
 
         if (asset.IsCover) await ClearOtherCoversAsync(propertyId, projectId, asset.Id, ct);
 
