@@ -157,18 +157,26 @@ public static class HeroEndpoints
             section.DataJson = HeroExtra.Write(new HeroExtra(
                 request.SecondaryLabel, request.SecondaryUrl, request.VideoUrl, request.IntervalMs ?? Defaults.IntervalMs));
 
-            db.SectionItems.RemoveRange(section.Items);
+            // Delete and insert through the set itself. Adding a slide through the loaded navigation left the
+            // new row tracked as modified, so the save issued an UPDATE for a row that did not exist yet.
+            var stale = await db.SectionItems.Where(i => i.SectionId == section.Id).ToListAsync(ct);
+            db.SectionItems.RemoveRange(stale);
             section.Items.Clear();
+
             var order = 1;
+            var fresh = new List<SectionItem>();
             foreach (var slide in slides)
             {
-                section.Items.Add(new SectionItem
+                fresh.Add(new SectionItem
                 {
+                    TenantId = section.TenantId,
+                    SectionId = section.Id,
                     ImageUrl = slide.ImageUrl,
                     Title = slide.Caption ?? string.Empty,
                     SortOrder = order++
                 });
             }
+            db.SectionItems.AddRange(fresh);
 
             if (request.Translations is not null)
             {
