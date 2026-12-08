@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
@@ -110,7 +111,97 @@ public static class AdminEndpoints
             return Results.Ok(new AudiencePreviewDto(users, leads, users + leads));
         });
 
+        // Deleted records: the way back for anything with commercial meaning. This is the only screen that reads
+        // marked rows, and it is the only place a restore happens.
+        admin.MapGet("/deleted", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var tenant = db.CurrentTenantId;
+            var rows = new List<DeletedRecordDto>();
+
+            var projects = await db.Projects.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
+                .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
+            rows.AddRange(projects.Select(x => new DeletedRecordDto("project", x.Id, x.Name, x.Slug, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+
+            var properties = await db.Properties.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
+                .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
+            rows.AddRange(properties.Select(x => new DeletedRecordDto("property", x.Id, x.Title, x.Slug, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+
+            var leads = await db.Leads.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
+                .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
+            rows.AddRange(leads.Select(x => new DeletedRecordDto("lead", x.Id, x.Name, x.Email, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+
+            var users = await db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
+                .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
+            rows.AddRange(users.Select(x => new DeletedRecordDto("user", x.Id, x.FullName, x.Email ?? string.Empty, x.DeletedAt, x.DeletedByUserId, x.DeletedReason)));
+
+            return Results.Ok(rows.OrderByDescending(r => r.DeletedAt).ToList());
+        });
+
+        admin.MapPost("/deleted/{kind}/{id:guid}/restore", async (string kind, Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            switch (kind.ToLowerInvariant())
+            {
+                case "project":
+                {
+                    var project = await db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    if (project is null) return ApiResults.NotFound("Project not found.");
+                    if (project.DeletedAt is null) return ApiResults.Conflict("That project is not deleted.");
+                    project.Restore();
+                    project.Slug = await ReclaimAsync(project.Slug, async candidate => await db.Projects.AnyAsync(x => x.Slug == candidate && x.Id != id, ct));
+                    project.UpdatedAt = DateTimeOffset.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { kind = "project", id, slug = project.Slug, restored = true });
+                }
+                case "property":
+                {
+                    var property = await db.Properties.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    if (property is null) return ApiResults.NotFound("Property not found.");
+                    if (property.DeletedAt is null) return ApiResults.Conflict("That unit is not deleted.");
+                    property.Restore();
+                    property.Slug = await ReclaimAsync(property.Slug, async candidate => await db.Properties.AnyAsync(x => x.Slug == candidate && x.Id != id, ct));
+                    property.UpdatedAt = DateTimeOffset.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { kind = "property", id, slug = property.Slug, restored = true });
+                }
+                case "lead":
+                {
+                    var lead = await db.Leads.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    if (lead is null) return ApiResults.NotFound("Lead not found.");
+                    if (lead.DeletedAt is null) return ApiResults.Conflict("That lead is not deleted.");
+                    lead.Restore();
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { kind = "lead", id, restored = true });
+                }
+                case "user":
+                {
+                    var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    if (user is null) return ApiResults.NotFound("User not found.");
+                    if (user.DeletedAt is null) return ApiResults.Conflict("That user is not deleted.");
+                    user.Restore();
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { kind = "user", id, restored = true });
+                }
+                default:
+                    return ApiResults.BadRequest("Kind must be project, property, lead or user.");
+            }
+        });
+
         return app;
+    }
+
+    /// <summary>
+    /// A deleted record's slug was freed with a suffix. On restore the record takes its old address back when it
+    /// is still free, and otherwise keeps the suffixed one so a working link is never stolen from a live page.
+    /// </summary>
+    private static async Task<string> ReclaimAsync(string slug, Func<string, Task<bool>> taken)
+    {
+        var original = SoftDelete.OriginalSlug(slug);
+        if (original is null) return slug;
+        return await taken(original) ? slug : original;
     }
 }
 
@@ -118,3 +209,6 @@ public interface ITenantInfo
 {
     string Slug { get; }
 }
+
+public record DeletedRecordDto(string Kind, Guid Id, string Label, string Reference, DateTimeOffset? DeletedAt,
+    Guid? DeletedByUserId, string? DeletedReason);

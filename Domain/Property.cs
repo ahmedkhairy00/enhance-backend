@@ -1,6 +1,6 @@
 namespace Enhance.Api.Domain;
 
-public class Property : ITenantEntity
+public class Property : ITenantEntity, ISoftDeletable
 {
     public Guid TenantId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -35,6 +35,11 @@ public class Property : ITenantEntity
     public ICollection<PropertyFeature> Features { get; set; } = new List<PropertyFeature>();
     public ICollection<MediaAsset> Media { get; set; } = new List<MediaAsset>();
     public ICollection<Lead> Leads { get; set; } = new List<Lead>();
+
+    // Soft delete: the row stays, the filter hides it, and the admin can put it back.
+    public DateTimeOffset? DeletedAt { get; set; }
+    public Guid? DeletedByUserId { get; set; }
+    public string? DeletedReason { get; set; }
 }
 
 public class PropertyFeature : ITenantEntity

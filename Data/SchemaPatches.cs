@@ -13,7 +13,19 @@ public static class SchemaPatches
     private static readonly (string Table, string Column, string SqliteType, string SqlServerType)[] Columns =
     {
         ("Projects", "ApprovalReference", "TEXT", "nvarchar(120)"),
-        ("Projects", "ApprovalAuthority", "TEXT", "nvarchar(160)")
+        ("Projects", "ApprovalAuthority", "TEXT", "nvarchar(160)"),
+        ("Projects", "DeletedAt", "TEXT", "datetimeoffset"),
+        ("Projects", "DeletedByUserId", "TEXT", "uniqueidentifier"),
+        ("Projects", "DeletedReason", "TEXT", "nvarchar(300)"),
+        ("Properties", "DeletedAt", "TEXT", "datetimeoffset"),
+        ("Properties", "DeletedByUserId", "TEXT", "uniqueidentifier"),
+        ("Properties", "DeletedReason", "TEXT", "nvarchar(300)"),
+        ("Leads", "DeletedAt", "TEXT", "datetimeoffset"),
+        ("Leads", "DeletedByUserId", "TEXT", "uniqueidentifier"),
+        ("Leads", "DeletedReason", "TEXT", "nvarchar(300)"),
+        ("AspNetUsers", "DeletedAt", "TEXT", "datetimeoffset"),
+        ("AspNetUsers", "DeletedByUserId", "TEXT", "uniqueidentifier"),
+        ("AspNetUsers", "DeletedReason", "TEXT", "nvarchar(300)")
     };
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.

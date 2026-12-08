@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
@@ -213,11 +214,30 @@ public static class PropertyEndpoints
             return Results.NoContent();
         });
 
-        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        // Deleting a unit must not leave a buyer waiting at the door: every viewing that has not happened yet is
+        // cancelled here, with the reason on the viewing, and stays cancelled if the unit is restored later.
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var property = await db.Properties.FindAsync(new object?[] { id }, ct);
             if (property is null) return ApiResults.NotFound("Property not found.");
-            db.Properties.Remove(property);
+
+            var now = DateTimeOffset.UtcNow;
+            var upcoming = await db.Viewings
+                .Where(v => v.PropertyId == id && v.StartsAt >= now &&
+                            (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed))
+                .ToListAsync(ct);
+            foreach (var viewing in upcoming)
+            {
+                viewing.Status = ViewingStatus.Cancelled;
+                viewing.StatusReason = "The unit was removed from the market.";
+                viewing.DecidedAt = now;
+            }
+
+            property.Slug = SoftDelete.FreedSlug(property.Slug, property.Id);
+            property.MarkDeleted(Actor(user), upcoming.Count > 0
+                ? $"Unit deleted; {upcoming.Count} upcoming viewing(s) cancelled and the buyers still need to be told."
+                : null);
+            property.UpdatedAt = now;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -254,4 +274,7 @@ public static class PropertyEndpoints
             p.Project is null ? null : loc.T("project", p.Project.Id.ToString(), "name", p.Project.Name),
             p.Media.Count);
     }
+
+    private static Guid? Actor(ClaimsPrincipal user) =>
+        Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }
