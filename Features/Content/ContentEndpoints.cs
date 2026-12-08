@@ -130,6 +130,78 @@ public static class ContentEndpoints
             return Results.NoContent();
         });
 
+        admin.MapPost("/sections/{id:guid}/items", async (Guid id, SectionItemUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var section = await db.SiteSections.Include(s => s.Items).FirstOrDefaultAsync(s => s.Id == id, ct);
+            if (section is null) return ApiResults.NotFound("Section not found.");
+
+            var language = string.IsNullOrWhiteSpace(request.Language) ? "en" : request.Language;
+            var item = new SectionItem
+            {
+                SectionId = id,
+                SortOrder = request.SortOrder ?? (section.Items.Count == 0 ? 0 : section.Items.Max(i => i.SortOrder) + 1)
+            };
+
+            if (language == "en")
+            {
+                item.Title = request.Title ?? string.Empty;
+                item.Body = request.Body;
+                item.Label = request.Label;
+                item.Value = request.Value;
+                item.Icon = request.Icon;
+                item.ImageUrl = request.ImageUrl;
+                item.Url = request.Url;
+            }
+
+            db.SectionItems.Add(item);
+
+            if (language != "en")
+                foreach (var (field, value) in ItemTranslationFields(request).Where(f => f.Value is not null))
+                    await UpsertTranslationAsync(db, language, "sectionItem", item.Id.ToString(), field, value!, ct);
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new SectionItemDto(item.Id, item.Title, item.Body, item.Label, item.Value, item.Icon, item.ImageUrl, item.Url));
+        })
+        .WithName("CreateSectionItem");
+
+        admin.MapPut("/sections/{id:guid}/items/{itemId:guid}", async (Guid id, Guid itemId, SectionItemUpsertRequest request,
+            AppDbContext db, CancellationToken ct) =>
+        {
+            var item = await db.SectionItems.FirstOrDefaultAsync(i => i.Id == itemId && i.SectionId == id, ct);
+            if (item is null) return ApiResults.NotFound("Item not found.");
+
+            var language = string.IsNullOrWhiteSpace(request.Language) ? "en" : request.Language;
+            if (language == "en")
+            {
+                if (request.Title is not null) item.Title = request.Title;
+                if (request.Body is not null) item.Body = request.Body;
+                if (request.Label is not null) item.Label = request.Label;
+                if (request.Value is not null) item.Value = request.Value;
+                if (request.Icon is not null) item.Icon = request.Icon;
+                if (request.ImageUrl is not null) item.ImageUrl = request.ImageUrl;
+                if (request.Url is not null) item.Url = request.Url;
+            }
+            if (request.SortOrder.HasValue) item.SortOrder = request.SortOrder.Value;
+
+            if (language != "en")
+                foreach (var (field, value) in ItemTranslationFields(request).Where(f => f.Value is not null))
+                    await UpsertTranslationAsync(db, language, "sectionItem", item.Id.ToString(), field, value!, ct);
+
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("UpdateSectionItem");
+
+        admin.MapDelete("/sections/{id:guid}/items/{itemId:guid}", async (Guid id, Guid itemId, AppDbContext db, CancellationToken ct) =>
+        {
+            var item = await db.SectionItems.FirstOrDefaultAsync(i => i.Id == itemId && i.SectionId == id, ct);
+            if (item is null) return ApiResults.NotFound("Item not found.");
+            db.SectionItems.Remove(item);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("DeleteSectionItem");
+
         admin.MapGet("/translations", async (AppDbContext db, CancellationToken ct,
             string? language = null, string? ns = null, string? key = null, int take = 200) =>
         {
@@ -197,6 +269,14 @@ public static class ContentEndpoints
 
         return app;
     }
+
+    private static IEnumerable<(string Field, string? Value)> ItemTranslationFields(SectionItemUpsertRequest request) => new[]
+    {
+        ("title", request.Title),
+        ("body", request.Body),
+        ("label", request.Label),
+        ("value", request.Value)
+    };
 
     private static void AddIfMissing(List<MissingTranslationDto> missing, HashSet<string> existing,
         string ns, string key, string field, string value)

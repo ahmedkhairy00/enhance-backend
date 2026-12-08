@@ -24,5 +24,8 @@ public sealed record TranslationDto(Guid Id, string LanguageCode, string Namespa
 
 public sealed record MissingTranslationDto(string Namespace, string EntityKey, string Field, string DefaultValue);
 
+public sealed record SectionItemUpsertRequest(string Language, string? Title, string? Body, string? Label, string? Value,
+    string? Icon, string? ImageUrl, string? Url, int? SortOrder);
+
 public sealed record SectionUpdateRequest(string Language, string? Eyebrow, string? Title, string? Subtitle, string? Body,
     string? ImageUrl, string? ActionLabel, string? ActionUrl, bool? IsPublished, int? SortOrder);
