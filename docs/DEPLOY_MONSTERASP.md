@@ -36,9 +36,10 @@ production as a workaround: it is slower, ships symbols, and hides the decision 
   point-in-time restore**.
 - Environment variables and `web.config` (including URL Rewrite) are supported, which is what the settings below rely on.
 - Not supported: Python, Docker, .NET Aspire, SSH, command-line git on the server, Redis.
-- Starting another executable from the site is restricted. **FFmpeg is allowed on Premium plans only.** The media
-  pipeline calls FFmpeg for video (`Infrastructure/Media/FfmpegRunner.cs`); on Free, video uploads fail while image
-  uploads keep working. PDF generation does not use an external program (QuestPDF runs in-process), so it is unaffected.
+- Starting another executable from the site is restricted. **FFmpeg is allowed on Premium plans only.** With storage on
+  R2 and `Media:VideoMode=Passthrough` (see `docs/DEPLOY_R2.md`) the API never calls FFmpeg, so this restriction no
+  longer affects video uploads and Free is enough. Only turning transcoding back on would need Premium. PDF generation
+  does not use an external program (QuestPDF runs in-process), so it is unaffected.
 
 ## Publish
 
@@ -60,19 +61,20 @@ Set these as environment variables in the control panel, not in a committed file
 | `Jwt__Key` | 32+ random characters. Never reuse the development key. |
 | `Jwt__Issuer` | the API's public URL, e.g. `https://<site>.runasp.net` |
 | `Jwt__Audience` | `enhance-web` |
-| `Storage__Provider` | `Local` until a storage provider is chosen |
-| `Storage__LocalRoot` | `storage` (a folder next to the app, outside `wwwroot`, served at `/media`) |
-| `Storage__PublicBaseUrl` | the API's public URL, so media links and the email logo point at the site |
+| `Storage__Provider` | `S3` (Cloudflare R2); the full list is in `docs/DEPLOY_R2.md` |
+| `Storage__S3__Bucket` / `__ServiceUrl` / `__AccessKey` / `__SecretKey` / `__PublicBaseUrl` | the R2 values from the vault. The API will not start while any of them is empty |
+| `Storage__PublicBaseUrl` | the public media base (R2 public host); also the base for the email logo |
 | `Email__Provider` | `Smtp` |
 | `Email__Smtp__Host` / `__Port` / `__UserName` / `__Password` | the mailbox he supplies |
 | `Email__FromAddress` / `Email__FromName` | the sender the product shows |
 | `Email__PublicWebUrl` | the Vercel site URL |
 | `Email__PublicApiUrl` | the API's public URL (unsubscribe and tracking links) |
 | `Cors__AllowedOrigins__0` | the Vercel origin, exactly as the browser sends it |
-| `Media__FFmpegPath` | leave as `ffmpeg` on Premium if their FFmpeg is on the path; otherwise video stays off |
+| `Media__VideoMode` | `Passthrough`, so video is stored as sent and FFmpeg is not needed on the host |
 
-`appsettings.Production.json` currently points `Storage` at S3 with empty credentials. That must be `Local` for the
-first deploy or every upload fails; it becomes S3 only when a provider is chosen and its keys exist.
+`appsettings.Production.json` already carries the R2 shape with empty credentials. Set the five `Storage__S3__*`
+values from the vault before the first start; the API refuses to start while they are empty rather than failing on the
+first upload. `Storage__Provider=Local` remains available for a site that wants files on disk instead.
 
 ## First admin user
 
@@ -96,5 +98,6 @@ POST /api/auth/signup
   FTP account they provide for exactly that, plus our own retention. That work is not written yet.
 - **Database size cap**: 1 GB on Free, up to 50 GB on Premium. Media files live on disk, not in the database, so the
   database grows with records, not with photos.
-- **The storage folder is part of their website backup**, so uploads are covered by the daily backup as long as
-  `Storage__LocalRoot` stays inside the site folder.
+- **Media lives in R2, not on the site.** Their website backup therefore no longer covers uploads; the bucket is the
+  copy of record. Only a site configured with `Storage__Provider=Local` keeps uploads inside the site folder, and then
+  the daily website backup covers them as long as `Storage__LocalRoot` stays inside it.

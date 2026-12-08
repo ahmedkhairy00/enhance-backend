@@ -36,6 +36,12 @@ public sealed class MediaOptions
     public int WebpQuality { get; set; } = 82;
     public int ChunkSizeBytes { get; set; } = 10 * 1024 * 1024;
     public string UploadTempPath { get; set; } = "App_Data/uploads";
+
+    /// <summary>Transcode keeps the 720p rendition and poster FFmpeg makes; Passthrough stores the file as uploaded.</summary>
+    public string VideoMode { get; set; } = "Transcode";
+
+    /// <summary>Media bytes one workspace may keep, originals and renditions together. 0 means no limit.</summary>
+    public long WorkspaceQuotaBytes { get; set; }
 }
 
 public sealed class EmailOptions

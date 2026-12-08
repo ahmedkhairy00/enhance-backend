@@ -119,6 +119,14 @@ public sealed class MediaService
 
     private async Task ProcessVideoAsync(MediaAsset asset, MemoryStream buffer, string baseKey, CancellationToken ct)
     {
+        if (VideoPassthrough)
+        {
+            // Media:VideoMode=Passthrough: the upload is stored and served exactly as it arrived.
+            // No FFmpeg on the host, so no duration probe, no poster and no 720p rendition.
+            _log.LogInformation("Stored video {Key} without transcoding", baseKey);
+            return;
+        }
+
         var temp = Path.Combine(Path.GetTempPath(), $"{asset.Id}{Path.GetExtension(asset.OriginalFileName)}");
         await File.WriteAllBytesAsync(temp, buffer.ToArray(), ct);
         try
@@ -195,6 +203,33 @@ public sealed class MediaService
         {
             if (File.Exists(temp)) File.Delete(temp);
         }
+    }
+
+    /// <summary>True when videos are stored as uploaded instead of transcoded (Media:VideoMode).</summary>
+    public bool VideoPassthrough => _options.VideoMode.Equals("Passthrough", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Bytes this workspace keeps in media storage: originals plus every rendition.</summary>
+    public async Task<long> WorkspaceBytesAsync(CancellationToken ct = default)
+    {
+        var originals = await _db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0L;
+        var renditions = await _db.MediaVariants.SumAsync(v => (long?)v.SizeBytes, ct) ?? 0L;
+        return originals + renditions;
+    }
+
+    /// <summary>Null when the workspace allowance still has room for <paramref name="incomingBytes"/>.</summary>
+    public async Task<string?> QuotaErrorAsync(long incomingBytes, CancellationToken ct = default)
+    {
+        if (_options.WorkspaceQuotaBytes <= 0) return null;
+        var used = await WorkspaceBytesAsync(ct);
+        if (used + incomingBytes <= _options.WorkspaceQuotaBytes) return null;
+        return $"This workspace keeps {SizeLabel(used)} of media and its allowance is {SizeLabel(_options.WorkspaceQuotaBytes)}. " +
+               "Delete some media before uploading more.";
+    }
+
+    private static string SizeLabel(long bytes)
+    {
+        const double mb = 1024d * 1024d;
+        return bytes >= 1024L * 1024 * 1024 ? $"{bytes / (mb * 1024):0.#} GB" : $"{bytes / mb:0.#} MB";
     }
 
     private async Task ClearOtherCoversAsync(Guid? propertyId, Guid? projectId, Guid assetId, CancellationToken ct)

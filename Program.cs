@@ -108,9 +108,23 @@ builder.Services.AddScoped<Enhance.Api.Features.Admin.ITenantInfo, Enhance.Api.C
 
 var storageProvider = config["Storage:Provider"] ?? "Local";
 if (storageProvider.Equals("S3", StringComparison.OrdinalIgnoreCase))
+{
+    var s3 = config.GetSection("Storage:S3");
+    var missing = new List<string>();
+    foreach (var name in new[] { "Bucket", "ServiceUrl", "AccessKey", "SecretKey" })
+        if (string.IsNullOrWhiteSpace(s3[name])) missing.Add($"Storage:S3:{name}");
+    if (string.IsNullOrWhiteSpace(s3["PublicBaseUrl"]) && string.IsNullOrWhiteSpace(config["Storage:PublicBaseUrl"]))
+        missing.Add("Storage:S3:PublicBaseUrl");
+    if (missing.Count > 0)
+        throw new InvalidOperationException(
+            "Storage:Provider is S3 but these settings are empty: " + string.Join(", ", missing) +
+            ". Set them from the deployment environment; the app will not start against an unconfigured bucket.");
     builder.Services.AddSingleton<IStorageService, S3StorageService>();
+}
 else
+{
     builder.Services.AddSingleton<IStorageService, LocalStorageService>();
+}
 
 builder.Services.AddSingleton<ImagePipeline>();
 builder.Services.AddSingleton<FfmpegRunner>();

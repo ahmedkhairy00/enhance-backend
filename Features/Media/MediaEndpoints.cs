@@ -35,6 +35,8 @@ public static class MediaEndpoints
             var contentType = file.ContentType ?? string.Empty;
             if (!AllowedImageTypes.Contains(contentType) && !AllowedVideoTypes.Contains(contentType))
                 return ApiResults.BadRequest($"Unsupported content type '{contentType}'.");
+            if (mediaService.VideoPassthrough && contentType.Equals("video/quicktime", StringComparison.OrdinalIgnoreCase))
+                return ApiResults.BadRequest("Send MP4 or WebM video. Videos are stored as uploaded, and .mov does not play in Chrome or Firefox.");
 
             Guid? propertyId = Guid.TryParse(form["propertyId"], out var pid) ? pid : null;
             Guid? projectId = Guid.TryParse(form["projectId"], out var prid) ? prid : null;
@@ -46,6 +48,9 @@ public static class MediaEndpoints
 
             var isCover = bool.TryParse(form["isCover"], out var cover) && cover;
             var sortOrder = int.TryParse(form["sortOrder"], out var order) ? order : 0;
+
+            var quotaError = await mediaService.QuotaErrorAsync(file.Length, ct);
+            if (quotaError is not null) return ApiResults.Conflict(quotaError);
 
             await using var stream = file.OpenReadStream();
             if (stream.CanSeek)
