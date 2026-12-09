@@ -17,7 +17,11 @@ public sealed class TenantResolutionMiddleware
     {
         "/api/health",
         "/api/auth/signup",
-        "/api/public/unsubscribe"
+        "/api/public/unsubscribe",
+        // The trial offer is the same for every workspace: it reads the plan catalogue, which is platform level and
+        // carries no TenantId, plus two configuration values. A landing page has to be able to show the terms of a
+        // trial before any workspace exists, so this answers with no tenant context and reads nothing that has one.
+        "/api/public/trial"
     };
 
     private readonly RequestDelegate _next;

@@ -96,7 +96,8 @@ public sealed class WorkspaceFactory
         if (await _db.Users.IgnoreQueryFilters().AnyAsync(u => u.Email == email, ct))
             return new WorkspaceOutcome(company, email, "skipped", null, "that email already has an account");
 
-        var planCode = string.IsNullOrWhiteSpace(row.PlanCode) ? _config["Billing:TrialPlanCode"] ?? "growth" : row.PlanCode!.Trim();
+        var terms = TrialTerms.From(_config);
+        var planCode = string.IsNullOrWhiteSpace(row.PlanCode) ? terms.PlanCode : row.PlanCode!.Trim();
         var plan = await _db.Plans.FirstOrDefaultAsync(p => p.Code == planCode && p.IsActive, ct)
                    ?? await _db.Plans.OrderBy(p => p.SortOrder).FirstOrDefaultAsync(ct);
         if (plan is null) return Fail(company, email, "no plan is configured for the trial");
@@ -108,7 +109,7 @@ public sealed class WorkspaceFactory
         if (dryRun) return new WorkspaceOutcome(company, email, "would-create", slug, null);
 
         var now = DateTimeOffset.UtcNow;
-        var trialEndsAt = now.AddDays(_config.GetValue("Billing:TrialDays", 14));
+        var trialEndsAt = now.AddDays(terms.Days);
         var tenant = new Tenant { Slug = slug, Name = company, Plan = plan.Code, IsActive = true };
         _db.Tenants.Add(tenant);
         await _db.SaveChangesAsync(ct);

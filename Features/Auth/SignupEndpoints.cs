@@ -13,6 +13,14 @@ public sealed record SignupRequest(string CompanyName, string FullName, string E
 public sealed record SignupResult(string TenantSlug, string Email, string PlanCode, string Status, DateTimeOffset TrialEndsAt, int TrialDays);
 
 /// <summary>
+/// What a new workspace gets on the free trial, for the screens that show it before anyone has an account: the
+/// landing page next to the signup entry, and the console's create dialog. It is the same read of the same
+/// configuration that signup and the workspace factory use (<see cref="TrialTerms"/>), so the number promised and
+/// the number granted cannot drift apart.
+/// </summary>
+public sealed record TrialOfferDto(string PlanCode, string PlanName, int TrialDays);
+
+/// <summary>
 /// Starts a new workspace on the trial: fourteen days on the Growth plan, no card, and nothing deleted when the
 /// trial ends. The workspace, its first admin and the subscription are created together, so a trial never exists
 /// without somewhere to live and a workspace never exists without a plan.
@@ -36,12 +44,12 @@ public static class SignupEndpoints
             if (await db.Users.IgnoreQueryFilters().AnyAsync(u => u.Email == email, ct))
                 return new FieldErrors().Custom("email", true, "That email already has an account.").Problem();
 
-            var planCode = config["Billing:TrialPlanCode"] ?? "growth";
-            var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == planCode && p.IsActive, ct)
+            var terms = TrialTerms.From(config);
+            var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == terms.PlanCode && p.IsActive, ct)
                        ?? await db.Plans.OrderBy(p => p.SortOrder).FirstOrDefaultAsync(ct);
             if (plan is null) return ApiResults.BadRequest("No plan is configured for the trial.");
 
-            var trialDays = config.GetValue("Billing:TrialDays", 14);
+            var trialDays = terms.Days;
             var slug = await Slugger.UniqueAsync(Slugger.Create(request.CompanyName, "workspace"),
                 candidate => db.Tenants.AnyAsync(t => t.Slug == candidate, ct));
 
@@ -94,6 +102,20 @@ public static class SignupEndpoints
         .AllowAnonymous()
         .WithTags("Auth")
         .WithName("Signup");
+
+        // Anonymous on purpose: the landing page asks this before anyone has signed up, and the console asks it
+        // for the create dialog. Three fields, no identifiers, nothing that belongs to anyone.
+        app.MapGet("/public/trial", async (AppDbContext db, IConfiguration config, CancellationToken ct) =>
+        {
+            var terms = TrialTerms.From(config);
+            var plan = await db.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.Code == terms.PlanCode && p.IsActive, ct)
+                       ?? await db.Plans.AsNoTracking().OrderBy(p => p.SortOrder).FirstOrDefaultAsync(ct);
+
+            return Results.Ok(new TrialOfferDto(plan?.Code ?? terms.PlanCode, plan?.Name ?? terms.PlanCode, terms.Days));
+        })
+        .AllowAnonymous()
+        .WithTags("Auth")
+        .WithName("TrialOffer");
 
         return app;
     }
