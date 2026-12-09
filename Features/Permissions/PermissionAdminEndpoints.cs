@@ -50,18 +50,26 @@ public static class PermissionAdminEndpoints
     {
         var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin");
 
-        admin.MapGet("/catalogue", async (AppDbContext db, CancellationToken ct) =>
+        // The catalogue is what this caller may hand out. A console component appears only for someone who holds
+        // it, so a workspace admin never sees a switch they would be refused for using.
+        admin.MapGet("/catalogue", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
+            var userId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : (Guid?)null;
+            var held = await ComponentResolver.ResolveAsync(db, userId,
+                principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList(), ct);
+
             var modules = ComponentRegistry.Modules
                 .Select(m => new CatalogueModuleDto(m.Key, m.Label, ComponentRegistry.All
                     .Where(c => c.ModuleKey == m.Key)
+                    .Where(c => !ComponentRegistry.IsPlatform(c.Key) || (held.TryGetValue(c.Key, out var state) && state.Visible))
                     .Select(c => new CatalogueComponentDto(c.Key, c.Label, c.Description))
                     .ToList()))
+                .Where(m => m.Components.Count > 0)
                 .ToList();
 
             var roles = await RoleCountsAsync(db, ct);
 
-            return Results.Ok(new PermissionCatalogueDto(ComponentRegistry.All.Count, modules, roles));
+            return Results.Ok(new PermissionCatalogueDto(modules.Sum(m => m.Components.Count), modules, roles));
         })
         .WithName("GetPermissionCatalogue");
 
@@ -77,7 +85,8 @@ public static class PermissionAdminEndpoints
             {
                 var row = rows.FirstOrDefault(r => string.Equals(r.ComponentKey, c.Key, StringComparison.OrdinalIgnoreCase));
                 return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description,
-                    row?.IsVisible ?? true, row is null ? "default" : "role", null);
+                    row?.IsVisible ?? ComponentRegistry.DefaultVisible(c.ModuleKey, [roleName]),
+                    row is null ? "default" : "role", null);
             }).ToList();
 
             var counts = new PermissionCountsDto(components.Count(c => c.Visible), components.Count, rows.Count, null);
@@ -109,7 +118,8 @@ public static class PermissionAdminEndpoints
                 if (byRole is not null)
                     return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description, byRole.IsVisible, "role", winningRole);
 
-                return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description, true, "default", null);
+                return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description,
+                    ComponentRegistry.DefaultVisible(c.ModuleKey, roles), "default", null);
             }).ToList();
 
             var counts = new PermissionCountsDto(components.Count(c => c.Visible), components.Count, null, userRows.Count);
@@ -128,6 +138,7 @@ public static class PermissionAdminEndpoints
             var roleName = await MatchRoleAsync(db, role, ct);
             if (roleName is null) return ApiResults.NotFound($"Role '{role}' was not found.");
             if (!ComponentRegistry.Exists(componentKey)) return UnknownComponent(componentKey);
+            if (await PlatformGrantGuard.DenyAsync(db, principal, componentKey, ct) is { } denied) return denied;
 
             var row = await UpsertAsync(db, ComponentRegistry.Canonical(componentKey), roleName, null, request.IsVisible, Actor(principal), ct);
             await db.SaveChangesAsync(ct);
@@ -140,6 +151,7 @@ public static class PermissionAdminEndpoints
         {
             if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return ApiResults.NotFound("User not found.");
             if (!ComponentRegistry.Exists(componentKey)) return UnknownComponent(componentKey);
+            if (await PlatformGrantGuard.DenyAsync(db, principal, componentKey, ct) is { } denied) return denied;
 
             var row = await UpsertAsync(db, ComponentRegistry.Canonical(componentKey), null, userId, request.IsVisible, Actor(principal), ct);
             await db.SaveChangesAsync(ct);
@@ -147,11 +159,13 @@ public static class PermissionAdminEndpoints
         })
         .WithName("SetUserComponent");
 
-        admin.MapDelete("/role/{role}/{componentKey}", async (string role, string componentKey, AppDbContext db, CancellationToken ct) =>
+        admin.MapDelete("/role/{role}/{componentKey}", async (string role, string componentKey, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var roleName = await MatchRoleAsync(db, role, ct);
             if (roleName is null) return ApiResults.NotFound($"Role '{role}' was not found.");
             if (!ComponentRegistry.Exists(componentKey)) return UnknownComponent(componentKey);
+            if (await PlatformGrantGuard.DenyAsync(db, principal, componentKey, ct) is { } denied) return denied;
 
             var key = ComponentRegistry.Canonical(componentKey);
             var row = await db.ComponentPermissions.FirstOrDefaultAsync(p => p.RoleName == roleName && p.ComponentKey == key, ct);
@@ -164,10 +178,12 @@ public static class PermissionAdminEndpoints
         })
         .WithName("DeleteRoleComponent");
 
-        admin.MapDelete("/user/{userId:guid}/{componentKey}", async (Guid userId, string componentKey, AppDbContext db, CancellationToken ct) =>
+        admin.MapDelete("/user/{userId:guid}/{componentKey}", async (Guid userId, string componentKey, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
         {
             if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return ApiResults.NotFound("User not found.");
             if (!ComponentRegistry.Exists(componentKey)) return UnknownComponent(componentKey);
+            if (await PlatformGrantGuard.DenyAsync(db, principal, componentKey, ct) is { } denied) return denied;
 
             var key = ComponentRegistry.Canonical(componentKey);
             var row = await db.ComponentPermissions.FirstOrDefaultAsync(p => p.UserId == userId && p.ComponentKey == key, ct);
@@ -188,6 +204,7 @@ public static class PermissionAdminEndpoints
             if (roleName is null) return ApiResults.NotFound($"Role '{role}' was not found.");
             var module = ComponentRegistry.Module(moduleKey);
             if (module is null) return ApiResults.NotFound($"Module '{moduleKey}' was not found.");
+            if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(module.Key).Select(c => c.Key), ct) is { } denied) return denied;
 
             var changed = await SwitchModuleAsync(db, module.Key, roleName, null, request.IsVisible, Actor(principal), ct);
             return Results.Ok(new ModuleSwitchResult(changed, await CountsForRoleAsync(db, roleName, ct)));
@@ -200,6 +217,7 @@ public static class PermissionAdminEndpoints
             if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return ApiResults.NotFound("User not found.");
             var module = ComponentRegistry.Module(moduleKey);
             if (module is null) return ApiResults.NotFound($"Module '{moduleKey}' was not found.");
+            if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(module.Key).Select(c => c.Key), ct) is { } denied) return denied;
 
             var changed = await SwitchModuleAsync(db, module.Key, null, userId, request.IsVisible, Actor(principal), ct);
             return Results.Ok(new ModuleSwitchResult(changed, await CountsForUserAsync(db, userId, ct)));
@@ -207,9 +225,11 @@ public static class PermissionAdminEndpoints
         .WithName("SetUserModule");
 
         // Reset: every override for a person, or every override in one module for that person.
-        admin.MapDelete("/user/{userId:guid}/overrides", async (Guid userId, AppDbContext db, CancellationToken ct) =>
+        admin.MapDelete("/user/{userId:guid}/overrides", async (Guid userId, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
         {
             if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return ApiResults.NotFound("User not found.");
+            if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(ComponentRegistry.PlatformModule).Select(c => c.Key), ct) is { } denied) return denied;
             var rows = await db.ComponentPermissions.Where(p => p.UserId == userId).ToListAsync(ct);
             if (rows.Count > 0)
             {
@@ -220,11 +240,13 @@ public static class PermissionAdminEndpoints
         })
         .WithName("ResetUserOverrides");
 
-        admin.MapDelete("/user/{userId:guid}/overrides/{moduleKey}", async (Guid userId, string moduleKey, AppDbContext db, CancellationToken ct) =>
+        admin.MapDelete("/user/{userId:guid}/overrides/{moduleKey}", async (Guid userId, string moduleKey, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
         {
             if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return ApiResults.NotFound("User not found.");
             var module = ComponentRegistry.Module(moduleKey);
             if (module is null) return ApiResults.NotFound($"Module '{moduleKey}' was not found.");
+            if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(module.Key).Select(c => c.Key), ct) is { } denied) return denied;
 
             var keys = ComponentRegistry.All.Where(c => c.ModuleKey == module.Key).Select(c => c.Key).ToList();
             var rows = await db.ComponentPermissions

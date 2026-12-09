@@ -14,10 +14,21 @@ public sealed record ModuleEntry(string Key, string Label);
 /// </summary>
 public static class ComponentRegistry
 {
+    /// <summary>The module whose components belong to the operator's console rather than to one workspace.</summary>
+    public const string PlatformModule = "platform";
+
+    public const string PlatformWorkspaces = "platform.workspaces";
+    public const string PlatformCreate = "platform.create";
+    public const string PlatformDeactivate = "platform.deactivate";
+
+    /// <summary>The only role that holds the console components without a row saying so.</summary>
+    public const string OperatorRole = "PlatformOwner";
+
     public static readonly IReadOnlyList<ModuleEntry> Modules = new List<ModuleEntry>
     {
         new("public-site", "Public site"),
-        new("admin", "Admin")
+        new("admin", "Admin"),
+        new(PlatformModule, "Platform")
     };
 
     public static readonly IReadOnlyList<ComponentEntry> All = new List<ComponentEntry>
@@ -39,10 +50,33 @@ public static class ComponentRegistry
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending."),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles."),
         new("admin.permissions", "Component permissions", "Admin", "admin", "This screen."),
-        new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades.")
+        new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades."),
+        new(PlatformWorkspaces, "Workspace list", "Platform", PlatformModule, "Every workspace on the platform, what is inside each one, and the totals across all of them."),
+        new(PlatformCreate, "Create a workspace", "Platform", PlatformModule, "Start a workspace on a free trial and hand it to its owner."),
+        new(PlatformDeactivate, "Switch a workspace off", "Platform", PlatformModule, "Take a workspace offline, or bring it back, without deleting anything.")
     };
 
     public static bool Exists(string key) => All.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// What a component is worth when no row mentions it. Everything a workspace owns is on for everyone: the site
+    /// and the back office are the workspace's own furniture. The console components are the exception and are on
+    /// for the operator alone, because they reach past the workspace: a Manager does not see every company on the
+    /// platform until someone hands them that component on purpose.
+    /// </summary>
+    public static bool DefaultVisible(string moduleKey, IEnumerable<string> roles) =>
+        !string.Equals(moduleKey, PlatformModule, StringComparison.OrdinalIgnoreCase)
+        || roles.Any(role => string.Equals(role, OperatorRole, StringComparison.OrdinalIgnoreCase));
+
+    public static ComponentEntry? Entry(string key) =>
+        All.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when the key belongs to the console, which is what the write guard keys off.</summary>
+    public static bool IsPlatform(string key) =>
+        string.Equals(Entry(key)?.ModuleKey, PlatformModule, StringComparison.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<ComponentEntry> InModule(string moduleKey) =>
+        All.Where(c => string.Equals(c.ModuleKey, moduleKey, StringComparison.OrdinalIgnoreCase)).ToList();
 
     /// <summary>The key as the registry spells it, so a row never lands with different casing than its neighbours.</summary>
     public static string Canonical(string key) =>

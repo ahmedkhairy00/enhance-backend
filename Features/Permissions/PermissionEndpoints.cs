@@ -21,28 +21,15 @@ public static class PermissionEndpoints
         app.MapGet("/permissions/me", async (ClaimsPrincipal principal, AppDbContext db,
             UserManager<AppUser> users, CancellationToken ct) =>
         {
-            var overrides = await db.ComponentPermissions.AsNoTracking().ToListAsync(ct);
-
             Guid? userId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
             var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
+            var resolved = await ComponentResolver.ResolveAsync(db, userId, roles, ct);
 
             var result = ComponentRegistry.All.Select(component =>
             {
-                var userOverride = userId is null
-                    ? null
-                    : overrides.Where(o => o.UserId == userId && string.Equals(o.ComponentKey, component.Key, StringComparison.OrdinalIgnoreCase))
-                        .OrderByDescending(o => o.UpdatedAt).FirstOrDefault();
-                if (userOverride is not null)
-                    return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description, userOverride.IsVisible, "user");
-
-                var roleOverride = overrides
-                    .Where(o => o.RoleName is not null && roles.Contains(o.RoleName) &&
-                                string.Equals(o.ComponentKey, component.Key, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(o => o.UpdatedAt).FirstOrDefault();
-                if (roleOverride is not null)
-                    return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description, roleOverride.IsVisible, "role");
-
-                return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description, true, "default");
+                var state = resolved[component.Key];
+                return new ComponentStateDto(component.Key, component.Label, component.Group, component.Description,
+                    state.Visible, state.Source);
             }).ToList();
 
             return Results.Ok(new MyPermissionsDto(roles.FirstOrDefault(), result));
@@ -54,7 +41,8 @@ public static class PermissionEndpoints
 
         // `subject` is role:Sales or user:<id>. With it, the server resolves each component's visibility
         // (person override, then role, then visible) so the screen displays the same answer the API enforces.
-        admin.MapGet("/", async (string? subject, AppDbContext db, UserManager<AppUser> users, CancellationToken ct) =>
+        admin.MapGet("/", async (string? subject, AppDbContext db, UserManager<AppUser> users, ClaimsPrincipal principal,
+            CancellationToken ct) =>
         {
             var overrides = await db.ComponentPermissions.AsNoTracking().OrderBy(o => o.ComponentKey).ToListAsync(ct);
             var userEmails = await db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Email ?? string.Empty, ct);
@@ -76,11 +64,19 @@ public static class PermissionEndpoints
                 }
             }
 
-            var components = ComponentRegistry.All.Select(c =>
+            // Console components are shown only to a caller who holds them, so a workspace admin never sees a
+            // switch that the write guard would refuse.
+            var callerId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var caller) ? caller : (Guid?)null;
+            var callerHolds = await ComponentResolver.ResolveAsync(db, callerId,
+                principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList(), ct);
+
+            var components = ComponentRegistry.All
+                .Where(c => !ComponentRegistry.IsPlatform(c.Key) || (callerHolds.TryGetValue(c.Key, out var held) && held.Visible))
+                .Select(c =>
             {
                 var own = userId is null ? null : overrides.FirstOrDefault(o => o.ComponentKey == c.Key && o.UserId == userId);
                 var byRole = roleName is null ? null : overrides.FirstOrDefault(o => o.ComponentKey == c.Key && o.RoleName == roleName);
-                var visible = own?.IsVisible ?? byRole?.IsVisible ?? true;
+                var visible = own?.IsVisible ?? byRole?.IsVisible ?? ComponentRegistry.DefaultVisible(c.ModuleKey, roleName is null ? [] : [roleName]);
                 var source = own is not null ? "user" : byRole is not null ? "role" : "default";
                 return new ComponentStateDto(c.Key, c.Label, c.Group, c.Description, visible, source);
             }).ToList();
@@ -107,6 +103,7 @@ public static class PermissionEndpoints
                 .Custom("subject", !string.IsNullOrWhiteSpace(request.RoleName) && request.UserId is not null, "Set the permission for a role or a user, not both.")
                 .Custom("roleName", !string.IsNullOrWhiteSpace(request.RoleName) && !RuleSet.Roles.Contains(request.RoleName), $"roleName must be one of: {string.Join(", ", RuleSet.Roles)}.");
             if (errors.Any) return errors.Problem();
+            if (await PlatformGrantGuard.DenyAsync(db, principal, request.ComponentKey, ct) is { } denied) return denied;
 
             var existing = await db.ComponentPermissions.FirstOrDefaultAsync(p =>
                 p.ComponentKey == request.ComponentKey &&
@@ -136,10 +133,11 @@ public static class PermissionEndpoints
         })
         .WithName("SetPermission");
 
-        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var existing = await db.ComponentPermissions.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (existing is null) return ApiResults.NotFound("Permission override not found.");
+            if (await PlatformGrantGuard.DenyAsync(db, principal, existing.ComponentKey, ct) is { } denied) return denied;
             db.ComponentPermissions.Remove(existing);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();

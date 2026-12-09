@@ -1,13 +1,21 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Features.Permissions;
 using Enhance.Api.Features.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 
 namespace Enhance.Api.Features.Platform;
 
+/// <summary>
+/// One workspace as the console lists it. <paramref name="PlanCode"/> and <paramref name="TrialEndsAt"/> are what
+/// the console needs to show that the workspace is on a free trial and when it ends; <paramref name="Plan"/> is the
+/// name the workspace stores and stays for the screens that already read it.
+/// </summary>
 public sealed record PlatformWorkspaceDto(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
-    string Plan, int Users, int Properties, int Projects, int Leads, int Campaigns);
+    string Plan, string PlanCode, bool IsTrial, DateTimeOffset? TrialEndsAt,
+    int Users, int Properties, int Projects, int Leads, int Campaigns);
 
 public sealed record PlatformWorkspacePageDto(IReadOnlyList<PlatformWorkspaceDto> Items, int Page, int PageSize,
     int Total, int TotalPages);
@@ -17,8 +25,12 @@ public sealed record PlatformWorkspaceTotalsDto(int Total, int Active, int Inact
 public sealed record PlatformSummaryDto(PlatformWorkspaceTotalsDto Workspaces, int Users, int Properties, int Projects,
     int Leads, int Campaigns, long StorageBytes);
 
-public sealed record CreateWorkspaceRequest(string CompanyName, string FullName, string Email, string Password,
-    string? PlanCode);
+/// <summary>
+/// The console creates one workspace on the same free trial public signup produces. There is no plan to choose
+/// here on purpose: the trial plan and its length come from the same configuration signup reads, so a workspace
+/// started from the console is a trial and nothing else.
+/// </summary>
+public sealed record CreateWorkspaceRequest(string CompanyName, string FullName, string Email, string Password);
 
 public sealed record SetWorkspaceActiveRequest(bool IsActive);
 
@@ -31,15 +43,20 @@ public sealed record SetWorkspaceActiveRequest(bool IsActive);
 /// is a number per workspace, never a row of another workspace's data. The tenant filter is not lifted for the
 /// workspace rows themselves, because Tenant is a global table and needs no lifting.
 ///
-/// Access is the PlatformOwner role, which signup never grants and a workspace admin cannot assign (the create
-/// user route accepts only Admin, Manager, Sales, Editor and Customer). The tenant binding still runs, so the
-/// caller is pinned to the workspace their token was signed for; the role is what widens the view, not a header.
+/// Access is the console components, not a role: seeing the workspaces, creating one, and switching one off are
+/// three separate grants (<c>platform.workspaces</c>, <c>platform.create</c>, <c>platform.deactivate</c>), so a
+/// Manager can be handed "create a company" without also being able to read every workspace or switch one off.
+/// The components default to on for PlatformOwner only. A tenant admin is refused all three until one is granted
+/// on purpose, and granting one needs the granter to hold it (see <see cref="PlatformGrantGuard"/>). The tenant
+/// binding still runs, so the caller is pinned to the workspace their token was signed for.
 /// </summary>
 public static class PlatformEndpoints
 {
     public static IEndpointRouteBuilder MapPlatformEndpoints(this IEndpointRouteBuilder app)
     {
-        var platform = app.MapGroup("/platform").WithTags("Platform").RequireAuthorization("PlatformOwner");
+        // Signed in, then each route asks for its own component. No role is required: a Manager granted only
+        // "create" gets the create route and is refused the other two.
+        var platform = app.MapGroup("/platform").WithTags("Platform").RequireAuthorization();
 
         platform.MapGet("/summary", async (AppDbContext db, CancellationToken ct) =>
         {
@@ -56,7 +73,8 @@ public static class PlatformEndpoints
                 await db.EmailCampaigns.IgnoreQueryFilters().CountAsync(ct),
                 await db.MediaAssets.IgnoreQueryFilters().SumAsync(m => (long?)m.SizeBytes, ct) ?? 0));
         })
-        .WithName("PlatformSummary");
+        .WithName("PlatformSummary")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
 
         platform.MapGet("/workspaces", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25,
             string? search = null, string? status = null) =>
@@ -79,7 +97,8 @@ public static class PlatformEndpoints
             return Results.Ok(new PlatformWorkspacePageDto(items, currentPage, size, total,
                 (int)Math.Ceiling(total / (double)size)));
         })
-        .WithName("PlatformWorkspaces");
+        .WithName("PlatformWorkspaces")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
 
         platform.MapPost("/workspaces", async (CreateWorkspaceRequest request, AppDbContext db, WorkspaceFactory factory,
             CancellationToken ct) =>
@@ -87,7 +106,7 @@ public static class PlatformEndpoints
             // One row through the same factory signup and the bulk route use, so a workspace made here is made
             // exactly like any other: slug, trial subscription, owner account, page, menu and brand identity.
             var result = await factory.CreateAsync(
-                [new WorkspaceRow(request.CompanyName, request.FullName, request.Email, request.Password, request.PlanCode)],
+                [new WorkspaceRow(request.CompanyName, request.FullName, request.Email, request.Password, null)],
                 null, false, ct);
 
             var outcome = result.Results.FirstOrDefault();
@@ -109,7 +128,8 @@ public static class PlatformEndpoints
                         statusCode: StatusCodes.Status422UnprocessableEntity);
             }
         })
-        .WithName("PlatformCreateWorkspace");
+        .WithName("PlatformCreateWorkspace")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformCreate));
 
         platform.MapPatch("/workspaces/{id:guid}/active", async (Guid id, SetWorkspaceActiveRequest request,
             AppDbContext db, CancellationToken ct) =>
@@ -125,7 +145,8 @@ public static class PlatformEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         })
-        .WithName("PlatformSetWorkspaceActive");
+        .WithName("PlatformSetWorkspaceActive")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformDeactivate));
 
         return app;
     }
@@ -138,9 +159,38 @@ public static class PlatformEndpoints
     private static IQueryable<PlatformWorkspaceDto> Project(AppDbContext db, IQueryable<Tenant> tenants) =>
         tenants.Select(t => new PlatformWorkspaceDto(
             t.Id, t.Name, t.Slug, t.IsActive, t.CreatedAt, t.Plan,
+            db.Subscriptions.IgnoreQueryFilters().Where(s => s.TenantId == t.Id)
+                .OrderByDescending(s => s.CreatedAt).Select(s => s.Plan!.Code).FirstOrDefault() ?? t.Plan,
+            db.Subscriptions.IgnoreQueryFilters().Where(s => s.TenantId == t.Id)
+                .OrderByDescending(s => s.CreatedAt).Select(s => (SubscriptionStatus?)s.Status).FirstOrDefault()
+                == SubscriptionStatus.Trialing,
+            db.Subscriptions.IgnoreQueryFilters().Where(s => s.TenantId == t.Id)
+                .OrderByDescending(s => s.CreatedAt).Select(s => s.TrialEndsAt).FirstOrDefault(),
             db.Users.IgnoreQueryFilters().Count(u => u.TenantId == t.Id && u.DeletedAt == null),
             db.Properties.IgnoreQueryFilters().Count(p => p.TenantId == t.Id && p.DeletedAt == null),
             db.Projects.IgnoreQueryFilters().Count(p => p.TenantId == t.Id && p.DeletedAt == null),
             db.Leads.IgnoreQueryFilters().Count(l => l.TenantId == t.Id && l.DeletedAt == null),
             db.EmailCampaigns.IgnoreQueryFilters().Count(c => c.TenantId == t.Id)));
+
+    /// <summary>
+    /// The console route guard: the caller's own rows decide, through the same resolver the permissions screen
+    /// reads, so what a person sees on the screen and what the route lets them do are one answer. Refusal is 403
+    /// with the component named, which is safe to show: the caller was signed in to this platform already.
+    /// </summary>
+    private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Requires(
+        string componentKey) => async (context, next) =>
+    {
+        var http = context.HttpContext;
+        var db = http.RequestServices.GetRequiredService<AppDbContext>();
+        var principal = http.User;
+        var userId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : (Guid?)null;
+        var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
+
+        if (!await ComponentResolver.HoldsAsync(db, userId, roles, componentKey, http.RequestAborted))
+            return Results.Problem(title: "Forbidden",
+                detail: $"This action needs the '{componentKey}' permission, which your account does not hold.",
+                statusCode: StatusCodes.Status403Forbidden);
+
+        return await next(context);
+    };
 }
