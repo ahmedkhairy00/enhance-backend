@@ -63,7 +63,8 @@ public static class AdminEndpoints
             return Results.Ok(new PagedResult<AdminUserDto>(mapped, currentPage, size, total));
         });
 
-        admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, CancellationToken ct) =>
+        admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
+            ILookupNormalizer lookup, CancellationToken ct) =>
         {
             var role = string.IsNullOrWhiteSpace(request.Role) ? "Editor" : request.Role;
             var errors = new FieldErrors()
@@ -73,6 +74,15 @@ public static class AdminEndpoints
                 .In("role", role, RuleSet.Roles)
                 .Custom("jobTitle", request.JobTitle is { Length: > 80 }, "jobTitle must be at most 80 characters.");
             if (errors.Any) return errors.Problem();
+
+            // The account table is shared by every workspace, so an email is unique across the platform, not just
+            // inside this one. Identity's own check only sees this workspace (every user query is tenant filtered),
+            // so it passes and the insert then hits the unique index: that used to answer 500. Ask the question
+            // across the platform and answer it as a field error. It says nothing about which workspace holds it.
+            var normalized = lookup.NormalizeEmail(request.Email.Trim()) ?? request.Email.Trim().ToUpperInvariant();
+            if (await db.Users.IgnoreQueryFilters().AnyAsync(
+                    u => u.NormalizedEmail == normalized || u.NormalizedUserName == normalized, ct))
+                return new FieldErrors().Custom("email", true, "That email already has an account on the platform.").Problem();
 
             var user = new AppUser
             {

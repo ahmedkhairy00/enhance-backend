@@ -21,7 +21,11 @@ public sealed class TenantResolutionMiddleware
         // The trial offer is the same for every workspace: it reads the plan catalogue, which is platform level and
         // carries no TenantId, plus two configuration values. A landing page has to be able to show the terms of a
         // trial before any workspace exists, so this answers with no tenant context and reads nothing that has one.
-        "/api/public/trial"
+        "/api/public/trial",
+        // Signing in is how a person finds their workspace, so it cannot require one up front. The login handler
+        // resolves the workspace from the account and sets it on the context before it reads anything else, so
+        // this route is unbound only for the instant before the email has been read.
+        "/api/auth/login"
     };
 
     private readonly RequestDelegate _next;

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Enhance.Api.Common;
+using Enhance.Api.Infrastructure.Tenancy;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
@@ -31,10 +32,39 @@ public static class AuthEndpoints
         var group = app.MapGroup("/auth").WithTags("Auth");
 
         group.MapPost("/login", async (LoginRequest request, UserManager<AppUser> users, TokenService tokens,
-            AppDbContext db, CancellationToken ct) =>
+            AppDbContext db, ITenantContext tenant, HttpContext http, ILookupNormalizer lookup, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
                 return new FieldErrors().Email("email", request.Email).Required("password", request.Password).Problem();
+
+            // The workspace used to have to arrive in the address or the X-Tenant header, and this route is now
+            // tenant free: a person who signed up yesterday knows their email, not the address they were given, and
+            // there is no welcome mail to remind them yet. So when nothing has resolved a workspace for this
+            // request, the account's own record decides which one the sign-in is for, and the rest of the handler
+            // runs exactly as if the address had named it. This is the only place in the application where a
+            // workspace is chosen by anything other than the address, and it decides where to look for the person,
+            // never what they may do once signed in: the token still carries that workspace and every later
+            // request is bound to it.
+            if (!tenant.IsResolved)
+            {
+                var normalized = lookup.NormalizeEmail(request.Email.Trim()) ?? request.Email.Trim().ToUpperInvariant();
+                var account = await db.Users.IgnoreQueryFilters().AsNoTracking()
+                    .Where(u => u.DeletedAt == null &&
+                                (u.NormalizedEmail == normalized || u.NormalizedUserName == normalized))
+                    .Select(u => new { u.TenantId })
+                    .FirstOrDefaultAsync(ct);
+
+                // An unknown email gets the same answer as a wrong password: the address of a workspace is not
+                // something this route should reveal to someone who cannot already sign in to it.
+                if (account is null) return ApiResults.Unauthorized();
+
+                var workspace = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == account.TenantId, ct);
+                if (workspace is null || !workspace.IsActive) return ApiResults.Forbidden("This workspace is switched off.");
+
+                tenant.Set(workspace);
+                http.Items["tenant"] = workspace.Slug;
+                http.Response.Headers[TenantResolutionMiddleware.HeaderName] = workspace.Slug;
+            }
 
             var user = await users.FindByEmailAsync(request.Email.Trim());
             if (user is null) return ApiResults.Unauthorized();
