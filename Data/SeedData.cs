@@ -311,25 +311,10 @@ public static class SeedData
         LandingCopy.Apply(offering, Tr);
 
         // The platform's own front page, the one at the root. It is not a workspace site: the template a customer's
-        // visitors read is the home page above, served at /s/<slug>.
-        var platform = new SitePage { Title = "Enhance", Slug = PlatformCopy.PageSlug };
-        db.SitePages.Add(platform);
-        Section(platform, "hero", SectionKind.Hero, "", "", "", null, "", "/signup");
-        Section(platform, "holds", SectionKind.Offering, "", "", null, null, null, null);
-        Section(platform, "who", SectionKind.RichText, "", "", null, "", null, null);
-        Section(platform, "day", SectionKind.Stats, "", "", null, null, null, null);
-        Section(platform, "evidence", SectionKind.RichText, "", "", null, "", null, null);
-        Section(platform, "gate-gets", SectionKind.RichText, "", "", null, "", null, null);
-        Section(platform, "gate-nots", SectionKind.RichText, "", "", null, "", null, null);
-        Section(platform, "close", SectionKind.Cta, "", "", null, "", "", "/signup");
-        foreach (var key in new[] { "holds", "who", "day", "gate-gets", "gate-nots" })
-        {
-            var section = platform.Sections.First(s => s.Key == key);
-            var count = key == "holds" || key == "who" || key == "day" ? 4 : 8;
-            for (var i = 0; i < count; i++)
-                section.Items.Add(new SectionItem { SortOrder = i });
-        }
-        PlatformCopy.Apply(platform, Tr);
+        // visitors read is the home page above, served at /s/<slug>. The page is built by PlatformCopy, which is also
+        // what the pass in PlatformPageEnsure calls, so a database built before the page existed gets the same page
+        // with the same words as a database built today.
+        db.SitePages.Add(PlatformCopy.BuildPage(Tr));
 
         foreach (var setting in settings.Where(s => s.Key is "brand.tagline" or "contact.address" or "contact.hours"))
         {

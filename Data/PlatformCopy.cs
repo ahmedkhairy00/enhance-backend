@@ -297,6 +297,53 @@ public static class PlatformCopy
             "Veröffentlichen Sie ein Objekt, nehmen Sie eine Anfrage an und drucken Sie einen Vertrag, bevor Sie sich entscheiden."),
     };
 
+    /// <summary>
+    /// The page as the seeder builds it: eight sections with their items, and every word from the table above. The
+    /// seeder and the pass that adds the page to a database built before it existed both call this, so the two cannot
+    /// disagree about what the page is or say different words.
+    /// </summary>
+    public static SitePage BuildPage(Action<string, string, string, string, string> translate)
+    {
+        var page = new SitePage { Title = "Enhance", Slug = PageSlug };
+        Section(page, "hero", SectionKind.Hero, "", "", "", null, "", "/signup");
+        Section(page, "holds", SectionKind.Offering, "", "", null, null, null, null);
+        Section(page, "who", SectionKind.RichText, "", "", null, "", null, null);
+        Section(page, "day", SectionKind.Stats, "", "", null, null, null, null);
+        Section(page, "evidence", SectionKind.RichText, "", "", null, "", null, null);
+        Section(page, "gate-gets", SectionKind.RichText, "", "", null, "", null, null);
+        Section(page, "gate-nots", SectionKind.RichText, "", "", null, "", null, null);
+        Section(page, "close", SectionKind.Cta, "", "", null, "", "", "/signup");
+
+        foreach (var key in new[] { "holds", "who", "day", "gate-gets", "gate-nots" })
+        {
+            var section = page.Sections.First(s => s.Key == key);
+            var count = key is "holds" or "who" or "day" ? 4 : 8;
+            for (var i = 0; i < count; i++)
+                section.Items.Add(new SectionItem { SortOrder = i });
+        }
+
+        Apply(page, translate);
+        return page;
+    }
+
+    private static void Section(SitePage page, string key, SectionKind kind, string? eyebrow, string title,
+        string? subtitle, string? body, string? actionLabel, string? actionUrl)
+    {
+        page.Sections.Add(new SiteSection
+        {
+            PageId = page.Id,
+            Key = key,
+            SortOrder = page.Sections.Count,
+            Kind = kind,
+            Eyebrow = eyebrow,
+            Title = title,
+            Subtitle = subtitle,
+            Body = body,
+            ActionLabel = actionLabel,
+            ActionUrl = actionUrl
+        });
+    }
+
     /// <summary>Every language apart from the default one, which lives in the entity's own column.</summary>
     public static readonly string[] Languages = { "ar", "es", "fr", "de" };
 
