@@ -26,10 +26,13 @@ public static class SeedData
                 await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
         }
 
-        var tenant = await tenants.GetDefaultAsync(ct);
+        var defaultSlug = config["Tenancy:DefaultSlug"] ?? "enhance";
+        // Strictly by slug, never "the first workspace that happens to exist". On a database that also holds the demo
+        // workspaces, that fallback would seed the owner's content into a demo company.
+        var tenant = await tenants.FindAsync(defaultSlug, ct);
         if (tenant is null)
         {
-            tenant = new Tenant { Slug = config["Tenancy:DefaultSlug"] ?? "enhance", Name = "Enhance", Plan = "standard" };
+            tenant = new Tenant { Slug = defaultSlug, Name = "Enhance", Plan = "standard" };
             db.Tenants.Add(tenant);
             await db.SaveChangesAsync(ct);
         }
@@ -60,7 +63,9 @@ public static class SeedData
         // next start instead of losing the operator's view for good.
         await EnsurePlatformOwnerAsync(users, config["Seed:AdminEmail"] ?? "admin@enhance.local", logger);
 
-        if (await db.Languages.AnyAsync(ct))
+        // The marker is the owner's own site content, not the language list. A demo workspace may have created the five
+        // languages already, and that must not be read as "this workspace is seeded".
+        if (await db.SiteSettings.AnyAsync(ct))
         {
             logger.LogInformation("Seed data already present, skipping");
             return;
@@ -74,7 +79,10 @@ public static class SeedData
             new() { Code = "de", Name = "German", NativeName = "Deutsch", SortOrder = 4 },
             new() { Code = "fr", Name = "French", NativeName = "Français", SortOrder = 5 }
         };
-        db.Languages.AddRange(languages);
+        // The code is the primary key and the languages are shared by every workspace, so only the missing ones are
+        // added: a duplicate would fail the save below and stop the seed.
+        var knownLanguages = await db.Languages.Select(l => l.Code).ToListAsync(ct);
+        db.Languages.AddRange(languages.Where(l => !knownLanguages.Contains(l.Code)));
 
         var admin = new AppUser
         {
