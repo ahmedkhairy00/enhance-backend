@@ -162,9 +162,32 @@ builder.Services.AddScoped<IEmailSender>(sp =>
         : ActivatorUtilities.CreateInstance<FileEmailSender>(sp);
 });
 
-var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? new[] { "http://localhost:4200" };
+// The panel writes App Settings one origin at a time (Cors__AllowedOrigins__0, __1). A single un-indexed
+// Cors__AllowedOrigins holding a comma-separated list is the mistake everybody makes once, and plain binding drops it
+// on the floor without a word, because the section then has children as well as a value. Read both forms, and drop a
+// value that is not an origin with a loud line instead of throwing during startup: a bad CORS entry must not be able
+// to take the site down.
+var corsSection = config.GetSection("Cors:AllowedOrigins");
+var corsCandidates = (corsSection.Get<string[]>() ?? Array.Empty<string>())
+    .Concat((corsSection.Value ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries));
+var origins = new List<string>();
+var rejectedOrigins = new List<string>();
+foreach (var raw in corsCandidates)
+{
+    var candidate = raw.Trim().Trim('"').TrimEnd('/');
+    if (candidate.Length == 0) continue;
+    if (Uri.TryCreate(candidate, UriKind.Absolute, out var parsed)
+        && (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps)
+        && parsed.AbsolutePath == "/")
+    {
+        var origin = $"{parsed.Scheme}://{parsed.Authority}";
+        if (!origins.Contains(origin, StringComparer.OrdinalIgnoreCase)) origins.Add(origin);
+    }
+    else rejectedOrigins.Add(candidate);
+}
+if (origins.Count == 0) origins.Add("http://localhost:4200");
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()));
+    policy.WithOrigins(origins.ToArray()).AllowAnyHeader().AllowAnyMethod()));
 
 builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
@@ -199,6 +222,12 @@ if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
         OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public,max-age=604800"
     });
 }
+
+// Said out loud on every start, because a browser blocked by CORS looks exactly like an empty site and this line
+// settles it in one look at the log.
+app.Logger.LogWarning("CORS allows these origins: {Origins}", string.Join(", ", origins));
+if (rejectedOrigins.Count > 0)
+    app.Logger.LogError("These Cors:AllowedOrigins entries are not origins and were ignored: {Origins}", string.Join(", ", rejectedOrigins));
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
