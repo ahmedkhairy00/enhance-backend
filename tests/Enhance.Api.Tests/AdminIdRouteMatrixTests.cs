@@ -137,9 +137,9 @@ public sealed class AdminIdRouteMatrixTests
         var data = new TheoryData<string, string, string>();
         foreach (var (label, method, who) in new[]
         {
-            ("campaign get", "GET", "admin"),
-            ("campaign send", "POST", "admin"),
-            ("campaign delete", "DELETE", "admin"),
+            ("campaign get", "GET", "managers"),
+            ("campaign send", "POST", "managers"),
+            ("campaign delete", "DELETE", "managers"),
             ("project put", "PUT", "admin"),
             ("project delete", "DELETE", "admin"),
             ("property get", "GET", "admin"),

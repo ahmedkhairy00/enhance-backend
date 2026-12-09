@@ -5,8 +5,10 @@ namespace Enhance.Api.Tests;
 
 /// <summary>
 /// GET /api/admin/audiences reports how many people each audience holds: the workspace's staff accounts, the people
-/// who enquired, every role with its own count, and the sellers on contracts. Those are counts of people, so two
-/// questions decide whether the screen is safe: who may ask it, and which workspace the answer is about.
+/// who enquired, every workspace role with its own count, and the sellers on contracts. The composer is the admin's
+/// and the manager's, and an audience is the composer's question asked one step early, so this route answers to the
+/// same people - and to nobody else. Those are counts of people, so two questions decide whether it is safe: who may
+/// ask it, and which workspace the answer is about.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class AudienceExposureTests
@@ -16,57 +18,77 @@ public sealed class AudienceExposureTests
     public AudienceExposureTests(ApiFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task Only_an_admin_of_the_workspace_may_ask_how_many_people_it_holds()
+    public async Task The_manager_who_sends_a_campaign_can_also_read_the_audiences()
     {
         using var api = new Api(_factory);
 
-        // The route sits behind the Admin policy, the same one the campaigns it feeds sit behind: a salesperson, an
-        // editor and a customer cannot enumerate the customer and lead base through it.
-        foreach (var token in new[] { _factory.SalesToken, _factory.EditorToken, _factory.CustomerToken, _factory.ManagerToken })
+        var audiences = await api.GetAsync("/api/admin/audiences", _factory.ManagerToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, audiences.StatusCode);
+        Assert.True((await audiences.BodyAsync()).GetProperty("users").GetInt32() > 0);
+
+        // And the composer itself, which is the thing the audiences exist for: a manager opens a draft.
+        var draft = await api.PostAsync("/api/admin/campaigns", new
+        {
+            name = "The manager's December letter",
+            subject = "Three units worth a look",
+            blocks = new object[] { new { type = "text", text = "Hello from the team." } },
+            audience = "everyone"
+        }, _factory.ManagerToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.Created, draft.StatusCode);
+
+        var id = (await draft.BodyAsync()).GetProperty("id").GetGuid();
+        var delete = await api.DeleteAsync($"/api/admin/campaigns/{id}", _factory.ManagerToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_salesperson_cannot_ask_how_many_people_and_leads_the_workspace_holds()
+    {
+        using var api = new Api(_factory);
+
+        // Neither the audience sizes nor the composer: a campaign speaks for the company to its own customers, and
+        // the customer and lead base is not a salesperson's list to enumerate.
+        foreach (var token in new[] { _factory.SalesToken, _factory.EditorToken, _factory.CustomerToken })
         {
             var refused = await api.GetAsync("/api/admin/audiences", token, ApiFactory.AlphaSlug);
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+
+            var draft = await api.PostAsync("/api/admin/campaigns", new
+            {
+                name = "Not mine to send", subject = "Not mine to send",
+                blocks = new object[] { new { type = "text", text = "Hello." } }, audience = "everyone"
+            }, token, ApiFactory.AlphaSlug);
+            Assert.Equal(HttpStatusCode.Forbidden, draft.StatusCode);
         }
 
         var anonymous = await api.GetAsync("/api/admin/audiences", null, ApiFactory.AlphaSlug);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
-
-        var allowed = await api.GetAsync("/api/admin/audiences", _factory.OperatorToken, ApiFactory.AlphaSlug);
-        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }
 
     [Fact]
-    public async Task The_counts_are_the_caller_own_workspace_whatever_the_address_says()
+    public async Task A_manager_reads_their_own_workspace_and_no_other()
     {
         using var api = new Api(_factory);
 
-        var own = await api.GetAsync("/api/admin/audiences", _factory.BetaAdminToken, ApiFactory.BetaSlug);
+        var own = await api.GetAsync("/api/admin/audiences", _factory.ManagerToken, ApiFactory.AlphaSlug);
         Assert.Equal(HttpStatusCode.OK, own.StatusCode);
-        var beta = await own.BodyAsync();
-        var betaUsers = beta.GetProperty("users").GetInt32();
+        var alphaUsers = (await own.BodyAsync()).GetProperty("users").GetInt32();
 
-        // The signed-in workspace comes from the token, so the address cannot point this at another workspace: asked
-        // from beta's account while naming alpha, the answer is still beta's.
-        var addressed = await api.GetAsync("/api/admin/audiences", _factory.BetaAdminToken, ApiFactory.AlphaSlug);
+        // The address does not choose the workspace: asked on beta's address, a manager of alpha still reads alpha.
+        var addressed = await api.GetAsync("/api/admin/audiences", _factory.ManagerToken, ApiFactory.BetaSlug);
         Assert.Equal(HttpStatusCode.OK, addressed.StatusCode);
-        Assert.Equal(betaUsers, (await addressed.BodyAsync()).GetProperty("users").GetInt32());
+        Assert.Equal(alphaUsers, (await addressed.BodyAsync()).GetProperty("users").GetInt32());
 
-        // And the header, which is the other thing a caller can name a workspace with, is refused outright rather
-        // than quietly ignored: it may confirm the token's workspace and nothing else.
-        var header = await api.GetAsync("/api/admin/audiences", _factory.BetaAdminToken, ApiFactory.BetaSlug,
-            tenantHeader: ApiFactory.AlphaSlug);
+        // The header may confirm the token's workspace and nothing else, so naming another one is refused outright.
+        var header = await api.GetAsync("/api/admin/audiences", _factory.ManagerToken, ApiFactory.AlphaSlug,
+            tenantHeader: ApiFactory.BetaSlug);
         Assert.Equal(HttpStatusCode.Forbidden, header.StatusCode);
         Assert.Contains("not the workspace this token was signed for",
             (await header.BodyAsync()).GetProperty("detail").GetString());
-
-        // Alpha really is a different size, so the assertion above is not comparing two zeroes.
-        var alpha = await api.GetAsync("/api/admin/audiences", _factory.OperatorToken, ApiFactory.AlphaSlug);
-        Assert.Equal(HttpStatusCode.OK, alpha.StatusCode);
-        Assert.NotEqual(betaUsers, (await alpha.BodyAsync()).GetProperty("users").GetInt32());
     }
 
     [Fact]
-    public async Task A_role_with_nobody_in_it_is_reported_as_zero_rather_than_left_out()
+    public async Task An_empty_role_is_reported_at_zero_and_the_platform_account_is_not_a_row()
     {
         using var api = new Api(_factory);
         var response = await api.GetAsync("/api/admin/audiences", _factory.BetaAdminToken, ApiFactory.BetaSlug);
@@ -78,5 +100,15 @@ public sealed class AudienceExposureTests
         Assert.Contains(roles, row => row.GetProperty("role").GetString() == "Admin" && row.GetProperty("count").GetInt32() == 1);
         Assert.Contains(roles, row => row.GetProperty("role").GetString() == "Manager" && row.GetProperty("count").GetInt32() == 0);
         Assert.Contains(roles, row => row.GetProperty("role").GetString() == "Customer" && row.GetProperty("count").GetInt32() == 0);
+
+        // PlatformOwner is a platform account, not a group a sender can mail, and the seeded workspace has one: it
+        // must not appear here, or an admin learns from their own screen that the platform holds an account inside
+        // their workspace.
+        var alpha = await api.GetAsync("/api/admin/audiences", _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, alpha.StatusCode);
+        var alphaRoles = (await alpha.BodyAsync()).GetProperty("roles").EnumerateArray()
+            .Select(row => row.GetProperty("role").GetString()).ToList();
+        Assert.DoesNotContain("PlatformOwner", alphaRoles);
+        Assert.Equal(new[] { "Admin", "Customer", "Editor", "Manager", "Sales" }, alphaRoles.OrderBy(name => name));
     }
 }

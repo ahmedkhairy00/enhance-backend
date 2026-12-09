@@ -46,7 +46,10 @@ public static class CampaignEndpoints
 {
     public static IEndpointRouteBuilder MapCampaignEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Admin")
+        // The person who composes and sends a campaign is the admin or the manager of the workspace, so this group
+        // answers to the Manager policy (Admin or Manager). Sales, Editors and Customers stay out: a campaign speaks
+        // for the company to its own customers, which is not a salesperson's decision to make.
+        var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Manager")
             .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.campaigns"));
 
         admin.MapGet("/", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 20) =>

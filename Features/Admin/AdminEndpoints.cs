@@ -168,7 +168,9 @@ public static class AdminEndpoints
                 !string.IsNullOrWhiteSpace(t.ConnectionString), t.Plan, t.IsActive)).ToList());
         });
 
-        admin.MapGet("/audiences", async (AppDbContext db, CancellationToken ct) =>
+        // Outside the Admin group on purpose: sending a campaign is the manager's job too, and an audience is only
+        // the composer's question asked one step early. Sales, Editors and Customers are still refused.
+        app.MapGet("/admin/audiences", async (AppDbContext db, CancellationToken ct) =>
         {
             var users = await db.Users.CountAsync(u => u.IsActive && u.Email != null, ct);
             var leads = await db.Leads.Where(l => l.Status != LeadStatus.Spam).Select(l => l.Email).Distinct().CountAsync(ct);
@@ -177,8 +179,11 @@ public static class AdminEndpoints
             var roleRows = await db.Roles.AsNoTracking().Select(r => new { r.Id, r.Name }).ToListAsync(ct);
             var activeUsers = await db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null)
                 .Select(u => u.Id).ToListAsync(ct);
+            // The workspace's own five roles only. PlatformOwner is a platform account, not a group of people a
+            // sender can mail, and a brokerage admin should not learn from this list that one exists in their
+            // workspace. If it ever needs to be mailable that is its own decision, with its own name.
             var roles = roleRows
-                .Where(role => role.Name != null)
+                .Where(role => role.Name != null && RuleSet.Roles.Contains(role.Name, StringComparer.OrdinalIgnoreCase))
                 .Select(role => new AudienceRoleCountDto(role.Name!,
                     userRoles.Count(ur => ur.RoleId == role.Id && activeUsers.Contains(ur.UserId))))
                 .OrderByDescending(row => row.Count)
@@ -191,7 +196,9 @@ public static class AdminEndpoints
                 .Select(c => c.BuyerPhone).Distinct().CountAsync(ct);
 
             return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners));
-        });
+        })
+        .RequireAuthorization("Manager")
+        .WithTags("Admin");
 
         // Deleted records: the way back for anything with commercial meaning. This is the only screen that reads
         // marked rows, and it is the only place a restore happens.

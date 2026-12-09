@@ -149,12 +149,21 @@ public sealed class CampaignComposerTests
     }
 
     [Fact]
-    public async Task A_manager_cannot_reach_the_composer()
+    public async Task A_manager_reaches_the_composer_and_a_salesperson_does_not()
     {
         using var api = new Api(_factory);
-        var response = await api.PostAsync("/api/admin/campaigns/preview",
+
+        // The admin or the manager composes and sends: a manager opens the preview the composer draws with.
+        var manager = await api.PostAsync("/api/admin/campaigns/preview",
             new { subject = "x", blocks = StarterBlocks() }, _factory.ManagerToken);
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, manager.StatusCode);
+
+        foreach (var token in new[] { _factory.SalesToken, _factory.EditorToken, _factory.CustomerToken })
+        {
+            var refused = await api.PostAsync("/api/admin/campaigns/preview",
+                new { subject = "x", blocks = StarterBlocks() }, token);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
     }
 
     [Fact]
