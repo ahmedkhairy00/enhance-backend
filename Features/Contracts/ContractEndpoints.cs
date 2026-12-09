@@ -597,7 +597,10 @@ public static class ContractEndpoints
 
     private static ContractDocumentDto ToDocument(ContractDocument d, string reference, string? createdByName) => new(
         d.Id, d.ContractId, reference, d.LanguageCode, d.Direction, d.ContractVersion, d.Title, d.Body,
-        ContractPlaceholders.Lines(d.Body), d.CreatedAt, createdByName);
+        ContractPlaceholders.Lines(d.Body),
+        ContractPlaceholders.Sheet(d.Body, d.Direction).Select(line => new ContractLineDto(line.Direction,
+            line.Parts.Select(part => new ContractLinePartDto(part.Text, part.IsValue)).ToList())).ToList(),
+        d.CreatedAt, createdByName);
 
     /// <summary>
     /// The frozen render for one contract, one language and one version. The first caller writes it; everybody after

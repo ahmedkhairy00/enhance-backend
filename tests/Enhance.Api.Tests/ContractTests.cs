@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Enhance.Api.Features.Contracts;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -381,6 +382,79 @@ public sealed class ContractTests
         var bytes = await pdf.Content.ReadAsByteArrayAsync();
         Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
         Assert.Contains("ar", pdf.Content.Headers.ContentDisposition?.FileName ?? string.Empty);
+    }
+
+    [Fact]
+    public void A_value_is_isolated_where_it_lands_and_an_empty_one_leaves_no_marker()
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["paymentTerms"] = "10% on signing, the balance in 24 quarterly instalments",
+            ["buyerPhone"] = string.Empty
+        };
+
+        var body = ContractPlaceholders.Render("شروط السداد: {{paymentTerms}}.\nهاتف: {{buyerPhone}}", values);
+        var lines = body.Split('\n');
+
+        // The value keeps its own direction and stays where the template put it.
+        Assert.Contains($"{ContractPlaceholders.FirstStrongIsolate}{values["paymentTerms"]}{ContractPlaceholders.PopDirectionalIsolate}", lines[0]);
+
+        // An empty value leaves nothing behind: no invisible pair in the middle of a signed sentence.
+        Assert.Equal("هاتف:", lines[1].TrimEnd());
+        Assert.DoesNotContain(ContractPlaceholders.FirstStrongIsolate, lines[1]);
+
+        var line = ContractPlaceholders.Sheet(body, "rtl")[0];
+        Assert.Equal("rtl", line.Direction);
+        Assert.Equal(new[] { "شروط السداد: ", values["paymentTerms"], "." }, line.Parts.Select(p => p.Text));
+        Assert.Equal(new[] { false, true, false }, line.Parts.Select(p => p.IsValue));
+
+        // The line's direction comes from the words the workspace wrote, not from the value that was dropped in.
+        Assert.Equal("rtl", ContractPlaceholders.Direction("الوحدة: ", "ltr"));
+        Assert.Equal("ltr", ContractPlaceholders.Direction("Signed by Sara Hassan", "rtl"));
+        Assert.Equal("rtl", ContractPlaceholders.Direction("145", "rtl"));
+    }
+
+    [Fact]
+    public async Task A_frozen_copy_carries_each_value_in_its_own_direction()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var resources = await _factory.ResourcesAsync();
+        var id = await CreateAsync(api, _factory.OperatorToken, Payload(resources.AlphaPropertyId, buyer: "سارة حسن"));
+
+        var document = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "ar" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+        var frozen = await document.BodyAsync();
+        var body = frozen.GetProperty("body").GetString()!;
+        Assert.Contains(ContractPlaceholders.FirstStrongIsolate, body);
+        Assert.DoesNotContain("{{", body);
+
+        var sheet = frozen.GetProperty("sheet").EnumerateArray().ToList();
+        Assert.Equal(frozen.GetProperty("lines").GetArrayLength(), sheet.Count);
+
+        // The Arabic label stays first and the English terms it filled in follow it, each in its own direction.
+        var payment = sheet.Single(line => line.GetProperty("parts").EnumerateArray()
+            .Any(part => part.GetProperty("isValue").GetBoolean()
+                         && part.GetProperty("text").GetString() == "10% on signing, the balance in 24 quarterly instalments"));
+        Assert.Equal("rtl", payment.GetProperty("direction").GetString());
+        var parts = payment.GetProperty("parts").EnumerateArray().ToList();
+        Assert.StartsWith("شروط السداد", parts[0].GetProperty("text").GetString());
+        Assert.False(parts[0].GetProperty("isValue").GetBoolean());
+        Assert.True(parts[1].GetProperty("isValue").GetBoolean());
+        Assert.Equal("10% on signing, the balance in 24 quarterly instalments", parts[1].GetProperty("text").GetString());
+
+        // The unit line holds an English unit title; the line is still an Arabic line.
+        var unitTitle = (await (await api.GetAsync($"/api/admin/contracts/{id}", _factory.OperatorToken))
+            .BodyAsync()).GetProperty("unitTitle").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(unitTitle));
+        var unit = sheet.First(line => line.GetProperty("parts").EnumerateArray()
+            .Any(part => part.GetProperty("isValue").GetBoolean()
+                         && part.GetProperty("text").GetString() == unitTitle));
+        Assert.Equal("rtl", unit.GetProperty("direction").GetString());
+
+        // The same document printed again is the same text, markers and all.
+        var again = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "ar" }, _factory.OperatorToken);
+        Assert.Equal(body, (await again.BodyAsync()).GetProperty("body").GetString());
     }
 
     // ---------------------------------------------------------------- the permission component

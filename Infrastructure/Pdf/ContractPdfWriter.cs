@@ -111,7 +111,9 @@ public sealed class ContractPdfWriter
                         footer.Item().PaddingTop(4).Row(row =>
                         {
                             // The stamp is the moment the document was frozen, not the moment it was printed: a copy
-                            // printed a year later carries the same date as the one that was signed.
+                            // printed a year later carries the same date as the one that was signed. It is written the
+                            // same way on both pages, in the one form a reader cannot mistake: a month name and digits
+                            // in the order the print view shows them.
                             var stamp = document.CreatedAt.ToOffset(TimeSpan.FromHours(2))
                                 .ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture);
                             var label = rtl ? $"نسخة محفوظة · إصدار {document.ContractVersion}" : $"Frozen copy · version {document.ContractVersion}";
@@ -129,7 +131,10 @@ public sealed class ContractPdfWriter
                                     text.TotalPages();
                                 });
                             });
-                            row.RelativeItem().Element(cell => Cell(cell, stamp, rtl, 8, Colors.Grey.Darken1, alignEnd: true));
+                            // The stamp is drawn left to right even on an Arabic page: a date read as three runs of
+                            // digits around a month name has no order of its own, and the print view sets it the same
+                            // way, so the two renderers show one date rather than two arrangements of it.
+                            row.RelativeItem().Element(cell => Stamp(cell, stamp, rtl));
                         });
                     });
                 });
@@ -142,6 +147,17 @@ public sealed class ContractPdfWriter
                 Creator = "Enhance"
             })
             .GeneratePdf();
+    }
+
+    private static void Stamp(IContainer cell, string value, bool rtl)
+    {
+        var container = rtl ? cell.AlignLeft() : cell.AlignRight();
+        container.Text(text =>
+        {
+            text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(8).FontColor(Colors.Grey.Darken1)
+                .DirectionFromLeftToRight());
+            text.Span(value);
+        });
     }
 
     private static void Cell(IContainer cell, string value, bool rtl, float size, string colour,

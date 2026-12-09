@@ -9,6 +9,15 @@ namespace Enhance.Api.Features.Contracts;
 public sealed record ContractPlaceholderEntry(string Key, string LabelEn, string LabelAr, string SampleEn, string SampleAr);
 
 /// <summary>
+/// A piece of a frozen line: either the template's own words or one value that was dropped into them. <c>IsValue</c>
+/// is what tells a reader to give this piece its own direction instead of the line's.
+/// </summary>
+public sealed record ContractLinePart(string Text, bool IsValue);
+
+/// <summary>One line of a frozen body, in the direction its own words call for, with its parts kept apart.</summary>
+public sealed record ContractLine(string Direction, IReadOnlyList<ContractLinePart> Parts);
+
+/// <summary>
 /// The contract body is the workspace's own wording with named holes in it. This is the closed list of holes:
 /// a template may only ask for something on this list, and the editor offers nothing else, so a typo is refused when
 /// the template is saved instead of printing an empty space on a signed page.
@@ -136,18 +145,122 @@ public static class ContractPlaceholders
         };
     }
 
-    /// <summary>Replaces every known token; an unknown one is left exactly as it was so the caller can report it.</summary>
+    /// <summary>
+    /// The first-strong isolate. A value dropped into a sentence carries its own direction, and this is what stops the
+    /// sentence from reordering around it: "شروط السداد: 10% at signing" keeps the Arabic label where the template put
+    /// it and the English value where the label points, instead of the two runs trading places. The renderer is told,
+    /// never left to guess from the first strong character of the line.
+    /// </summary>
+    public const char FirstStrongIsolate = '\u2068';
+
+    /// <summary>Closes an isolate. A value with no close would swallow the rest of the sentence.</summary>
+    public const char PopDirectionalIsolate = '\u2069';
+
+    /// <summary>
+    /// Replaces every known token; an unknown one is left exactly as it was so the caller can report it. Each value
+    /// that resolved to something is wrapped in an isolate pair here, at the moment the copy is frozen, so the stored
+    /// text carries the direction of its own parts and every reader of it - the print view, the PDF, a copy pasted
+    /// into a mail later - shows the same order. An empty value is not wrapped: two markers around nothing would
+    /// leave an invisible pair in the middle of a signed sentence.
+    /// </summary>
     public static string Render(string? body, IReadOnlyDictionary<string, string> values)
     {
         if (string.IsNullOrWhiteSpace(body)) return string.Empty;
         var text = Token.Replace(body, match =>
         {
             var key = match.Groups[1].Value;
-            return values.TryGetValue(key, out var value) ? value : match.Value;
+            if (!values.TryGetValue(key, out var value)) return match.Value;
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            return $"{FirstStrongIsolate}{value}{PopDirectionalIsolate}";
         });
 
         // A template written on Windows carries CRLF; the print view and the PDF both split on a plain newline.
         return text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+    }
+
+    /// <summary>
+    /// One line of a frozen copy, cut at the isolate boundaries: the words the template wrote, and the values that were
+    /// dropped into them, so a reader can give each value its own direction instead of re-deciding the whole line.
+    /// The markers themselves are not part of either part.
+    /// </summary>
+    public static IReadOnlyList<ContractLinePart> Parts(string line)
+    {
+        var parts = new List<ContractLinePart>();
+        var builder = new StringBuilder();
+        var inValue = false;
+
+        void Flush()
+        {
+            if (builder.Length == 0) return;
+            parts.Add(new ContractLinePart(builder.ToString(), inValue));
+            builder.Clear();
+        }
+
+        foreach (var character in line ?? string.Empty)
+        {
+            if (character == FirstStrongIsolate)
+            {
+                Flush();
+                inValue = true;
+                continue;
+            }
+            if (character == PopDirectionalIsolate)
+            {
+                Flush();
+                inValue = false;
+                continue;
+            }
+            builder.Append(character);
+        }
+        Flush();
+        return parts;
+    }
+
+    /// <summary>The same text without the markers, for a place that must count characters: a search index, a length limit.</summary>
+    public static string Plain(string? text) =>
+        string.IsNullOrEmpty(text) ? string.Empty : text.Replace(FirstStrongIsolate.ToString(), string.Empty)
+            .Replace(PopDirectionalIsolate.ToString(), string.Empty);
+
+    /// <summary>
+    /// A frozen body cut into the lines a print view draws, each line carrying the direction it should be laid out in.
+    /// The direction comes from the line's own words, not from the page: a line of English inside an Arabic contract
+    /// still starts on the left. Values are left out of the count, because a value is the guest in the sentence - an
+    /// English unit title in an Arabic line must not turn the Arabic line around.
+    /// </summary>
+    public static IReadOnlyList<ContractLine> Sheet(string? body, string documentDirection)
+    {
+        var lines = new List<ContractLine>();
+        foreach (var line in Lines(body))
+        {
+            var parts = Parts(line);
+            var words = string.Concat(parts.Where(part => !part.IsValue).Select(part => part.Text));
+            if (words.Trim().Length == 0) words = string.Concat(parts.Select(part => part.Text));
+            lines.Add(new ContractLine(Direction(words, documentDirection), parts));
+        }
+        return lines;
+    }
+
+    /// <summary>
+    /// Right to left when the line's letters are mostly Arabic, left to right when they are mostly Latin, and the page's
+    /// own direction when the line carries no letters to judge (a rule, a number, a blank line).
+    /// </summary>
+    public static string Direction(string? text, string fallback)
+    {
+        var arabic = 0;
+        var latin = 0;
+        foreach (var character in text ?? string.Empty)
+        {
+            if (character >= '\u0600' && character <= '\u06FF') arabic++;
+            else if (character is >= '\u0750' and <= '\u077F') arabic++;
+            else if (character is >= '\uFB50' and <= '\uFDFF') arabic++;
+            else if (character is >= '\uFE70' and <= '\uFEFF') arabic++;
+            else if (character is >= 'A' and <= 'Z') latin++;
+            else if (character is >= 'a' and <= 'z') latin++;
+            else if (character >= '\u00C0' && character <= '\u024F') latin++;
+        }
+        if (arabic > latin) return "rtl";
+        if (latin > arabic) return "ltr";
+        return string.Equals(fallback, "rtl", StringComparison.OrdinalIgnoreCase) ? "rtl" : "ltr";
     }
 
     public static string StatusLabel(ContractStatus status, bool arabic) => status switch

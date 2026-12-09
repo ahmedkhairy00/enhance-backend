@@ -47,11 +47,19 @@ public sealed record ContractDocumentRequest(string? Language);
 
 /// <summary>
 /// A frozen render of the contract body. <see cref="Lines"/> is the body split the way both the print view and the
-/// PDF draw it, so the screen and the paper cannot disagree about where a paragraph ends.
+/// PDF draw it, so the screen and the paper cannot disagree about where a paragraph ends. <see cref="Sheet"/> is the
+/// same lines cut apart at the values that were dropped into them, each line with the direction its own words call
+/// for, so a reader can lay a line out without guessing where the template's words end and a value begins.
 /// </summary>
 public sealed record ContractDocumentDto(Guid Id, Guid ContractId, string ReferenceNumber, string LanguageCode,
     string Direction, int ContractVersion, string Title, string Body, IReadOnlyList<string> Lines,
-    DateTimeOffset CreatedAt, string? CreatedByName);
+    IReadOnlyList<ContractLineDto> Sheet, DateTimeOffset CreatedAt, string? CreatedByName);
+
+/// <summary>One line of a frozen body, with the words and the values that filled them kept apart.</summary>
+public sealed record ContractLineDto(string Direction, IReadOnlyList<ContractLinePartDto> Parts);
+
+/// <summary>A piece of a line: <c>IsValue</c> says this is a value the render dropped in, not the workspace's words.</summary>
+public sealed record ContractLinePartDto(string Text, bool IsValue);
 
 public sealed record ContractTemplateDto(string LanguageCode, string Direction, string Body,
     DateTimeOffset? UpdatedAt, string? UpdatedByName, IReadOnlyList<string> UnknownPlaceholders);
