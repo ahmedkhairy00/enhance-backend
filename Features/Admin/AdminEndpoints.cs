@@ -169,11 +169,15 @@ public static class AdminEndpoints
 
         admin.MapPost("/deleted/{kind}/{id:guid}/restore", async (string kind, Guid id, AppDbContext db, CancellationToken ct) =>
         {
+            // The restore is the one write that reads past the query filter, because a marked row is invisible to
+            // every other query. It still has to stay inside the workspace: an id from another one must not be
+            // found, let alone restored. So the filter is lifted only for the deleted marker, never for the tenant.
+            var tenantId = db.CurrentTenantId;
             switch (kind.ToLowerInvariant())
             {
                 case "project":
                 {
-                    var project = await db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    var project = await db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id && x.TenantId == tenantId, ct);
                     if (project is null) return ApiResults.NotFound("Project not found.");
                     if (project.DeletedAt is null) return ApiResults.Conflict("That project is not deleted.");
                     project.Restore();
@@ -184,7 +188,7 @@ public static class AdminEndpoints
                 }
                 case "property":
                 {
-                    var property = await db.Properties.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    var property = await db.Properties.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id && x.TenantId == tenantId, ct);
                     if (property is null) return ApiResults.NotFound("Property not found.");
                     if (property.DeletedAt is null) return ApiResults.Conflict("That unit is not deleted.");
                     property.Restore();
@@ -195,7 +199,7 @@ public static class AdminEndpoints
                 }
                 case "lead":
                 {
-                    var lead = await db.Leads.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    var lead = await db.Leads.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id && x.TenantId == tenantId, ct);
                     if (lead is null) return ApiResults.NotFound("Lead not found.");
                     if (lead.DeletedAt is null) return ApiResults.Conflict("That lead is not deleted.");
                     lead.Restore();
@@ -204,7 +208,7 @@ public static class AdminEndpoints
                 }
                 case "user":
                 {
-                    var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id, ct);
+                    var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id && x.TenantId == tenantId, ct);
                     if (user is null) return ApiResults.NotFound("User not found.");
                     if (user.DeletedAt is null) return ApiResults.Conflict("That user is not deleted.");
                     user.Restore();
