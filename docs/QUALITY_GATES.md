@@ -45,16 +45,18 @@ the pull request.
 1. `dotnet test tests/Enhance.Api.Tests` green, on SQLite and on SQL Server (`TEST_DB_PROVIDER=SqlServer`).
 2. `dotnet ef migrations has-pending-model-changes` reports no pending changes. Schema patches that only exist for
    an additive column still need the snapshot migration committed with them.
-3. Demo identities already in the database: run section A of `scripts/demo-identities.sql` and neutralise what it
+3. One Admin per workspace: run section A of `scripts/workspace-admins.sql`. A workspace with two Admins or none
+   is a decision for the platform, and the platform console is the only place that changes an Admin.
+4. Demo identities already in the database: run section A of `scripts/demo-identities.sql` and neutralise what it
    finds (see `docs/DEMO_IDENTITIES.md`). Turning the switch off does not disable accounts that were seeded before.
-4. Production configuration: `Seed__DemoTenants` is off. The seeder refuses demo tenants in Production even when
+5. Production configuration: `Seed__DemoTenants` is off. The seeder refuses demo tenants in Production even when
    asked, and logs the refusal; the switch defaults to off everywhere. `Seed__AdminPassword` is not the value from
    the README.
-5. `Cors__AllowedOrigins__*` names the exact front-end origins, no wildcard. `Jwt__Key` is at least 32 characters
+6. `Cors__AllowedOrigins__*` names the exact front-end origins, no wildcard. `Jwt__Key` is at least 32 characters
    and differs from every other environment.
-6. The public site answers on its address and `Tenancy__DefaultSlug` matches the site id, or every public request
+7. The public site answers on its address and `Tenancy__DefaultSlug` matches the site id, or every public request
    answers `Unknown tenant`.
-7. The front end renders every value from the API through Angular interpolation. No `innerHTML`, no
+8. The front end renders every value from the API through Angular interpolation. No `innerHTML`, no
    `bypassSecurityTrustHtml`, no `[innerHTML]` binding on API text. The API's half of that contract is proved in
    `XssTests`; the rendering half is a review gate on the front-end pull request.
 
