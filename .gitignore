@@ -16,3 +16,6 @@ appsettings.*.local.json
 
 # Local database snapshots taken while reseeding
 App_Data/*.bak*
+
+# Data Protection key ring: written by the app at runtime, never committed
+DataProtection-Keys/
