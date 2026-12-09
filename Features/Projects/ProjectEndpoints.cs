@@ -20,12 +20,14 @@ public sealed record PropertyBriefDto(Guid Id, string Slug, string Title, decima
 
 public sealed record ProjectUpsertRequest(string Name, string? Description, string City, string District, string? Developer,
     DateOnly? CompletionDate, string? Status, bool IsPublished, bool IsFeatured, string? Slug,
-    string? ApprovalReference = null, string? ApprovalAuthority = null);
+    string? ApprovalReference = null, string? ApprovalAuthority = null,
+    double? Latitude = null, double? Longitude = null);
 
 /// <summary>What the back office sees about a project, including whether it may be advertised and why not.</summary>
 public sealed record ProjectAdminDto(Guid Id, string Slug, string Name, string? Description, string City, string District,
     string? Developer, string Status, bool IsPublished, bool IsFeatured, DateOnly? CompletionDate, int PropertyCount,
-    string? ApprovalReference, string? ApprovalAuthority, bool IsAdvertisable, string? NotAdvertisableReason);
+    string? ApprovalReference, string? ApprovalAuthority, bool IsAdvertisable, string? NotAdvertisableReason,
+    double? Latitude, double? Longitude);
 
 public static class ProjectEndpoints
 {
@@ -118,6 +120,8 @@ public static class ProjectEndpoints
                 Description = request.Description,
                 City = request.City.Trim(),
                 District = request.District?.Trim() ?? string.Empty,
+                Latitude = request.Latitude,
+                Longitude = request.Longitude,
                 Developer = request.Developer,
                 CompletionDate = request.CompletionDate,
                 Status = Enum.TryParse<ProjectStatus>(request.Status, true, out var status) ? status : ProjectStatus.Selling,
@@ -140,6 +144,8 @@ public static class ProjectEndpoints
             project.Description = request.Description;
             project.City = request.City.Trim();
             project.District = request.District?.Trim() ?? string.Empty;
+            project.Latitude = request.Latitude;
+            project.Longitude = request.Longitude;
             project.Developer = request.Developer;
             project.CompletionDate = request.CompletionDate;
             if (Enum.TryParse<ProjectStatus>(request.Status, true, out var status)) project.Status = status;
@@ -177,7 +183,7 @@ public static class ProjectEndpoints
         var (advertisable, reason) = AdvertisableRule.Evaluate(p.ApprovalReference, p.ApprovalAuthority);
         return new ProjectAdminDto(p.Id, p.Slug, p.Name, p.Description, p.City, p.District, p.Developer,
             p.Status.ToString().ToLowerInvariant(), p.IsPublished, p.IsFeatured, p.CompletionDate, p.Properties.Count,
-            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason);
+            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason, p.Latitude, p.Longitude);
     }
 
     private static ProjectSummaryDto ToSummary(Project p, Localizer loc, IStorageService storage)
