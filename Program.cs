@@ -30,6 +30,8 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Enhance.Api.Infrastructure.Configuration;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -82,6 +84,23 @@ builder.Services.Configure<JwtOptions>(config.GetSection("Jwt"));
 builder.Services.Configure<StorageOptions>(config.GetSection("Storage"));
 builder.Services.Configure<MediaOptions>(config.GetSection("Media"));
 builder.Services.Configure<EmailOptions>(config.GetSection("Email"));
+// The panel has been seen writing Email__Smtp__Port as Email_Smtp_Port. A flattened name is a different key at the
+// root of the configuration, so section binding never sees it: the mail settings look set in the panel while the
+// sender quietly runs on its defaults. Overlay the flattened spelling of every mail key, without touching a default.
+builder.Services.PostConfigure<EmailOptions>(options =>
+{
+    options.Provider = Settings.ReadOverride(config, "Email:Provider") ?? options.Provider;
+    options.OutboxPath = Settings.ReadOverride(config, "Email:OutboxPath") ?? options.OutboxPath;
+    options.FromName = Settings.ReadOverride(config, "Email:FromName") ?? options.FromName;
+    options.FromAddress = Settings.ReadOverride(config, "Email:FromAddress") ?? options.FromAddress;
+    options.PublicWebUrl = Settings.ReadOverride(config, "Email:PublicWebUrl") ?? options.PublicWebUrl;
+    options.PublicApiUrl = Settings.ReadOverride(config, "Email:PublicApiUrl") ?? options.PublicApiUrl;
+    options.Smtp.Host = Settings.ReadOverride(config, "Email:Smtp:Host") ?? options.Smtp.Host;
+    options.Smtp.Port = Settings.ReadOverrideInt(config, "Email:Smtp:Port") ?? options.Smtp.Port;
+    options.Smtp.UseStartTls = Settings.ReadOverrideBool(config, "Email:Smtp:UseStartTls") ?? options.Smtp.UseStartTls;
+    options.Smtp.UserName = Settings.ReadOverride(config, "Email:Smtp:UserName") ?? options.Smtp.UserName;
+    options.Smtp.Password = Settings.ReadOverride(config, "Email:Smtp:Password") ?? options.Smtp.Password;
+});
 
 var jwt = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
 if (Encoding.UTF8.GetByteCount(jwt.Key) < 32)
@@ -217,7 +236,38 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = 209_715_200);
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 209_715_200);
 
+
+// Session and antiforgery keys live in memory by default, so every restart signs everybody out and invalidates the
+// tokens already handed out. Keep them in the site folder instead. A folder we cannot write must not stop the site:
+// if this throws, the keys stay in memory exactly as they were before.
+try
+{
+    var keysDirectory = new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "DataProtection-Keys"));
+    keysDirectory.Create();
+    builder.Services.AddDataProtection()
+        .SetApplicationName("Enhance")
+        .PersistKeysToFileSystem(keysDirectory);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Could not prepare the DataProtection key folder; keys will stay in memory: {ex.Message}");
+}
+
 var app = builder.Build();
+
+{
+    var mail = config.GetSection("Email");
+    app.Logger.LogWarning(
+        "Mail settings in effect: provider {Provider}, host {Host}, port {Port}, starttls {StartTls}, user set {UserSet}, password set {PasswordSet}, from {From}",
+        Enhance.Api.Infrastructure.Configuration.Settings.ReadOverride(config, "Email:Provider") ?? "File",
+        Enhance.Api.Infrastructure.Configuration.Settings.ReadOverride(config, "Email:Smtp:Host") ?? "(none)",
+        Enhance.Api.Infrastructure.Configuration.Settings.ReadOverrideInt(config, "Email:Smtp:Port") ?? 0,
+        Enhance.Api.Infrastructure.Configuration.Settings.ReadOverrideBool(config, "Email:Smtp:UseStartTls") ?? true,
+        !string.IsNullOrWhiteSpace(Enhance.Api.Infrastructure.Configuration.Settings.ReadOverride(config, "Email:Smtp:UserName")),
+        !string.IsNullOrWhiteSpace(Enhance.Api.Infrastructure.Configuration.Settings.ReadOverride(config, "Email:Smtp:Password")),
+        Enhance.Api.Infrastructure.Configuration.Settings.ReadOverride(config, "Email:FromAddress") ?? "(default)");
+}
+
 
 var storagePublicUrl = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value.PublicBaseUrl.TrimEnd('/');
 if (!string.IsNullOrWhiteSpace(storagePublicUrl))

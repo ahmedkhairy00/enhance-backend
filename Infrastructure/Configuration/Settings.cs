@@ -19,6 +19,37 @@ public static class Settings
         return string.IsNullOrWhiteSpace(flattened) ? null : flattened;
     }
 
+    /// <summary>
+    /// The flattened spelling wins when it is present. A flattened name can only come from an App Setting: the JSON
+    /// files cannot produce one, because their keys use colons. So when the panel holds one, that is the operator's
+    /// explicit instruction and it beats a value shipped in appsettings.
+    /// </summary>
+    public static string? ReadOverride(IConfiguration config, string key)
+    {
+        var flattened = config[key.Replace(":", "_")];
+        if (!string.IsNullOrWhiteSpace(flattened)) return flattened;
+        var value = config[key];
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    public static int? ReadOverrideInt(IConfiguration config, string key)
+    {
+        var raw = ReadOverride(config, key);
+        return int.TryParse(raw, out var parsed) ? parsed : null;
+    }
+
+    public static bool? ReadOverrideBool(IConfiguration config, string key)
+    {
+        var raw = ReadOverride(config, key);
+        return bool.TryParse(raw, out var parsed) ? parsed : null;
+    }
+
+    public static int? ReadInt(IConfiguration config, string key)
+    {
+        var raw = Read(config, key);
+        return int.TryParse(raw, out var parsed) ? parsed : null;
+    }
+
     public static bool? ReadBool(IConfiguration config, string key)
     {
         var raw = Read(config, key);
