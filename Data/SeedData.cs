@@ -109,7 +109,18 @@ public static class SeedData
             await users.AddToRoleAsync(admin, "Admin");
             await users.AddToRoleAsync(admin, "PlatformOwner");
         }
-        else logger.LogWarning("Admin seed failed: {Errors}", string.Join("; ", created.Errors.Select(e => e.Description)));
+        else
+        {
+            // Everything below this line is written as the admin: properties carry the agent, projects and leads carry
+            // the owner. Without that account those ids are empty and the first save fails on a foreign key, which the
+            // log reports as a database error when the real problem is the password. Stop here, name what the account
+            // policy wants, and leave the workspace for the next start: no site content was written, the marker is
+            // still empty, and a valid password fills it.
+            logger.LogError(
+                "Seeding stopped before the site content: the admin account {Email} could not be created, so the content would have no owner. Identity rejected the password with: {Errors}. Set Seed:AdminPassword to at least 8 characters with at least one digit and restart. Nothing was written, and the seed runs again on the next start.",
+                admin.Email, string.Join("; ", created.Errors.Select(e => e.Description)));
+            return;
+        }
 
         // Demo staff belong to the development seed and nowhere else. A production seed creates the tenant, the
         // admin account and the content, and no other account at all.
