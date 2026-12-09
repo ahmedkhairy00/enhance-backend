@@ -53,6 +53,23 @@ public sealed class LandingCopyTests
         }
     }
 
+    /// <summary>
+    /// The second button's label is the one label on the page that is not a column of its own, so the projection has to
+    /// carry it out of the section's settings and then look it up like every other label. Read here in the languages
+    /// whose words are nothing like the English one, because that is what tells a real translation from the default
+    /// language falling through, and in English to show the settings are still what the page falls back on.
+    /// </summary>
+    [Theory]
+    [InlineData("en", "Talk to us")]
+    [InlineData("ar", "تحدث إلينا")]
+    [InlineData("de", "Sprechen Sie mit uns")]
+    public async Task The_hero_second_button_reaches_the_page_in_its_own_language(string lang, string expected)
+    {
+        using var api = new Api(_factory);
+        var page = await PageAsync(api, "home", lang);
+        Assert.Equal(expected, Hero(page).GetProperty("secondaryLabel").GetString());
+    }
+
     [Theory]
     [InlineData("home")]
     [InlineData("offering")]

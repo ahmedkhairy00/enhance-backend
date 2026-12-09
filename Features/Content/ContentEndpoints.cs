@@ -345,6 +345,9 @@ public static class ContentEndpoints
             page.Sections.Where(s => s.IsPublished).OrderBy(s => s.SortOrder).Select(s =>
             {
                 var key = s.Id.ToString();
+                // The hero's second button is a label like any other, and a page that draws one needs it in the
+                // language the visitor asked for. It lives in the section's settings for the default language, the
+                // same place the landing hero keeps it, so the field is read from there and then looked up by name.
                 return new SectionDto(s.Id, s.Key, s.Kind.ToString().ToLowerInvariant(),
                     loc.T("section", key, "eyebrow", s.Eyebrow),
                     loc.T("section", key, "title", s.Title),
@@ -358,8 +361,32 @@ public static class ContentEndpoints
                         loc.T("sectionItem", i.Id.ToString(), "body", i.Body),
                         loc.T("sectionItem", i.Id.ToString(), "label", i.Label),
                         loc.T("sectionItem", i.Id.ToString(), "value", i.Value),
-                        i.Icon, i.ImageUrl, i.Url)).ToList(), LocalizeSettings(loc, key, s.DataJson));
+                        i.Icon, i.ImageUrl, i.Url)).ToList(), LocalizeSettings(loc, key, s.DataJson),
+                    loc.T("section", key, "secondaryLabel", SecondaryLabelIn(s.DataJson)));
             }).ToList());
+    }
+
+    /// <summary>
+    /// The second button's label in the section's own settings, which is where the landing hero keeps it. Read here so
+    /// the default language has a value to fall back on; a settings blob that will not parse is no label rather than
+    /// an exception, because a page that cannot be read is worse than a button with no label.
+    /// </summary>
+    private static string? SecondaryLabelIn(string? dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson)) return null;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(dataJson);
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                   && document.RootElement.TryGetProperty("secondaryLabel", out var label)
+                   && label.ValueKind == System.Text.Json.JsonValueKind.String
+                ? label.GetString()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
