@@ -21,13 +21,13 @@ public sealed record PropertyBriefDto(Guid Id, string Slug, string Title, decima
 public sealed record ProjectUpsertRequest(string Name, string? Description, string City, string District, string? Developer,
     DateOnly? CompletionDate, string? Status, bool IsPublished, bool IsFeatured, string? Slug,
     string? ApprovalReference = null, string? ApprovalAuthority = null,
-    double? Latitude = null, double? Longitude = null);
+    double? Latitude = null, double? Longitude = null, string? ImageUrl = null);
 
 /// <summary>What the back office sees about a project, including whether it may be advertised and why not.</summary>
 public sealed record ProjectAdminDto(Guid Id, string Slug, string Name, string? Description, string City, string District,
     string? Developer, string Status, bool IsPublished, bool IsFeatured, DateOnly? CompletionDate, int PropertyCount,
     string? ApprovalReference, string? ApprovalAuthority, bool IsAdvertisable, string? NotAdvertisableReason,
-    double? Latitude, double? Longitude);
+    double? Latitude, double? Longitude, string? ImageUrl);
 
 public static class ProjectEndpoints
 {
@@ -122,6 +122,7 @@ public static class ProjectEndpoints
                 District = request.District?.Trim() ?? string.Empty,
                 Latitude = request.Latitude,
                 Longitude = request.Longitude,
+                ImageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim(),
                 Developer = request.Developer,
                 CompletionDate = request.CompletionDate,
                 Status = Enum.TryParse<ProjectStatus>(request.Status, true, out var status) ? status : ProjectStatus.Selling,
@@ -146,6 +147,7 @@ public static class ProjectEndpoints
             project.District = request.District?.Trim() ?? string.Empty;
             project.Latitude = request.Latitude;
             project.Longitude = request.Longitude;
+            project.ImageUrl = string.IsNullOrWhiteSpace(request.ImageUrl) ? null : request.ImageUrl.Trim();
             project.Developer = request.Developer;
             project.CompletionDate = request.CompletionDate;
             if (Enum.TryParse<ProjectStatus>(request.Status, true, out var status)) project.Status = status;
@@ -183,18 +185,20 @@ public static class ProjectEndpoints
         var (advertisable, reason) = AdvertisableRule.Evaluate(p.ApprovalReference, p.ApprovalAuthority);
         return new ProjectAdminDto(p.Id, p.Slug, p.Name, p.Description, p.City, p.District, p.Developer,
             p.Status.ToString().ToLowerInvariant(), p.IsPublished, p.IsFeatured, p.CompletionDate, p.Properties.Count,
-            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason, p.Latitude, p.Longitude);
+            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason, p.Latitude, p.Longitude, p.ImageUrl);
     }
 
     private static ProjectSummaryDto ToSummary(Project p, Localizer loc, IStorageService storage)
     {
         var key = p.Id.ToString();
+        // A cover in the media collection wins; a project with none falls back to its own stored photograph.
         var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
+        var coverUrl = cover is null ? p.ImageUrl : storage.PublicUrl(cover.StorageKey);
         var description = loc.T("project", key, "description", p.Description);
         return new ProjectSummaryDto(p.Id, p.Slug, loc.T("project", key, "name", p.Name),
             string.IsNullOrWhiteSpace(description) ? null : (description.Length > 180 ? description[..180].TrimEnd() + "..." : description),
             p.City, p.District, p.Status.ToString().ToLowerInvariant(), p.CompletionDate, p.IsFeatured,
-            cover is null ? null : storage.PublicUrl(cover.StorageKey), cover?.Lqip, p.Properties.Count);
+            coverUrl, cover?.Lqip, p.Properties.Count);
     }
 
     private static Guid? Actor(ClaimsPrincipal user) =>
