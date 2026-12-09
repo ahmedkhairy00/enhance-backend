@@ -269,6 +269,7 @@ api.MapLeadEndpoints();
 api.MapViewingEndpoints();
 api.MapSalesEndpoints();
 api.MapContentEndpoints();
+api.MapAdminContentEndpoints();
 api.MapAdminEndpoints();
 api.MapHeroEndpoints();
 api.MapCampaignEndpoints();

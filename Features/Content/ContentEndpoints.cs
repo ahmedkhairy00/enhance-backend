@@ -60,12 +60,18 @@ public static class ContentEndpoints
                 .OrderBy(p => p.Slug)
                 .ToListAsync(ct);
 
+            var strings = await db.Translations.AsNoTracking()
+                .Where(t => t.Namespace == "ui" && t.LanguageCode == language)
+                .Select(t => new { t.EntityKey, t.Value })
+                .ToListAsync(ct);
+
             var dto = new SiteContentDto(
                 language, isRtl, defaultLanguage,
                 active.Select(l => new LanguageDto(l.Code, l.Name, l.NativeName, l.IsRtl, l.IsDefault)).ToList(),
                 settings.ToDictionary(s => s.Key, s => loc.T("setting", s.Key, "value", s.Value)),
                 nav.Select(n => new NavItemDto(n.Id, loc.T("nav", n.Id.ToString(), "label", n.Label), n.Url)).ToList(),
-                pages.Select(p => MapPage(p, loc)).ToList());
+                pages.Select(p => MapPage(p, loc)).ToList(),
+                strings.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToDictionary(s => s.EntityKey, s => s.Value));
 
             return Results.Ok(dto);
         })
