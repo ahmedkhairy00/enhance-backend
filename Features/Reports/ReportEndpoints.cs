@@ -11,10 +11,15 @@ public sealed record UserPerformanceDto(Guid Id, string Name, string? Email, str
     int Leads, int ClosedLeads, decimal ClosedValue, int Score);
 public sealed record MonthPointDto(string Month, int Leads, int Closed, decimal ClosedValue);
 public sealed record StatusCountDto(string Status, int Count);
+/// <summary>A point on the back office map. <paramref name="IsExact"/> is false when the record has no
+/// coordinates of its own and the point is its district centre, so the screen can say which is which.</summary>
+public sealed record MapPointDto(Guid Id, string Kind, string Name, string City, string? District, string Slug,
+    double Lat, double Lng, bool IsExact, string Status, decimal Price, string Currency);
+
 public sealed record ReportsDto(IReadOnlyList<ReportKpi> Kpis, IReadOnlyList<PropertyPerformanceDto> BestSelling,
     IReadOnlyList<PropertyPerformanceDto> WorstSelling, IReadOnlyList<UserPerformanceDto> TopUsers,
     IReadOnlyList<UserPerformanceDto> Leaderboard, IReadOnlyList<MonthPointDto> Monthly,
-    IReadOnlyList<StatusCountDto> LeadsByStatus);
+    IReadOnlyList<StatusCountDto> LeadsByStatus, IReadOnlyList<MapPointDto> Map);
 
 public static class ReportEndpoints
 {
@@ -86,10 +91,64 @@ public static class ReportEndpoints
             var byStatus = Enum.GetValues<LeadStatus>()
                 .Select(s => new StatusCountDto(s.ToString(), leads.Count(l => l.Status == s))).ToList();
 
-            return Results.Ok(new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus));
+            var projects = await db.Projects.AsNoTracking().ToListAsync(ct);
+
+            var map = new List<MapPointDto>();
+            foreach (var project in projects)
+            {
+                var point = MapPoints.Resolve(project.City, project.District, project.Latitude, project.Longitude);
+                if (point is null) continue;
+                map.Add(new MapPointDto(project.Id, "project", project.Name, project.City, project.District, project.Slug,
+                    point.Value.Lat, point.Value.Lng, point.Value.IsExact, project.Status.ToString(), 0m, "EGP"));
+            }
+            foreach (var property in properties)
+            {
+                var point = MapPoints.Resolve(property.City, property.District, property.Latitude, property.Longitude);
+                if (point is null) continue;
+                map.Add(new MapPointDto(property.Id, "property", property.Title, property.City, property.District, property.Slug,
+                    point.Value.Lat, point.Value.Lng, point.Value.IsExact, property.Status.ToString(), property.Price, property.Currency));
+            }
+
+            return Results.Ok(new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus, map));
         })
         .WithName("GetReports");
 
         return app;
+    }
+}
+
+
+/// <summary>
+/// Where a record sits on the map. The record's own coordinates win; without them the point is the centre of
+/// its district, and the caller is told that it is not exact. Nothing is placed when the place is unknown.
+/// </summary>
+public static class MapPoints
+{
+    private static readonly Dictionary<string, (double Lat, double Lng)> Centres = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["new cairo"] = (30.0285, 31.4720),
+        ["fifth settlement"] = (30.0285, 31.4720),
+        ["north coast"] = (31.0980, 27.6520),
+        ["sidi heneish"] = (31.0980, 27.6520),
+        ["sheikh zayed"] = (30.0110, 30.9430),
+        ["zayed 2000"] = (30.0110, 30.9430),
+        ["6th of october"] = (29.9697, 30.9445),
+        ["cairo"] = (30.0444, 31.2357),
+        ["giza"] = (30.0131, 31.2089),
+        ["alexandria"] = (31.2001, 29.9187),
+        ["ain sokhna"] = (29.6000, 32.3300),
+        ["new capital"] = (30.0100, 31.7500),
+        ["maadi"] = (29.9600, 31.2600),
+        ["heliopolis"] = (30.1000, 31.3400),
+        ["zamalek"] = (30.0600, 31.2200),
+        ["nasr city"] = (30.0600, 31.3400)
+    };
+
+    public static (double Lat, double Lng, bool IsExact)? Resolve(string city, string? district, double? lat, double? lng)
+    {
+        if (lat is not null && lng is not null && (lat != 0 || lng != 0)) return (lat.Value, lng.Value, true);
+        if (district is not null && Centres.TryGetValue(district.Trim(), out var byDistrict)) return (byDistrict.Lat, byDistrict.Lng, false);
+        if (Centres.TryGetValue(city.Trim(), out var byCity)) return (byCity.Lat, byCity.Lng, false);
+        return null;
     }
 }

@@ -14,6 +14,8 @@ public static class SchemaPatches
     {
         ("Projects", "ApprovalReference", "TEXT", "nvarchar(120)"),
         ("Projects", "ApprovalAuthority", "TEXT", "nvarchar(160)"),
+        ("Projects", "Latitude", "REAL", "float"),
+        ("Projects", "Longitude", "REAL", "float"),
         ("Projects", "DeletedAt", "TEXT", "datetimeoffset"),
         ("Projects", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         ("Projects", "DeletedReason", "TEXT", "nvarchar(300)"),
