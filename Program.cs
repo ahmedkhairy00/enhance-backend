@@ -16,6 +16,7 @@ using Enhance.Api.Features.Media;
 using Enhance.Api.Features.Properties;
 using Enhance.Api.Features.Projects;
 using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Platform;
 using Enhance.Api.Features.Reports;
 using Enhance.Api.Features.Sales;
 using Enhance.Api.Features.Viewings;
@@ -338,6 +339,7 @@ api.MapPermissionEndpoints();
 api.MapPermissionAdminEndpoints();
 api.MapAvatarEndpoints();
 api.MapReportEndpoints();
+api.MapPlatformEndpoints();
 api.MapBillingEndpoints();
 api.MapChunkedUploadEndpoints();
 
