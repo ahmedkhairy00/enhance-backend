@@ -1,0 +1,159 @@
+using System.Net;
+using MimeKit;
+using Xunit;
+
+namespace Enhance.Api.Tests;
+
+/// <summary>
+/// The composer's promise: what the screen shows is the email the worker sends, because the server draws it, and a
+/// block cannot carry anything the renderer would not draw.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class CampaignComposerTests
+{
+    private readonly ApiFactory _factory;
+
+    public CampaignComposerTests(ApiFactory factory) => _factory = factory;
+
+    private static object[] StarterBlocks() =>
+    [
+        new
+        {
+            type = "hero", title = "A home worth the move", text = "Hand-picked units in New Cairo",
+            imageUrl = "https://example.com/hero.jpg", alt = "A residence"
+        },
+        new { type = "button", title = "See the collection", url = "https://example.com/properties" }
+    ];
+
+    private static object Draft(string subject, object[]? blocks = null) => new
+    {
+        name = "December picks",
+        subject,
+        preheader = "Three units we would live in",
+        blocks = blocks ?? StarterBlocks(),
+        audience = "everyone"
+    };
+
+    [Fact]
+    public async Task The_preview_is_the_email_itself_not_a_drawing_of_it()
+    {
+        using var api = new Api(_factory);
+        var preview = await api.PostAsync("/api/admin/campaigns/preview",
+            new { subject = "December picks", preheader = "Three units we would live in", blocks = StarterBlocks() },
+            _factory.OperatorToken);
+
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var body = await preview.BodyAsync();
+        var html = body.GetProperty("html").GetString()!;
+
+        Assert.Contains("December picks", html);
+        Assert.Contains("Three units we would live in", html);
+        Assert.Contains("A home worth the move", html);
+        Assert.Contains("See the collection", html);
+        Assert.Contains("https://example.com/properties", html);
+        // The preheader is hidden in the body, and everything is inline: no stylesheet to be stripped by an inbox.
+        Assert.Contains("display:none", html);
+        Assert.DoesNotContain("<style", html);
+        Assert.Equal(2, body.GetProperty("blockCount").GetInt32());
+        Assert.True(body.GetProperty("sizeBytes").GetInt32() > 1000);
+    }
+
+    [Fact]
+    public async Task A_block_type_the_editor_does_not_have_is_refused()
+    {
+        using var api = new Api(_factory);
+        var response = await api.PostAsync("/api/admin/campaigns/preview",
+            new { subject = "x", blocks = new object[] { new { type = "iframe", url = "https://example.com" } } },
+            _factory.OperatorToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("blocks", await response.TextAsync());
+    }
+
+    [Fact]
+    public async Task A_link_that_is_not_web_or_mail_is_refused()
+    {
+        using var api = new Api(_factory);
+        var response = await api.PostAsync("/api/admin/campaigns/preview",
+            new
+            {
+                subject = "x",
+                blocks = new object[] { new { type = "image", imageUrl = "javascript:alert(1)" } }
+            },
+            _factory.OperatorToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Text_a_person_types_is_text_and_never_markup()
+    {
+        using var api = new Api(_factory);
+        var preview = await api.PostAsync("/api/admin/campaigns/preview",
+            new
+            {
+                subject = "x",
+                blocks = new object[] { new { type = "text", text = "<script>alert(1)</script>" } }
+            },
+            _factory.OperatorToken);
+
+        var html = (await preview.BodyAsync()).GetProperty("html").GetString()!;
+        Assert.DoesNotContain("<script", html);
+        Assert.Contains("&lt;script&gt;", html);
+    }
+
+    [Fact]
+    public async Task A_draft_saves_opens_again_and_can_be_sent_to_one_address()
+    {
+        using var api = new Api(_factory);
+        var created = await api.PostAsync("/api/admin/campaigns", Draft("December picks"), _factory.OperatorToken);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        var detail = await api.GetAsync($"/api/admin/campaigns/{id}", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        var saved = await detail.BodyAsync();
+        Assert.Equal(2, saved.GetProperty("blocks").GetArrayLength());
+        Assert.Equal("Three units we would live in", saved.GetProperty("preheader").GetString());
+
+        var updated = await api.PutAsync($"/api/admin/campaigns/{id}", Draft("December picks, revised"), _factory.OperatorToken);
+        Assert.True(updated.IsSuccessStatusCode, await updated.TextAsync());
+
+        var test = await api.PostAsync($"/api/admin/campaigns/{id}/test", new { to = "qa@alpha.local" }, _factory.OperatorToken);
+        Assert.True(test.IsSuccessStatusCode, await test.TextAsync());
+        var sent = await test.BodyAsync();
+        // No SMTP in this environment: the file sender writes a real message to the outbox instead.
+        Assert.Equal("File", sent.GetProperty("provider").GetString());
+
+        var files = Directory.GetFiles(_factory.OutboxPath, "*qa@alpha.local*");
+        Assert.NotEmpty(files);
+        var message = await MimeMessage.LoadAsync(files.OrderBy(path => path).Last());
+        Assert.Contains("[Test]", message.Subject);
+        Assert.Contains("A home worth the move", message.HtmlBody);
+        Assert.Contains("qa@alpha.local", message.To.ToString());
+    }
+
+    [Fact]
+    public async Task A_starter_campaign_opens_on_his_own_design_rather_than_a_blank_page()
+    {
+        using var api = new Api(_factory);
+        var response = await api.GetAsync("/api/admin/campaigns/starter", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var starter = await response.BodyAsync();
+        var blocks = starter.GetProperty("blocks").EnumerateArray().ToList();
+        Assert.True(blocks.Count >= 3);
+        Assert.Equal("hero", blocks[0].GetProperty("type").GetString());
+        Assert.Equal("button", blocks[^1].GetProperty("type").GetString());
+        Assert.Contains(blocks, block => block.GetProperty("type").GetString() == "listing");
+    }
+
+    [Fact]
+    public async Task A_manager_cannot_reach_the_composer()
+    {
+        using var api = new Api(_factory);
+        var response = await api.PostAsync("/api/admin/campaigns/preview",
+            new { subject = "x", blocks = StarterBlocks() }, _factory.ManagerToken);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+}

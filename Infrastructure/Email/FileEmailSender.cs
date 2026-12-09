@@ -33,18 +33,14 @@ public sealed class FileEmailSender : IEmailSender
         var body = new BodyBuilder
         {
             HtmlBody = message.Html,
-            TextBody = message.Text ?? StripHtml(message.Html)
+            TextBody = message.Text ?? EmailTemplates.ToPlainText(message.Html)
         };
         mime.Body = body.ToMessageBody();
 
+        // A short suffix, because two messages to the same address in the same second are two messages: without it the
+        // second write silently replaced the first and the outbox looked as though one of them had never been sent.
         var safe = string.Concat(message.To.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-        var path = Path.Combine(_outbox, $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{safe}.eml");
+        var path = Path.Combine(_outbox, $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}-{safe}.eml");
         await mime.WriteToAsync(path, ct);
-    }
-
-    private static string StripHtml(string html)
-    {
-        var text = System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", " ");
-        return System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ").Trim();
     }
 }

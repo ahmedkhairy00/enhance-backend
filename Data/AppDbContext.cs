@@ -243,6 +243,10 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         {
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.Property(x => x.Subject).HasMaxLength(300).IsRequired();
+            // The line an inbox shows beside the subject, and the composed body as blocks. A campaign written before
+            // the composer existed has neither: its body is the raw HTML in HtmlBody.
+            e.Property(x => x.Preheader).HasMaxLength(200);
+            e.Property(x => x.BlocksJson).HasMaxLength(60000);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             e.Property(x => x.Audience).HasConversion<string>().HasMaxLength(24);
             e.Property(x => x.CustomRecipients).HasMaxLength(8000);

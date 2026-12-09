@@ -11,13 +11,24 @@ public static class EmailTemplates
     /// <summary>Set once at startup from Storage:PublicBaseUrl so every caller gets the mark without wiring.</summary>
     public static string LogoUrl { get; set; } = string.Empty;
 
-    private const string Ink = "#08090C";
-    private const string Cream = "#FBF8F2";
-    private const string Gold = "#C4973A";
-    private const string InkText = "#14161A";
-    private const string Muted = "#5A5F68";
+    /// <summary>
+    /// The palette every message the platform sends is drawn from. The campaign composer's blocks read these same
+    /// constants, so a marketing email cannot drift away from the brand the enquiry emails already carry.
+    /// </summary>
+    public const string Ink = "#08090C";
+    public const string Cream = "#FBF8F2";
+    public const string Gold = "#C4973A";
+    public const string InkText = "#14161A";
+    public const string Muted = "#5A5F68";
+    public const string Rule = "#E9E1D3";
 
-    public static string Wrap(string brandName, string heading, string htmlBody, string? unsubscribeUrl, string? addressLine)
+    /// <summary>
+    /// One layout for every message, with three things a caller may vary: the hidden preheader line the inbox shows
+    /// beside the subject, the address line in the footer, and the closing note. A marketing campaign and a scheduled
+    /// report look like the same company without either of them owning a second template.
+    /// </summary>
+    public static string Wrap(string brandName, string heading, string htmlBody, string? unsubscribeUrl, string? addressLine,
+        string? preheader = null, string? footerNote = null)
     {
         var brand = WebUtility.HtmlEncode(brandName);
         var unsub = string.IsNullOrWhiteSpace(unsubscribeUrl)
@@ -28,9 +39,17 @@ public static class EmailTemplates
             ? $"<div style=\"font-family:Georgia,serif;font-size:22px;letter-spacing:6px;color:{Gold}\">{brand.ToUpperInvariant()}</div>"
             : $@"<img src=""{WebUtility.HtmlEncode(LogoUrl)}"" width=""40"" height=""40"" alt=""{brand}"" style=""display:block;border:0;outline:none;text-decoration:none"" />";
 
+        // The preheader is hidden in the body, not in a header: it is the line an inbox shows after the subject, and
+        // without one the inbox picks whatever text comes first, which is usually a menu item or a stray image.
+        var preheaderBlock = string.IsNullOrWhiteSpace(preheader)
+            ? string.Empty
+            : $"<div style=\"display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;color:transparent;height:0;width:0;font-size:1px;line-height:1px\">{WebUtility.HtmlEncode(preheader)}</div>";
+        var closing = WebUtility.HtmlEncode(footerNote ?? $"Sent by {brand}. Replies reach a real advisor.");
+
         return $@"<!doctype html>
 <html lang=""en""><head><meta charset=""utf-8"" /><meta name=""viewport"" content=""width=device-width,initial-scale=1"" /></head>
 <body style=""margin:0;padding:0;background:{Cream};"">
+  {preheaderBlock}
   <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""background:{Cream};padding:32px 12px"">
     <tr><td align=""center"">
       <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""max-width:600px;background:#ffffff;border:1px solid #E9E1D3"">
@@ -52,9 +71,21 @@ public static class EmailTemplates
           {unsub}
         </td></tr>
       </table>
-      <p style=""margin:16px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:11px;color:{Muted}"">Sent by {brand}. Replies reach a real advisor.</p>
+      <p style=""margin:16px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:11px;color:{Muted}"">{closing}</p>
     </td></tr>
   </table>
 </body></html>";
+    }
+
+    /// <summary>
+    /// The plain-text part of a message. Every mail the platform sends carries one: a reader whose client shows text,
+    /// or a filter that scores HTML, is reading this, not the tables.
+    /// </summary>
+    public static string ToPlainText(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return string.Empty;
+        var text = System.Text.RegularExpressions.Regex.Replace(html, "<[^>]+>", " ");
+        text = WebUtility.HtmlDecode(text);
+        return System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ").Trim();
     }
 }

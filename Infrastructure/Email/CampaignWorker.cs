@@ -1,5 +1,7 @@
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Features.Email;
+using Enhance.Api.Infrastructure.Storage;
 using Enhance.Api.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -62,9 +64,9 @@ public sealed class CampaignWorker : BackgroundService
         });
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<IEmailSender>();
+        var storage = scope.ServiceProvider.GetRequiredService<IStorageService>();
         var options = scope.ServiceProvider.GetRequiredService<IOptions<EmailOptions>>().Value;
-        var brand = await db.SiteSettings.AsNoTracking()
-            .Where(s => s.Key == "brand.name").Select(s => s.Value).FirstOrDefaultAsync(ct) ?? "Enhance";
+        var brand = await CampaignComposer.BrandAsync(db, ct);
 
         var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == campaignId, ct);
         if (campaign is null || campaign.Status is CampaignStatus.Sent) return;
@@ -96,6 +98,10 @@ public sealed class CampaignWorker : BackgroundService
         campaign.TotalCount = await db.EmailRecipients.CountAsync(r => r.CampaignId == campaignId, ct);
         await db.SaveChangesAsync(ct);
 
+        // The body is drawn once, for the whole list. Only the unsubscribe link in the footer differs per recipient,
+        // so a thousand recipients no longer mean a thousand renders of the same blocks.
+        var composed = await CampaignComposer.ComposeBodyAsync(db, storage, options, campaign, ct);
+
         // Send in batches until nothing is pending. One batch used to be the whole job, which silently left
         // every recipient past the five hundredth marked Pending forever while the campaign said Sent.
         while (true)
@@ -111,11 +117,11 @@ public sealed class CampaignWorker : BackgroundService
             {
                 if (ct.IsCancellationRequested) break;
                 var unsubscribeUrl = $"{options.PublicApiUrl.TrimEnd('/')}/api/public/unsubscribe?token={recipient.UnsubscribeToken}";
-                var html = EmailTemplates.Wrap(brand, campaign.Subject, campaign.HtmlBody, unsubscribeUrl, null);
+                var html = CampaignComposer.Wrap(brand, campaign.Subject, campaign.Preheader, composed, unsubscribeUrl);
                 try
                 {
                     await sender.SendAsync(new EmailMessage(recipient.Email, recipient.Name, campaign.Subject, html,
-                        campaign.TextBody, unsubscribeUrl), ct);
+                        composed.Text, unsubscribeUrl), ct);
                     recipient.Status = RecipientStatus.Sent;
                     recipient.SentAt = DateTimeOffset.UtcNow;
                     recipient.Error = null;

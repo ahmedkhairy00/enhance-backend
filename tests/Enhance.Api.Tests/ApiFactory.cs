@@ -35,6 +35,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "enhance-tests-" + Guid.NewGuid().ToString("N"));
 
+    /// <summary>Where the file sender writes the messages a test expects to be sent. Empty SMTP means an .eml here.</summary>
+    public string OutboxPath => Path.Combine(_root, "outbox");
+
     /// <summary>The seeded owner's workspace: full catalogue, every role, the operator's own account.</summary>
     public const string AlphaSlug = "alpha";
 

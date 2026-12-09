@@ -23,6 +23,13 @@ public static class ComponentRegistry
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
     public const string AdminContracts = "admin.contracts";
 
+    /// <summary>
+    /// The scheduled report emails: the sales, KPI and project numbers that arrive on the 1st and the 16th and at
+    /// every fiscal boundary. It is its own switch because it decides who an email reaches, not which screen opens:
+    /// an admin turning it off for a person or a role stops the report for exactly them.
+    /// </summary>
+    public const string AdminReportsScheduled = "admin.reports.scheduled";
+
     public const string PlatformWorkspaces = "platform.workspaces";
     public const string PlatformCreate = "platform.create";
     public const string PlatformDeactivate = "platform.deactivate";
@@ -51,6 +58,7 @@ public static class ComponentRegistry
         new("site.whatsapp", "WhatsApp button", "Public site", "public-site", "Floating WhatsApp contact button."),
         new("admin.overview", "Admin overview", "Admin", "admin", "Counters on the dashboard."),
         new("admin.reports", "Reports", "Admin", "admin", "Best and worst selling, top users and the sales leaderboard."),
+        new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary."),
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor."),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list."),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending."),

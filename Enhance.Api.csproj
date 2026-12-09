@@ -28,6 +28,11 @@
     <PackageReference Include="AWSSDK.S3" Version="4.1.4" />
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
     <PackageReference Include="MailKit" Version="5.0.0" />
+    <!-- The scheduled report. Hangfire owns the recurring job and its retries; the storage is the platform database on
+         SQL Server and an in-memory store where the application runs on SQLite. -->
+    <PackageReference Include="Hangfire.AspNetCore" Version="1.8.25" />
+    <PackageReference Include="Hangfire.InMemory" Version="1.0.0" />
+    <PackageReference Include="Hangfire.SqlServer" Version="1.8.25" />
     <!-- Server-side PDF for the contract paper. Community licence: free for a company under a million dollars of
          revenue, and the setting lives in one place (Infrastructure/Pdf/ContractPdfWriter.cs). -->
     <PackageReference Include="QuestPDF" Version="2026.9.2" />

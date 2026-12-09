@@ -38,6 +38,9 @@ using System.Threading.RateLimiting;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using Hangfire;
+using Hangfire.InMemory;
+using Hangfire.SqlServer;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
@@ -179,6 +182,19 @@ builder.Services.AddSingleton<FfmpegRunner>();
 builder.Services.AddScoped<MediaService>();
 builder.Services.AddSingleton<CampaignQueue>();
 builder.Services.AddHostedService<CampaignWorker>();
+
+// Hangfire carries the scheduled report. It needs one storage for the whole platform, so on SQL Server it uses the
+// platform connection; where the application runs on SQLite (development and the test suite) it uses an in-memory
+// store, because the recurring job is registered again on every start and there is nothing to survive a restart.
+builder.Services.AddHangfire(hangfire => hangfire
+    .UseStorage(ReportStorage(config))
+    .UseRecommendedSerializerSettings());
+builder.Services.AddHangfireServer(options =>
+{
+    options.WorkerCount = 1;
+    options.ServerName = "enhance-reports";
+});
+builder.Services.AddScoped<ReportDeliveryJob>();
 builder.Services.AddHostedService<UploadCleanupService>();
 builder.Services.AddScoped<Enhance.Api.Infrastructure.Leads.LeadRoutingService>();
 builder.Services.AddSingleton<Enhance.Api.Features.Viewings.ViewingSchedule>();
@@ -397,10 +413,27 @@ api.MapPermissionEndpoints();
 api.MapPermissionAdminEndpoints();
 api.MapAvatarEndpoints();
 api.MapReportEndpoints();
+api.MapReportScheduleEndpoints();
 api.MapPlatformEndpoints();
 api.MapBillingEndpoints();
 api.MapChunkedUploadEndpoints();
 
+// The report schedule: one job, once a day, that asks every workspace whether a period closed today. The Hangfire
+// dashboard is deliberately not exposed: it would be a single login in front of a platform that holds many workspaces.
+app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<ReportDeliveryJob>(
+    "reports-periodic", job => job.RunScheduled(), Cron.Daily(5), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
 app.Run();
+
+static JobStorage ReportStorage(IConfiguration config)
+{
+    var provider = config["Database:Provider"] ?? "Sqlite";
+    if (provider.Equals("SqlServer", StringComparison.OrdinalIgnoreCase))
+    {
+        var connection = config.GetConnectionString("SqlServer");
+        if (!string.IsNullOrWhiteSpace(connection)) return new SqlServerStorage(connection);
+    }
+    return new InMemoryStorage();
+}
 
 public partial class Program;

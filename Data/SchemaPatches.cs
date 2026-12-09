@@ -29,7 +29,11 @@ public static class SchemaPatches
         ("AspNetUsers", "DeletedAt", "TEXT", "datetimeoffset"),
         ("AspNetUsers", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         ("AspNetUsers", "DeletedReason", "TEXT", "nvarchar(300)"),
-        ("ComponentPermissions", "UpdatedByUserId", "TEXT", "uniqueidentifier")
+        ("ComponentPermissions", "UpdatedByUserId", "TEXT", "uniqueidentifier"),
+        // The campaign composer: the line an inbox shows beside the subject, and the body as blocks. Both are null on
+        // every campaign written before the composer existed, and those keep sending their raw HTML body.
+        ("EmailCampaigns", "Preheader", "TEXT", "nvarchar(200)"),
+        ("EmailCampaigns", "BlocksJson", "TEXT", "nvarchar(max)")
     };
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.

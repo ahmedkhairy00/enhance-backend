@@ -8,6 +8,18 @@ public class EmailCampaign : ITenantEntity
     public string Subject { get; set; } = string.Empty;
     public string HtmlBody { get; set; } = string.Empty;
     public string? TextBody { get; set; }
+
+    /// <summary>
+    /// The line an inbox shows beside the subject. It is the first thing a reader sees after the subject, so it is
+    /// kept as its own field rather than folded into the body where a composer could not show it back.
+    /// </summary>
+    public string? Preheader { get; set; }
+
+    /// <summary>
+    /// The composed body as blocks (see <c>Features/Email/CampaignBlocks.cs</c>). Null means the campaign is written
+    /// as raw HTML in <see cref="HtmlBody"/>, which is what every campaign created before the composer was.
+    /// </summary>
+    public string? BlocksJson { get; set; }
     public AudienceKind Audience { get; set; } = AudienceKind.Everyone;
     public string? CustomRecipients { get; set; }
     public CampaignStatus Status { get; set; } = CampaignStatus.Draft;
