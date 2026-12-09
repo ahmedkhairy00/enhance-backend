@@ -115,6 +115,19 @@ Why the numbers look like that:
   200 MB video in memory would be the end of it.
 - **Swagger off.** The API docs would otherwise be public in production.
 
+## Who receives the scheduled report
+
+The report email goes to the workspace's Admins and Managers and to nobody else: Sales, Editors and Customers are
+never recipients. Two things about the switch decide who actually gets it, and both are deliberate:
+
+- **A person who is both an Admin and a Manager is governed by the Admin row.** Permission rows are read in the order
+  Admin, Manager, Sales, Editor, Customer, and the first role with a row for `admin.reports.scheduled` decides, so
+  switching the report off for Manager does not reach an admin who is also a manager.
+- **`admin.reports` and `admin.reports.scheduled` are independent.** The first hides the reports screen; the second
+  decides who the email reaches. Someone can receive the report by email while the reports module is off for them, and
+  the other way round. That is why there are two: a workspace can mail the numbers to a manager who does not work in
+  the console.
+
 ## The PDF, and the QuestPDF licence
 
 Contracts are printed to PDF on the server by QuestPDF, in-process, so the host needs no external program. The
