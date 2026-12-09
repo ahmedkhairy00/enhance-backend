@@ -174,6 +174,22 @@ public sealed class CampaignWorker : BackgroundService
             result.AddRange(leads.Select(l => (l.Email, (string?)l.Name)));
         }
 
+        // A role audience is the workspace's own team: everyone active holding that one role.
+        if (campaign.Audience is AudienceKind.Role && !string.IsNullOrWhiteSpace(campaign.AudienceRole))
+        {
+            var role = await db.Roles.AsNoTracking()
+                .FirstOrDefaultAsync(r => r.Name != null && r.Name.ToLower() == campaign.AudienceRole.ToLower(), ct);
+            if (role is not null)
+            {
+                var inRole = await db.UserRoles.AsNoTracking().Where(ur => ur.RoleId == role.Id).Select(ur => ur.UserId).ToListAsync(ct);
+                var people = await db.Users.AsNoTracking()
+                    .Where(u => u.IsActive && u.Email != null && inRole.Contains(u.Id))
+                    .Select(u => new { u.Email, u.FullName })
+                    .ToListAsync(ct);
+                result.AddRange(people.Select(u => (u.Email!, (string?)u.FullName)));
+            }
+        }
+
         if (campaign.Audience is AudienceKind.Custom && !string.IsNullOrWhiteSpace(campaign.CustomRecipients))
         {
             foreach (var raw in campaign.CustomRecipients.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))

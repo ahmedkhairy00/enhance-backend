@@ -12,13 +12,14 @@ using Microsoft.Extensions.Options;
 
 namespace Enhance.Api.Features.Email;
 
-public sealed record CampaignDto(Guid Id, string Name, string Subject, string? Preheader, string Audience, string Status,
-    int TotalCount, int SentCount, int FailedCount, int SkippedCount, int BlockCount, DateTimeOffset CreatedAt,
-    DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt);
+public sealed record CampaignDto(Guid Id, string Name, string Subject, string? Preheader, string Audience,
+    string? AudienceRole, string Status, int TotalCount, int SentCount, int FailedCount, int SkippedCount, int BlockCount,
+    DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt);
 
 public sealed record CampaignDetailDto(Guid Id, string Name, string Subject, string? Preheader, string HtmlBody,
-    string? TextBody, IReadOnlyList<CampaignBlock> Blocks, string Audience, string Status, int TotalCount, int SentCount,
-    int FailedCount, int SkippedCount, DateTimeOffset CreatedAt, IReadOnlyList<CampaignRecipientDto> Recipients);
+    string? TextBody, IReadOnlyList<CampaignBlock> Blocks, string Audience, string? AudienceRole, string Status,
+    int TotalCount, int SentCount, int FailedCount, int SkippedCount, DateTimeOffset CreatedAt,
+    IReadOnlyList<CampaignRecipientDto> Recipients);
 
 public sealed record CampaignRecipientDto(string Email, string? Name, string Status, DateTimeOffset? SentAt, string? Error);
 
@@ -27,7 +28,8 @@ public sealed record CampaignRecipientDto(string Email, string? Name, string Sta
 /// there is no second request type that could drift from the first.
 /// </summary>
 public sealed record CampaignDraftRequest(string Name, string Subject, string? Preheader,
-    IReadOnlyList<CampaignBlock>? Blocks, string? HtmlBody, string? TextBody, string Audience, string? CustomRecipients);
+    IReadOnlyList<CampaignBlock>? Blocks, string? HtmlBody, string? TextBody, string Audience, string? AudienceRole,
+    string? CustomRecipients);
 
 public sealed record CampaignPreviewRequest(string? Subject, string? Preheader, IReadOnlyList<CampaignBlock>? Blocks,
     string? HtmlBody, string? TextBody);
@@ -95,8 +97,8 @@ public static class CampaignEndpoints
             var blocks = CampaignBlocks.Parse(campaign.BlocksJson).Blocks;
             return Results.Ok(new CampaignDetailDto(campaign.Id, campaign.Name, campaign.Subject, campaign.Preheader,
                 campaign.HtmlBody, campaign.TextBody, blocks, campaign.Audience.ToString().ToLowerInvariant(),
-                campaign.Status.ToString().ToLowerInvariant(), campaign.TotalCount, campaign.SentCount, campaign.FailedCount,
-                campaign.SkippedCount, campaign.CreatedAt, recipients));
+                campaign.AudienceRole, campaign.Status.ToString().ToLowerInvariant(), campaign.TotalCount,
+                campaign.SentCount, campaign.FailedCount, campaign.SkippedCount, campaign.CreatedAt, recipients));
         });
 
         // The live preview. The server renders the email with the same composer the worker uses, so what the composer
@@ -130,6 +132,8 @@ public static class CampaignEndpoints
                 return new FieldErrors().In("audience", request.Audience, RuleSet.CampaignAudiences).Problem();
             if (audience == AudienceKind.Custom && string.IsNullOrWhiteSpace(request.CustomRecipients))
                 return new FieldErrors().Required("customRecipients", request.CustomRecipients).Problem();
+            if (audience == AudienceKind.Role && !RuleSet.Roles.Contains(request.AudienceRole ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+                return new FieldErrors().In("audienceRole", request.AudienceRole, RuleSet.Roles).Problem();
 
             var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userId, out var createdBy)) return ApiResults.Unauthorized();
@@ -143,6 +147,7 @@ public static class CampaignEndpoints
                 HtmlBody = request.HtmlBody ?? string.Empty,
                 TextBody = Blank(request.TextBody),
                 Audience = audience,
+                AudienceRole = audience == AudienceKind.Role ? Blank(request.AudienceRole) : null,
                 CustomRecipients = Blank(request.CustomRecipients),
                 CreatedByUserId = createdBy,
                 Status = CampaignStatus.Draft
@@ -170,6 +175,8 @@ public static class CampaignEndpoints
                 return new FieldErrors().In("audience", request.Audience, RuleSet.CampaignAudiences).Problem();
             if (audience == AudienceKind.Custom && string.IsNullOrWhiteSpace(request.CustomRecipients))
                 return new FieldErrors().Required("customRecipients", request.CustomRecipients).Problem();
+            if (audience == AudienceKind.Role && !RuleSet.Roles.Contains(request.AudienceRole ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+                return new FieldErrors().In("audienceRole", request.AudienceRole, RuleSet.Roles).Problem();
 
             campaign.Name = request.Name.Trim();
             campaign.Subject = request.Subject.Trim();
@@ -178,6 +185,7 @@ public static class CampaignEndpoints
             campaign.HtmlBody = request.HtmlBody ?? string.Empty;
             campaign.TextBody = Blank(request.TextBody);
             campaign.Audience = audience;
+            campaign.AudienceRole = audience == AudienceKind.Role ? Blank(request.AudienceRole) : null;
             campaign.CustomRecipients = Blank(request.CustomRecipients);
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToDto(campaign));
@@ -274,7 +282,7 @@ public static class CampaignEndpoints
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static CampaignDto ToDto(EmailCampaign c) => new(c.Id, c.Name, c.Subject, c.Preheader,
-        c.Audience.ToString().ToLowerInvariant(), c.Status.ToString().ToLowerInvariant(),
+        c.Audience.ToString().ToLowerInvariant(), c.AudienceRole, c.Status.ToString().ToLowerInvariant(),
         c.TotalCount, c.SentCount, c.FailedCount, c.SkippedCount,
         CampaignBlocks.Parse(c.BlocksJson).Blocks.Count, c.CreatedAt, c.StartedAt, c.CompletedAt);
 }

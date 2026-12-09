@@ -44,6 +44,7 @@ public static class CampaignBlocks
     public const string Heading = "heading";
     public const string Text = "text";
     public const string Image = "image";
+    public const string Video = "video";
     public const string Button = "button";
     public const string Listing = "listing";
     public const string Quote = "quote";
@@ -51,7 +52,7 @@ public static class CampaignBlocks
     public const string Spacer = "spacer";
 
     public static readonly IReadOnlyList<string> Types =
-        [Hero, Heading, Text, Image, Button, Listing, Quote, Divider, Spacer];
+        [Hero, Heading, Text, Image, Video, Button, Listing, Quote, Divider, Spacer];
 
     public const int MaxBlocks = 40;
     public const int MaxJsonLength = 60_000;
@@ -122,6 +123,11 @@ public static class CampaignBlocks
                 Quote => Required(text, position, "quote") ?? TooLong(text, 600, position, "quote"),
                 Image => Required(image, position, "image") ?? WebUrl(image!, position, "image")
                          ?? Optional(alt, 160, position) ?? Optional(text, 200, position),
+                // A video cannot play inside an inbox, so the block is a cover picture and a button that opens the
+                // film in the browser. Pretending otherwise would ship a block that does nothing in Outlook.
+                Video => Required(image, position, "cover picture") ?? WebUrl(image!, position, "cover picture")
+                         ?? Required(url, position, "video link") ?? WebUrl(url!, position, "video link")
+                         ?? Optional(title, 60, position) ?? Optional(alt, 160, position),
                 Button => Required(title, position, "label") ?? TooLong(title, 60, position, "label")
                           ?? Required(url, position, "link") ?? LinkUrl(url!, position),
                 Listing => block.PropertyId is null || block.PropertyId == Guid.Empty
@@ -139,6 +145,7 @@ public static class CampaignBlocks
                 Text => new CampaignBlock { Type = type, Text = text },
                 Quote => new CampaignBlock { Type = type, Text = text },
                 Image => new CampaignBlock { Type = type, ImageUrl = image, Alt = alt, Text = text },
+                Video => new CampaignBlock { Type = type, ImageUrl = image, Url = url, Title = title, Alt = alt },
                 Button => new CampaignBlock { Type = type, Title = title, Url = url },
                 Listing => new CampaignBlock { Type = type, PropertyId = block.PropertyId },
                 _ => new CampaignBlock { Type = type }

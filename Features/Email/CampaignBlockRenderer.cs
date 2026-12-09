@@ -43,6 +43,11 @@ public static class CampaignBlockRenderer
                 case CampaignBlocks.Text: html.Append(Paragraphs(block.Text)); Text(text, block.Text); break;
                 case CampaignBlocks.Quote: html.Append(Quote(block)); Text(text, $"\"{block.Text}\""); break;
                 case CampaignBlocks.Image: html.Append(Image(block)); Text(text, block.Text); break;
+                case CampaignBlocks.Video:
+                    html.Append(Video(block));
+                    Text(text, block.Title ?? "Watch the film");
+                    Text(text, block.Url);
+                    break;
                 case CampaignBlocks.Button: html.Append(Button(block)); Text(text, $"{block.Title}: {block.Url}"); break;
                 case CampaignBlocks.Divider: html.Append(Rule()); break;
                 case CampaignBlocks.Spacer: html.Append(Spacer()); break;
@@ -115,6 +120,28 @@ public static class CampaignBlockRenderer
         return $@"<table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""margin:0 0 20px""><tr><td>
   <img src=""{WebUtility.HtmlEncode(block.ImageUrl)}"" alt=""{WebUtility.HtmlEncode(block.Alt ?? string.Empty)}"" width=""536"" style=""display:block;width:100%;max-width:536px;height:auto;border:0;outline:none;text-decoration:none"" />
   {caption}
+</td></tr></table>";
+    }
+
+    /// <summary>
+    /// A film, as an email can hold one: the cover picture and a button that opens it in the browser. No inbox plays a
+    /// video inline, and a block that looked like it did would be a lie the sender only discovers after the send.
+    /// </summary>
+    private static string Video(CampaignBlock block)
+    {
+        if (!CampaignBlocks.IsWebUrl(block.ImageUrl) || !CampaignBlocks.IsWebUrl(block.Url)) return string.Empty;
+        var label = string.IsNullOrWhiteSpace(block.Title) ? "Watch the film" : block.Title;
+
+        return $@"<table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""margin:0 0 22px""><tr><td>
+  <a href=""{WebUtility.HtmlEncode(block.Url)}"" style=""text-decoration:none"">
+    <img src=""{WebUtility.HtmlEncode(block.ImageUrl)}"" alt=""{WebUtility.HtmlEncode(block.Alt ?? label)}"" width=""536"" style=""display:block;width:100%;max-width:536px;height:auto;border:0;outline:none;text-decoration:none"" />
+  </a>
+  <table role=""presentation"" cellpadding=""0"" cellspacing=""0"" style=""margin:12px 0 0""><tr>
+    <td style=""background:{EmailTemplates.Gold}"">
+      <a href=""{WebUtility.HtmlEncode(block.Url)}"" style=""display:inline-block;padding:12px 22px;font-family:{BodyFont};font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:#FFFFFF;text-decoration:none"">&#9654;&nbsp; {WebUtility.HtmlEncode(label)}</a>
+    </td>
+  </tr></table>
+  <p style=""margin:8px 0 0;font-family:{BodyFont};font-size:12px;line-height:1.6;color:{EmailTemplates.Muted}"">The film opens in your browser.</p>
 </td></tr></table>";
     }
 

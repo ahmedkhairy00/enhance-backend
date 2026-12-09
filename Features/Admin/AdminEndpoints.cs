@@ -22,7 +22,14 @@ public sealed record SetActiveRequest(bool IsActive);
 
 public sealed record TenantDto(Guid Id, string Slug, string Name, string? PrimaryDomain, bool UsesDedicatedDatabase, string Plan, bool IsActive);
 
-public sealed record AudiencePreviewDto(int Users, int Leads, int Everyone);
+public sealed record AudienceRoleCountDto(string Role, int Count);
+
+/// <summary>
+/// How many people each audience holds, so a sender sees an empty group as empty before a send rather than after one.
+/// The roles are the workspace's own, and a role with nobody in it is listed with a zero.
+/// </summary>
+public sealed record AudiencePreviewDto(int Users, int Leads, int Everyone, IReadOnlyList<AudienceRoleCountDto> Roles,
+    int UnitOwners);
 
 public static class AdminEndpoints
 {
@@ -165,7 +172,25 @@ public static class AdminEndpoints
         {
             var users = await db.Users.CountAsync(u => u.IsActive && u.Email != null, ct);
             var leads = await db.Leads.Where(l => l.Status != LeadStatus.Spam).Select(l => l.Email).Distinct().CountAsync(ct);
-            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads));
+
+            var userRoles = await db.UserRoles.AsNoTracking().ToListAsync(ct);
+            var roleRows = await db.Roles.AsNoTracking().Select(r => new { r.Id, r.Name }).ToListAsync(ct);
+            var activeUsers = await db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null)
+                .Select(u => u.Id).ToListAsync(ct);
+            var roles = roleRows
+                .Where(role => role.Name != null)
+                .Select(role => new AudienceRoleCountDto(role.Name!,
+                    userRoles.Count(ur => ur.RoleId == role.Id && activeUsers.Contains(ur.UserId))))
+                .OrderByDescending(row => row.Count)
+                .ToList();
+
+            // The sellers on contracts are a name and a phone, not an account: there is nobody to email. The number is
+            // reported so the sender sees that, instead of a group that quietly sends to nobody.
+            var unitOwners = await db.Contracts.AsNoTracking()
+                .Where(c => c.Status != ContractStatus.Cancelled && c.BuyerPhone != null)
+                .Select(c => c.BuyerPhone).Distinct().CountAsync(ct);
+
+            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners));
         });
 
         // Deleted records: the way back for anything with commercial meaning. This is the only screen that reads

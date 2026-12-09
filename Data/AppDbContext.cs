@@ -250,6 +250,8 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             e.Property(x => x.Audience).HasConversion<string>().HasMaxLength(24);
             e.Property(x => x.CustomRecipients).HasMaxLength(8000);
+            // One role, when the campaign goes to a team rather than to everybody.
+            e.Property(x => x.AudienceRole).HasMaxLength(40);
             e.HasOne(x => x.CreatedBy).WithMany(x => x.Campaigns).HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Recipients).WithOne(x => x.Campaign).HasForeignKey(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
         });

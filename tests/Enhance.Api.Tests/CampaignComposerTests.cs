@@ -156,6 +156,70 @@ public sealed class CampaignComposerTests
             new { subject = "x", blocks = StarterBlocks() }, _factory.ManagerToken);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
+
+    [Fact]
+    public async Task A_video_is_a_cover_and_a_link_because_no_inbox_plays_one()
+    {
+        using var api = new Api(_factory);
+        var preview = await api.PostAsync("/api/admin/campaigns/preview",
+            new
+            {
+                subject = "A film",
+                blocks = new object[]
+                {
+                    new { type = "video", imageUrl = "https://example.com/cover.jpg", url = "https://example.com/film",
+                          title = "Walk through the penthouse", alt = "The penthouse at dusk" }
+                }
+            },
+            _factory.OperatorToken);
+
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        var html = (await preview.BodyAsync()).GetProperty("html").GetString()!;
+        Assert.Contains("https://example.com/cover.jpg", html);
+        Assert.Contains("https://example.com/film", html);
+        Assert.Contains("Walk through the penthouse", html);
+        Assert.Contains("opens in your browser", html);
+        Assert.DoesNotContain("<video", html);
+    }
+
+    [Fact]
+    public async Task A_campaign_to_one_team_needs_a_role_the_workspace_has()
+    {
+        using var api = new Api(_factory);
+
+        var refused = await api.PostAsync("/api/admin/campaigns",
+            new { name = "Team mail", subject = "For the brokers", audience = "role", audienceRole = "Broker", blocks = StarterBlocks() },
+            _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        var created = await api.PostAsync("/api/admin/campaigns",
+            new { name = "Team mail", subject = "For the sales team", audience = "role", audienceRole = "Sales", blocks = StarterBlocks() },
+            _factory.OperatorToken);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        var detail = await api.GetAsync($"/api/admin/campaigns/{id}", _factory.OperatorToken);
+        var saved = await detail.BodyAsync();
+        Assert.Equal("role", saved.GetProperty("audience").GetString());
+        Assert.Equal("Sales", saved.GetProperty("audienceRole").GetString());
+    }
+
+    [Fact]
+    public async Task Every_audience_shows_its_size_before_anything_is_sent()
+    {
+        using var api = new Api(_factory);
+        var response = await api.GetAsync("/api/admin/audiences", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var audiences = await response.BodyAsync();
+        Assert.True(audiences.GetProperty("users").GetInt32() > 0);
+        var roles = audiences.GetProperty("roles").EnumerateArray().ToList();
+        // Every role the workspace has is listed, whatever its size, so an audience with nobody in it reads as empty
+        // rather than disappearing from the list.
+        foreach (var role in new[] { "Admin", "Manager", "Sales", "Editor", "Customer" })
+            Assert.Contains(roles, row => row.GetProperty("role").GetString() == role);
+        Assert.Contains(roles, row => row.GetProperty("count").GetInt32() > 0);
+    }
 }
 
 /// <summary>

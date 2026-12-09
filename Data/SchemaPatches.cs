@@ -33,7 +33,8 @@ public static class SchemaPatches
         // The campaign composer: the line an inbox shows beside the subject, and the body as blocks. Both are null on
         // every campaign written before the composer existed, and those keep sending their raw HTML body.
         ("EmailCampaigns", "Preheader", "TEXT", "nvarchar(200)"),
-        ("EmailCampaigns", "BlocksJson", "TEXT", "nvarchar(max)")
+        ("EmailCampaigns", "BlocksJson", "TEXT", "nvarchar(max)"),
+        ("EmailCampaigns", "AudienceRole", "TEXT", "nvarchar(40)")
     };
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.

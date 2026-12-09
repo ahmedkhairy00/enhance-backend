@@ -21,6 +21,10 @@ public class EmailCampaign : ITenantEntity
     /// </summary>
     public string? BlocksJson { get; set; }
     public AudienceKind Audience { get; set; } = AudienceKind.Everyone;
+
+    /// <summary>The role an <see cref="AudienceKind.Role"/> campaign goes to: Admin, Manager, Sales, Editor or Customer.</summary>
+    public string? AudienceRole { get; set; }
+
     public string? CustomRecipients { get; set; }
     public CampaignStatus Status { get; set; } = CampaignStatus.Draft;
     public int TotalCount { get; set; }
