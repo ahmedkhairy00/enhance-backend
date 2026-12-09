@@ -326,11 +326,31 @@ var app = builder.Build();
 }
 
 
-var storagePublicUrl = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value.PublicBaseUrl.TrimEnd('/');
-if (!string.IsNullOrWhiteSpace(storagePublicUrl))
-    Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = $"{storagePublicUrl}/media/brand/mark.png";
-
 var storageOptions = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value;
+var storagePublicUrl = storageOptions.PublicBaseUrl.TrimEnd('/');
+
+// The mark in the header of every email is served from the media route, so it has to exist where that route looks.
+// The repository ships it beside the site and the first start copies it into storage, because a database that has
+// never had a logo uploaded must still produce a finished header. The URL is set only once the file is really
+// there: a broken image in the first thing every reader sees is worse than the wordmark on its own.
+const string markRelative = "brand/mark.png";
+var markUrl = $"{storagePublicUrl}/media/{markRelative}";
+if (storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
+{
+    if (!string.IsNullOrWhiteSpace(storagePublicUrl)) Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+}
+else
+{
+    var markPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, storageOptions.LocalRoot, markRelative));
+    var shipped = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
+    if (!File.Exists(markPath) && File.Exists(shipped))
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(markPath)!);
+        File.Copy(shipped, markPath);
+    }
+    if (File.Exists(markPath) && !string.IsNullOrWhiteSpace(storagePublicUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+}
 if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
     var root = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, storageOptions.LocalRoot));
