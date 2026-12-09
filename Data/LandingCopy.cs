@@ -396,6 +396,15 @@ public static class LandingCopy
             "Arabe de droite à gauche, anglais, espagnol, allemand et français, avec un rapport des champs encore manquants dans chaque langue.",
             "Arabisch von rechts nach links, Englisch, Spanisch, Deutsch und Französisch, mit einem Bericht über die noch fehlenden Felder je Sprache."),
 
+        // The landing hero's three captions. The page never prints them, but a translator opens the back office and
+        // finds them, so they carry the four languages like every other field on the page.
+        new("home", "hero", 0, "title", "Verified listings", "Verified listings", "وحدات موثقة", "Propiedades verificadas", "Biens vérifiés", "Geprüfte Objekte"),
+        new("home", "hero", 0, "body", "Every property is inspected before it is published.", "Every property is inspected before it is published.", "كل وحدة تُفحص قبل نشرها.", "Cada propiedad se revisa antes de publicarse.", "Chaque bien est vérifié avant sa publication.", "Jedes Objekt wird vor der Veröffentlichung geprüft."),
+        new("home", "hero", 1, "title", "Direct advisors", "Direct advisors", "مستشارون مباشرون", "Asesores directos", "Conseillers directs", "Direkte Berater"),
+        new("home", "hero", 1, "body", "You talk to the advisor who knows the building.", "You talk to the advisor who knows the building.", "تتحدث إلى المستشار الذي يعرف المبنى.", "Habla con el asesor que conoce el edificio.", "Vous parlez au conseiller qui connaît l'immeuble.", "Sie sprechen mit dem Berater, der das Gebäude kennt."),
+        new("home", "hero", 2, "title", "Clear pricing", "Clear pricing", "أسعار واضحة", "Precios claros", "Prix clairs", "Klare Preise"),
+        new("home", "hero", 2, "body", "Price, fees and payment plan stated up front.", "Price, fees and payment plan stated up front.", "السعر والرسوم وخطة السداد معلنة من البداية.", "Precio, gastos y plan de pago indicados desde el principio.", "Prix, frais et échéancier annoncés dès le départ.", "Preis, Gebühren und Zahlungsplan von Anfang an genannt."),
+
         new("home", "stats", 0, "label", "Properties", "Properties", "عقارات", "Propiedades", "Biens", "Objekte"),
         new("home", "stats", 1, "label", "Projects", "Projects", "مشاريع", "Proyectos", "Projets", "Projekte"),
         new("home", "stats", 2, "label", "Languages", "Languages", "لغات", "Idiomas", "Langues", "Sprachen"),
