@@ -88,7 +88,9 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<Project>(e =>
         {
             e.Property(x => x.Slug).HasMaxLength(160).IsRequired();
-            e.HasIndex(x => x.Slug).IsUnique();
+            // Slugs are unique inside a workspace, not across the platform: two companies may both have a
+            // project called the-grove, and each serves it at its own address.
+            e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.Property(x => x.Description).HasMaxLength(4000);
             e.Property(x => x.City).HasMaxLength(120);
@@ -101,7 +103,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<Property>(e =>
         {
             e.Property(x => x.Slug).HasMaxLength(180).IsRequired();
-            e.HasIndex(x => x.Slug).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
             e.Property(x => x.Title).HasMaxLength(240).IsRequired();
             e.Property(x => x.Description).HasMaxLength(8000);
             e.Property(x => x.Price).HasPrecision(18, 2);
@@ -207,13 +209,14 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<EmailSuppression>(e =>
         {
             e.Property(x => x.Email).HasMaxLength(320).IsRequired();
-            e.HasIndex(x => x.Email).IsUnique();
+            // One address can opt out of one workspace's mail without opting out of another's.
+            e.HasIndex(x => new { x.TenantId, x.Email }).IsUnique();
         });
 
         b.Entity<SitePage>(e =>
         {
             e.Property(x => x.Slug).HasMaxLength(120).IsRequired();
-            e.HasIndex(x => x.Slug).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
             e.Property(x => x.Title).HasMaxLength(240);
             e.Property(x => x.MetaDescription).HasMaxLength(400);
             e.HasMany(x => x.Sections).WithOne(x => x.Page).HasForeignKey(x => x.PageId).OnDelete(DeleteBehavior.Cascade);
@@ -248,7 +251,8 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<SiteSetting>(e =>
         {
             e.Property(x => x.Key).HasMaxLength(120).IsRequired();
-            e.HasIndex(x => x.Key).IsUnique();
+            // Every workspace keeps its own copy of brand.name, contact.email and the rest.
+            e.HasIndex(x => new { x.TenantId, x.Key }).IsUnique();
             e.Property(x => x.Value).HasMaxLength(4000);
             e.Property(x => x.Group).HasMaxLength(60);
         });
@@ -275,7 +279,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.EntityKey).HasMaxLength(200).IsRequired();
             e.Property(x => x.Field).HasMaxLength(60).IsRequired();
             e.Property(x => x.Value).HasMaxLength(8000);
-            e.HasIndex(x => new { x.LanguageCode, x.Namespace, x.EntityKey, x.Field }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.LanguageCode, x.Namespace, x.EntityKey, x.Field }).IsUnique();
             e.HasIndex(x => new { x.Namespace, x.EntityKey });
             e.HasOne(x => x.Language).WithMany().HasForeignKey(x => x.LanguageCode).OnDelete(DeleteBehavior.Cascade);
         });

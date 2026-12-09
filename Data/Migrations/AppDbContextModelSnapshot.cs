@@ -296,7 +296,7 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Email")
+                    b.HasIndex("TenantId", "Email")
                         .IsUnique();
 
                     b.ToTable("EmailSuppressions");
@@ -779,7 +779,7 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasIndex("OwnerId");
 
-                    b.HasIndex("Slug")
+                    b.HasIndex("TenantId", "Slug")
                         .IsUnique();
 
                     b.ToTable("Projects");
@@ -897,10 +897,10 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.HasIndex("Slug")
-                        .IsUnique();
-
                     b.HasIndex("Status", "IsPublished");
+
+                    b.HasIndex("TenantId", "Slug")
+                        .IsUnique();
 
                     b.ToTable("Properties");
                 });
@@ -1014,7 +1014,7 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Slug")
+                    b.HasIndex("TenantId", "Slug")
                         .IsUnique();
 
                     b.ToTable("SitePages");
@@ -1114,7 +1114,7 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Key")
+                    b.HasIndex("TenantId", "Key")
                         .IsUnique();
 
                     b.ToTable("SiteSettings");
@@ -1259,9 +1259,11 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("LanguageCode");
+
                     b.HasIndex("Namespace", "EntityKey");
 
-                    b.HasIndex("LanguageCode", "Namespace", "EntityKey", "Field")
+                    b.HasIndex("TenantId", "LanguageCode", "Namespace", "EntityKey", "Field")
                         .IsUnique();
 
                     b.ToTable("Translations");
