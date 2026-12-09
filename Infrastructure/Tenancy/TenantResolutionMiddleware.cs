@@ -48,13 +48,21 @@ public sealed class TenantResolutionMiddleware
             }
         }
 
-        // The header is a convenience for anonymous callers only, such as a preview or a static host that has
-        // no domain of its own yet. A signed in request is bound to the workspace its token was signed for, so
-        // the header is ignored there and the host decides; the binding middleware then refuses a mismatch.
+        // A signed in request is not resolved here at all. Its token names the workspace, so the binding
+        // middleware sets it after authentication has run, and neither the host nor the header can take part in
+        // choosing it. One deployment on one address can then serve every workspace: the address stops mattering
+        // the moment there is a token.
         var signedIn = context.Request.Headers.Authorization.ToString()
             .StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
+        if (signedIn)
+        {
+            await _next(context);
+            return;
+        }
 
-        var candidate = signedIn ? null : context.Request.Headers[HeaderName].FirstOrDefault();
+        // For anonymous callers the header is a convenience, such as a preview or a single address that serves
+        // several public sites; otherwise the host decides.
+        var candidate = context.Request.Headers[HeaderName].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(candidate)) candidate = ResolveFromHost(context.Request.Host.Host);
 
         Tenant? tenant = null;

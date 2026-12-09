@@ -8,14 +8,16 @@ namespace Enhance.Api.Infrastructure.Tenancy;
 /// <summary>
 /// Keeps a signed in person inside the workspace their token was signed for.
 ///
-/// The tenant of a request is resolved before authentication, from the host (and, for anonymous callers only,
-/// from the X-Tenant header). Without this check the role in the token and the workspace in the request are two
-/// unrelated facts, and a header alone would move an admin from one workspace's data to another's. Every
-/// tenant-owned query is filtered, so the filter was never the weak part: the question this answers is which
-/// workspace the request is allowed to be filtered to.
+/// For an authenticated request the token is the only source of the workspace: the host is not consulted, and
+/// X-Tenant is not consulted either, it may only confirm what the token already says. A header that names any other
+/// workspace is refused rather than obeyed, so nothing a caller sends can move a signed in request into another
+/// workspace's data. That is what lets one deployment serve every workspace on one address.
 ///
-/// A token signed before the claim existed still works: the person's own record is looked up through the same
-/// filtered set, which finds them only in their own workspace.
+/// Anonymous requests are untouched: they have no token to speak for them, so the host (and, for them only, the
+/// X-Tenant header) still chooses the workspace before this middleware runs.
+///
+/// A token signed before the tenant claim existed still works: the person's own record is looked up, unfiltered,
+/// and the workspace is taken from it.
 /// </summary>
 public sealed class TenantBindingMiddleware
 {
@@ -23,32 +25,33 @@ public sealed class TenantBindingMiddleware
 
     public TenantBindingMiddleware(RequestDelegate next) => _next = next;
 
-    public async Task InvokeAsync(HttpContext context, ITenantContext tenant, AppDbContext db,
+    public async Task InvokeAsync(HttpContext context, ITenantContext tenant, AppDbContext db, TenantStore tenants,
         ILogger<TenantBindingMiddleware> log)
     {
-        if (context.User.Identity?.IsAuthenticated != true || !tenant.IsResolved)
+        if (context.User.Identity?.IsAuthenticated != true)
         {
             await _next(context);
             return;
         }
 
+        Guid workspaceId;
         var claim = context.User.FindFirst(TokenService.TenantClaim)?.Value;
         if (Guid.TryParse(claim, out var claimed))
         {
-            if (claimed != tenant.TenantId)
-            {
-                await RejectAsync(context, log, "this token was signed for another workspace");
-                return;
-            }
+            workspaceId = claimed;
         }
         else if (Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
         {
-            var known = await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId, context.RequestAborted);
-            if (!known)
+            var mine = await db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => (Guid?)u.TenantId)
+                .FirstOrDefaultAsync(context.RequestAborted);
+            if (mine is null)
             {
                 await RejectAsync(context, log, "this account is not in this workspace");
                 return;
             }
+            workspaceId = mine.Value;
         }
         else
         {
@@ -56,18 +59,44 @@ public sealed class TenantBindingMiddleware
             return;
         }
 
+        var workspace = await db.Tenants.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == workspaceId, context.RequestAborted);
+        if (workspace is null || !workspace.IsActive)
+        {
+            await RejectAsync(context, log, "this workspace is switched off");
+            return;
+        }
+
+        // A header may confirm the token's workspace and nothing else. This is the whole of the header's authority
+        // on an authenticated request, which is why one address can serve every workspace.
+        var named = context.Request.Headers[TenantResolutionMiddleware.HeaderName].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(named))
+        {
+            var asked = await tenants.FindAsync(named, context.RequestAborted);
+            if (asked is null || asked.Id != workspace.Id)
+            {
+                await RejectAsync(context, log,
+                    $"X-Tenant names '{named}', which is not the workspace this token was signed for");
+                return;
+            }
+        }
+
+        tenant.Set(workspace);
+        context.Items["tenant"] = workspace.Slug;
+        context.Response.Headers[TenantResolutionMiddleware.HeaderName] = workspace.Slug;
+
         await _next(context);
     }
 
     private static async Task RejectAsync(HttpContext context, ILogger log, string reason)
     {
-        log.LogWarning("Refused a signed in request to workspace {Slug}: {Reason}", context.Items["tenant"], reason);
+        log.LogWarning("Refused a signed in request: {Reason}", reason);
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
         await context.Response.WriteAsJsonAsync(new
         {
             type = "https://httpstatuses.io/403",
             title = "Forbidden",
-            detail = $"This account cannot be used here: {reason}.",
+            detail = $"This request cannot be used here: {reason}.",
             status = 403
         });
     }
