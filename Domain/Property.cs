@@ -41,6 +41,19 @@ public class Property : ITenantEntity, ISoftDeletable
     public Guid? ProjectId { get; set; }
     public Project? Project { get; set; }
 
+    /// <summary>
+    /// The owner's unit this listing advertises, when it advertises one. Null on every listing that existed before
+    /// appointments: those belong to the company, price and all, and nothing about them changes.
+    ///
+    /// When it is set, <see cref="Price"/> and <see cref="PriceChangedAt"/> are a projection of the owner's asking
+    /// price, written only by the price service when the owner moves his number, and refused on every company
+    /// endpoint. There is no navigation property on purpose: see the note in <see cref="Data.AppDbContext"/>.
+    /// </summary>
+    public Guid? UnitId { get; set; }
+
+    /// <summary>When the owner's asking price last moved. The public page shows this date and never a discount badge.</summary>
+    public DateTimeOffset? PriceChangedAt { get; set; }
+
     public Guid? AgentId { get; set; }
     public AppUser? Agent { get; set; }
 
