@@ -33,6 +33,14 @@ public static class DemoTenantSeed
 
     private static string DemoSlug(string name) => SlugPrefix + name;
 
+    /// <summary>
+    /// A workspace made by a real customer keeps out of the demo namespace. The prefix above is how a demo row is
+    /// told apart from a real one, and a company genuinely called "Demo Builders" would otherwise land on the same
+    /// prefix and make that answer a guess. Such a workspace gets a "ws-" in front and works exactly as before.
+    /// </summary>
+    public static string KeepOutOfDemoNamespace(string slug) =>
+        slug.StartsWith(SlugPrefix, StringComparison.Ordinal) ? "ws-" + slug : slug;
+
     public static async Task SeedAsync(IServiceProvider sp, ILogger logger, CancellationToken ct = default)
     {
         var scopes = sp.GetRequiredService<IServiceScopeFactory>();

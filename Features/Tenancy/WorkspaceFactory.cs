@@ -103,7 +103,7 @@ public sealed class WorkspaceFactory
         if (plan is null) return Fail(company, email, "no plan is configured for the trial");
 
         var slug = await Slugger.UniqueAsync(
-            Slugger.Create(company, "workspace"),
+            Data.DemoTenantSeed.KeepOutOfDemoNamespace(Slugger.Create(company, "workspace")),
             candidate => _db.Tenants.AnyAsync(t => t.Slug == candidate, ct));
 
         if (dryRun) return new WorkspaceOutcome(company, email, "would-create", slug, null);

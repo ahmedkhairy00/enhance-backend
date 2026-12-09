@@ -50,7 +50,8 @@ public static class SignupEndpoints
             if (plan is null) return ApiResults.BadRequest("No plan is configured for the trial.");
 
             var trialDays = terms.Days;
-            var slug = await Slugger.UniqueAsync(Slugger.Create(request.CompanyName, "workspace"),
+            var slug = await Slugger.UniqueAsync(
+                DemoTenantSeed.KeepOutOfDemoNamespace(Slugger.Create(request.CompanyName, "workspace")),
                 candidate => db.Tenants.AnyAsync(t => t.Slug == candidate, ct));
 
             var tenant = new Tenant { Slug = slug, Name = request.CompanyName.Trim(), Plan = plan.Code, IsActive = true };
