@@ -13,6 +13,14 @@ first start. Secrets are never written here: they live in the vault and are set 
    no workspace rather than refusing to start.
 4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is also the default.
 
+Steps 3 and 4 run **after** the API is already answering requests, five seconds after it starts, in the background.
+They are the slow, heavy part of a first start (the seed photographs alone run through the image pipeline and write
+over a hundred files), and on a small host that work can outlast the hosting module's startup limit or run out of
+memory. A seed that fails there costs one error line in the log and a site that keeps serving; it never becomes a
+site that will not start. The next start tries again, and every step is idempotent. `Seed:Media` (default `true`)
+decides whether the seed stores its photographs at all: with it off the catalogue is seeded without images and the
+site falls back to its bundled pictures.
+
 ### The two switches
 
 They are separate on purpose, and neither one implies the other. Both default to **on**, so a start that sets nothing
@@ -80,6 +88,7 @@ sections.
 | `Swagger__Enabled` | `false` |
 | `Seed__Enabled` | `true` |
 | `Seed__DemoTenants` | unset; the default is `true` |
+| `Seed__Media` | unset; the default is `true` (set `false` to seed without photographs) |
 | `Tenancy__DefaultSlug` | `enahnce` (the first label of the site's own host) |
 | `Cors__AllowedOrigins__0` | the Vercel site origin, exactly as the browser sends it |
 | `Email__Provider` | `File` until SMTP credentials exist, then `Smtp` |

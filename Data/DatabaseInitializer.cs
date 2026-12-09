@@ -27,46 +27,9 @@ public static class DatabaseInitializer
         // Plans and anything else the app needs to work at all, before any demo content.
         await ReferenceData.EnsureAsync(db, logger, ct);
 
-        // The owner's workspace and the four demo workspaces are both on by default, each with its own switch to
-        // turn it off. A bare production start therefore creates the workspace the site resolves at its own host,
-        // with the admin Seed:AdminPassword supplies, and the four demo workspaces beside it.
-        var seedEnabled = config.GetValue<bool?>("Seed:Enabled") ?? true;
-        var demoTenants = config.GetValue<bool?>(DemoTenantSeed.ConfigKey) ?? true;
-
-        // Outside Development the seeder never invents an admin password, and a database with no languages is the
-        // one state that needs one, because that is where the admin is created. A missing variable must not take the
-        // site down: the whole seed is skipped and the API serves. An empty catalogue is recoverable, an API that
-        // answers nothing is not. The guard in the seeder is untouched, so no admin is ever created with a known
-        // password, and nothing is written on this path, not even the tenant row.
-        var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
-        var passwordMissing = !environment.IsDevelopment() && string.IsNullOrWhiteSpace(config["Seed:AdminPassword"]);
-        if (passwordMissing && !await db.Languages.AnyAsync(ct))
-        {
-            logger.LogWarning(
-                "Seeding was skipped: Seed:AdminPassword is not set and a fresh database needs it to create the admin account. Nothing was seeded. Set Seed:AdminPassword and restart; the API is serving without seeded data until then.");
-            return;
-        }
-
-        if (seedEnabled)
-        {
-            await SeedData.SeedAsync(scope.ServiceProvider, config, logger, ct);
-        }
-        else
-        {
-            logger.LogInformation("Seeding is disabled for this environment");
-        }
-
-        // The four demo workspaces have a switch of their own. It defaults to on, so a production start creates them
-        // alongside the owner's workspace without anybody setting anything, and it can be turned off on its own when
-        // the demonstration is no longer wanted. Ordinary seeding cannot produce them, and this never touches the
-        // workspace the owner already has.
-        if (demoTenants)
-        {
-            await DemoTenantSeed.SeedAsync(services, logger, ct);
-        }
-        else
-        {
-            logger.LogInformation("Demo workspaces are disabled");
-        }
+        // The seed itself does not run here. Migrations and the reference data have to be in place before the first
+        // request; a catalogue of demo content does not, and on a small host it is heavy enough to outlast the hosting
+        // module's startup limit and take the whole site down. SeedRunner runs it once the API is serving, and a seed
+        // that fails there costs a log entry instead of a site. See Data/SeedPipeline.cs for the switches.
     }
 }

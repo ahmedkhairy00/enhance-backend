@@ -109,6 +109,8 @@ builder.Services.AddScoped<Enhance.Api.Features.Tenancy.WorkspaceFactory>();
 builder.Services.AddScoped<Enhance.Api.Infrastructure.Subscriptions.EntitlementService>();
 builder.Services.AddScoped<LanguageCatalog>();
 builder.Services.AddScoped<Enhance.Api.Features.Admin.ITenantInfo, Enhance.Api.Common.TenantInfo>();
+// The seed runs after the API is serving, never inside the startup window: see Data/SeedRunner.cs.
+builder.Services.AddHostedService<Enhance.Api.Data.SeedRunner>();
 
 // A production start with the development signing key would sign real tokens with a value that is in the
 // repository. Fail loudly instead: this is the mistake a first deploy is most likely to make.

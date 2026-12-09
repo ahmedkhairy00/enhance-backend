@@ -443,21 +443,40 @@ public static class SeedData
             await db.SaveChangesAsync(ct);
         }
 
+        // The photographs are the expensive part of a seed: every one of them runs through the image pipeline and
+        // writes six files to storage. That is also the part most likely to fail on a small host, between a folder the
+        // application cannot write to and a memory budget it cannot meet, so it can be switched off and a failure is a
+        // warning instead of a dead site. A property without a photograph still renders: the site falls back to its
+        // bundled pictures.
         var mediaPlan = new List<(Guid OwnerId, bool IsProperty, int Count)>();
         foreach (var project in new[] { projectAurora, projectMarina, projectGrove }) mediaPlan.Add((project.Id, false, 1));
         foreach (var property in properties) mediaPlan.Add((property.Id, true, 2));
 
         var index = 0;
-        foreach (var (ownerId, isProperty, count) in mediaPlan)
+        if (config.GetValue<bool?>("Seed:Media") ?? true)
         {
-            for (var i = 0; i < count; i++)
+            foreach (var (ownerId, isProperty, count) in mediaPlan)
             {
-                var photo = SeedPhoto(isProperty, index);
-                await using var stream = new MemoryStream(photo);
-                await mediaService.UploadAsync(stream, $"seed-{index}.jpg", "image/jpeg",
-                    isProperty ? ownerId : null, isProperty ? null : ownerId, i == 0, ct);
-                index++;
+                for (var i = 0; i < count; i++)
+                {
+                    try
+                    {
+                        var photo = SeedPhoto(isProperty, index);
+                        await using var stream = new MemoryStream(photo);
+                        await mediaService.UploadAsync(stream, $"seed-{index}.jpg", "image/jpeg",
+                            isProperty ? ownerId : null, isProperty ? null : ownerId, i == 0, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Seed photograph {Index} could not be stored; the record keeps no image", index);
+                    }
+                    index++;
+                }
             }
+        }
+        else
+        {
+            logger.LogInformation("Seed:Media is off, so the seeded catalogue carries no photographs");
         }
 
         logger.LogInformation("Seeded tenant {Tenant} with {Properties} properties, {Projects} projects, {Translations} translations, {Media} media",
