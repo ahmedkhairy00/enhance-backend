@@ -22,6 +22,30 @@ public sealed record PropertySummaryDto(
     string? ProjectName,
     int MediaCount);
 
+/// The admin list carries two facts the public summary deliberately does not: whether a unit is published, and the
+/// project id, so the back office can filter by project instead of matching on a name that can repeat.
+public sealed record PropertyAdminSummaryDto(
+    Guid Id,
+    string Slug,
+    string Title,
+    string? Excerpt,
+    string Type,
+    string Status,
+    decimal Price,
+    string Currency,
+    int Bedrooms,
+    int Bathrooms,
+    double AreaSqm,
+    string City,
+    string District,
+    bool IsFeatured,
+    string? CoverUrl,
+    string? CoverLqip,
+    string? ProjectName,
+    int MediaCount,
+    Guid? ProjectId,
+    bool IsPublished);
+
 public sealed record PropertyDetailDto(
     Guid Id,
     string Slug,

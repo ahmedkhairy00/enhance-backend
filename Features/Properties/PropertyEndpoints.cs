@@ -77,25 +77,7 @@ public static class PropertyEndpoints
 
             if (property is null || !property.IsPublished) return ApiResults.NotFound($"Property '{slug}' was not found.");
 
-            var media = property.Media.OrderBy(m => m.SortOrder).Select(m => MediaMapper.ToDto(m, storage)).ToList();
-            var features = property.Features.OrderBy(f => f.SortOrder).Select(f => loc.T("property", property.Id.ToString(), $"feature:{f.Id}", f.Label)).ToArray();
-
-            var dto = new PropertyDetailDto(
-                property.Id, property.Slug,
-                loc.T("property", property.Id.ToString(), "title", property.Title),
-                loc.T("property", property.Id.ToString(), "description", property.Description),
-                property.Type.ToString().ToLowerInvariant(),
-                property.Status.ToString().ToLowerInvariant(),
-                property.Price, property.Currency, property.Bedrooms, property.Bathrooms, property.AreaSqm,
-                property.ParkingSpaces, property.Floor, property.City, property.District, property.Address,
-                property.Latitude, property.Longitude, property.IsPublished, property.IsFeatured,
-                property.ProjectId,
-                property.Project is null ? null : loc.T("project", property.Project.Id.ToString(), "name", property.Project.Name),
-                property.Project?.Slug,
-                property.AgentId, property.Agent?.FullName,
-                features, media, property.CreatedAt, property.UpdatedAt);
-
-            return Results.Ok(dto);
+            return Results.Ok(BuildDetail(property, loc, storage));
         })
         .WithName("GetProperty")
         .AllowAnonymous();
@@ -112,7 +94,22 @@ public static class PropertyEndpoints
             var total = await query.CountAsync(ct);
             var items = await query.Skip(skip).Take(size).ToListAsync(ct);
             var loc = Localizer.Empty;
-            return Results.Ok(new PagedResult<PropertySummaryDto>(items.Select(p => ToSummary(p, loc, storage)).ToList(), currentPage, size, total));
+            return Results.Ok(new PagedResult<PropertyAdminSummaryDto>(items.Select(p => ToAdminSummary(p, loc, storage)).ToList(), currentPage, size, total));
+        });
+
+        // The editor reads one unit in full, including a unit that is not published yet, which the public read
+        // deliberately hides. Without this a draft could be saved once and never opened again.
+        admin.MapGet("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
+        {
+            var property = await db.Properties.AsNoTracking()
+                .Include(p => p.Media).ThenInclude(m => m.Variants)
+                .Include(p => p.Features)
+                .Include(p => p.Project)
+                .Include(p => p.Agent)
+                .FirstOrDefaultAsync(p => p.Id == id, ct);
+
+            if (property is null) return ApiResults.NotFound("Property not found.");
+            return Results.Ok(BuildDetail(property, Localizer.Empty, storage));
         });
 
         admin.MapPost("/", async (PropertyUpsertRequest request, AppDbContext db,
@@ -201,16 +198,32 @@ public static class PropertyEndpoints
                     async candidate => await db.Properties.AnyAsync(p => p.Slug == candidate && p.Id != property.Id, ct));
             }
 
+            await db.SaveChangesAsync(ct);
+
+            // Features are replaced in a round trip of their own, with the old rows deleted straight in the database.
+            // Marking the loaded rows deleted and adding the new labels through the navigation made the tracker emit
+            // an UPDATE for a row it had just deleted, so every edit that carried features failed with a concurrency
+            // error. Nothing here needs the change tracker: the parent is already saved.
             if (request.Features is not null)
             {
-                db.PropertyFeatures.RemoveRange(property.Features);
+                await db.PropertyFeatures.Where(f => f.PropertyId == property.Id).ExecuteDeleteAsync(ct);
                 property.Features.Clear();
+
                 var order = 0;
-                foreach (var label in request.Features.Where(f => !string.IsNullOrWhiteSpace(f)))
-                    property.Features.Add(new PropertyFeature { Label = label.Trim(), SortOrder = order++ });
+                var rows = request.Features
+                    .Where(f => !string.IsNullOrWhiteSpace(f))
+                    .Select(label => new PropertyFeature
+                    {
+                        PropertyId = property.Id,
+                        TenantId = property.TenantId,
+                        Label = label.Trim(),
+                        SortOrder = order++
+                    })
+                    .ToList();
+                db.PropertyFeatures.AddRange(rows);
+                await db.SaveChangesAsync(ct);
             }
 
-            await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
 
@@ -255,6 +268,51 @@ public static class PropertyEndpoints
         if (string.IsNullOrWhiteSpace(request.City)) return ApiResults.BadRequest("City is required.");
         if (string.IsNullOrWhiteSpace(request.District)) return ApiResults.BadRequest("District is required.");
         return null;
+    }
+
+    /// One place turns a stored unit into the record the public page and the editor both read, so a field added to
+    /// the form cannot reach one and miss the other.
+    private static PropertyDetailDto BuildDetail(Property property, Localizer loc, IStorageService storage)
+    {
+        var key = property.Id.ToString();
+        var media = property.Media.OrderBy(m => m.SortOrder).Select(m => MediaMapper.ToDto(m, storage)).ToList();
+        var features = property.Features.OrderBy(f => f.SortOrder)
+            .Select(f => loc.T("property", key, $"feature:{f.Id}", f.Label)).ToArray();
+
+        return new PropertyDetailDto(
+            property.Id, property.Slug,
+            loc.T("property", key, "title", property.Title),
+            loc.T("property", key, "description", property.Description),
+            property.Type.ToString().ToLowerInvariant(),
+            property.Status.ToString().ToLowerInvariant(),
+            property.Price, property.Currency, property.Bedrooms, property.Bathrooms, property.AreaSqm,
+            property.ParkingSpaces, property.Floor, property.City, property.District, property.Address,
+            property.Latitude, property.Longitude, property.IsPublished, property.IsFeatured,
+            property.ProjectId,
+            property.Project is null ? null : loc.T("project", property.Project.Id.ToString(), "name", property.Project.Name),
+            property.Project?.Slug,
+            property.AgentId, property.Agent?.FullName,
+            features, media, property.CreatedAt, property.UpdatedAt);
+    }
+
+    private static PropertyAdminSummaryDto ToAdminSummary(Property p, Localizer loc, IStorageService storage)
+    {
+        var key = p.Id.ToString();
+        var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
+        var excerpt = loc.T("property", key, "description", p.Description);
+        return new PropertyAdminSummaryDto(
+            p.Id, p.Slug,
+            loc.T("property", key, "title", p.Title),
+            string.IsNullOrWhiteSpace(excerpt) ? null : (excerpt.Length > 160 ? excerpt[..160].TrimEnd() + "..." : excerpt),
+            p.Type.ToString().ToLowerInvariant(),
+            p.Status.ToString().ToLowerInvariant(),
+            p.Price, p.Currency, p.Bedrooms, p.Bathrooms, p.AreaSqm, p.City, p.District, p.IsFeatured,
+            cover is null ? null : storage.PublicUrl(cover.StorageKey),
+            cover?.Lqip,
+            p.Project is null ? null : loc.T("project", p.Project.Id.ToString(), "name", p.Project.Name),
+            p.Media.Count,
+            p.ProjectId,
+            p.IsPublished);
     }
 
     private static PropertySummaryDto ToSummary(Property p, Localizer loc, IStorageService storage)
