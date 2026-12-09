@@ -13,9 +13,12 @@ public sealed record PageDto(Guid Id, string Slug, string Title, string? MetaDes
 
 public sealed record NavItemDto(Guid Id, string Label, string Url);
 
+/// <summary><c>Strings</c> carries the interface wording a workspace has rewritten for this language, so a
+/// label on the site can be changed from the back office instead of a release.</summary>
 public sealed record SiteContentDto(string Language, bool IsRtl, string DefaultLanguage,
     IReadOnlyList<LanguageDto> Languages, IReadOnlyDictionary<string, string> Settings,
-    IReadOnlyList<NavItemDto> Navigation, IReadOnlyList<PageDto> Pages);
+    IReadOnlyList<NavItemDto> Navigation, IReadOnlyList<PageDto> Pages,
+    IReadOnlyDictionary<string, string> Strings);
 
 public sealed record TranslationUpsert(string LanguageCode, string Namespace, string EntityKey, string Field, string Value);
 
