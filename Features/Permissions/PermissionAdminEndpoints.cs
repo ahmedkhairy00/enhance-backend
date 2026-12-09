@@ -16,12 +16,25 @@ public sealed record PermissionComponentDto(string Key, string ModuleKey, string
     bool Visible, string Source, string? InheritedFrom);
 public sealed record PermissionCountsDto(int On, int Total, int? Set, int? Overrides);
 public sealed record RolePermissionsDto(string Role, IReadOnlyList<PermissionComponentDto> Components, PermissionCountsDto Counts);
-public sealed record UserPermissionsDto(PermissionUserDto User, string? Role, IReadOnlyList<PermissionComponentDto> Components, PermissionCountsDto Counts);
+/// <summary>
+/// <c>Role</c> is the role that decides this person's permissions, kept as a single value for the line the screen
+/// already shows. <c>Roles</c> is every role the person actually holds, in the same order the resolver applies
+/// them, so the summary and the per-row "inherited from" tags can never name different things: the first entry
+/// is the one that won.
+/// </summary>
+public sealed record UserPermissionsDto(PermissionUserDto User, string? Role, IReadOnlyList<string> Roles,
+    IReadOnlyList<PermissionComponentDto> Components, PermissionCountsDto Counts);
 public sealed record PermissionUserDto(Guid Id, string FullName, string Email, IReadOnlyList<string> Roles);
 public sealed record PermissionRowDto(Guid Id, string ComponentKey, string? RoleName, Guid? UserId, bool IsVisible,
     DateTimeOffset UpdatedAt, Guid? UpdatedByUserId);
 public sealed record SwitchRequest(bool IsVisible);
 public sealed record ModuleSwitchResult(int Changed, PermissionCountsDto Counts);
+
+/// <summary>
+/// One component switched, with the counts as they now stand. The counts come from the same rows a read would
+/// return, so a screen that updates its header from this answer cannot be left showing the old total.
+/// </summary>
+public sealed record PermissionWriteDto(PermissionRowDto Row, PermissionCountsDto Counts);
 
 /// <summary>
 /// The privilege screen's API. One component is switched for a role or for a person, and the same table answers
@@ -100,8 +113,11 @@ public static class PermissionAdminEndpoints
             }).ToList();
 
             var counts = new PermissionCountsDto(components.Count(c => c.Visible), components.Count, null, userRows.Count);
-            var userDto = new PermissionUserDto(user.Id, user.FullName, user.Email ?? string.Empty, roles);
-            return Results.Ok(new UserPermissionsDto(userDto, winningRole, components, counts));
+            // One order everywhere in this payload: the role that won comes first, in both the top level list and
+            // the person's own record, so the summary line and the per-row tags cannot contradict each other.
+            var ordered = OrderedRoles(roles);
+            var userDto = new PermissionUserDto(user.Id, user.FullName, user.Email ?? string.Empty, ordered);
+            return Results.Ok(new UserPermissionsDto(userDto, winningRole, ordered, components, counts));
         })
         .WithName("GetUserPermissions");
 
@@ -115,7 +131,7 @@ public static class PermissionAdminEndpoints
 
             var row = await UpsertAsync(db, ComponentRegistry.Canonical(componentKey), roleName, null, request.IsVisible, Actor(principal), ct);
             await db.SaveChangesAsync(ct);
-            return Results.Ok(ToRow(row));
+            return Results.Ok(new PermissionWriteDto(ToRow(row), await CountsForRoleAsync(db, roleName, ct)));
         })
         .WithName("SetRoleComponent");
 
@@ -127,7 +143,7 @@ public static class PermissionAdminEndpoints
 
             var row = await UpsertAsync(db, ComponentRegistry.Canonical(componentKey), null, userId, request.IsVisible, Actor(principal), ct);
             await db.SaveChangesAsync(ct);
-            return Results.Ok(ToRow(row));
+            return Results.Ok(new PermissionWriteDto(ToRow(row), await CountsForUserAsync(db, userId, ct)));
         })
         .WithName("SetUserComponent");
 
@@ -340,6 +356,16 @@ public static class PermissionAdminEndpoints
     private static string? WinningRole(IReadOnlyList<string> roles) =>
         RuleSet.Roles.FirstOrDefault(r => roles.Contains(r, StringComparer.OrdinalIgnoreCase))
         ?? roles.FirstOrDefault();
+
+    /// <summary>
+    /// Every role the person holds, in the order the resolver applies them, so the first entry is the role that
+    /// won. A role outside the known list keeps its place after the known ones, so nothing is dropped.
+    /// </summary>
+    private static IReadOnlyList<string> OrderedRoles(IReadOnlyList<string> roles) =>
+        roles
+            .OrderBy(r => Array.FindIndex(RuleSet.Roles, known => string.Equals(known, r, StringComparison.OrdinalIgnoreCase)) is var i && i >= 0 ? i : int.MaxValue)
+            .ThenBy(r => r, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private static async Task<List<CatalogueRoleDto>> RoleCountsAsync(AppDbContext db, CancellationToken ct)
     {
