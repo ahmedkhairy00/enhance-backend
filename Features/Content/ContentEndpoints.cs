@@ -358,8 +358,42 @@ public static class ContentEndpoints
                         loc.T("sectionItem", i.Id.ToString(), "body", i.Body),
                         loc.T("sectionItem", i.Id.ToString(), "label", i.Label),
                         loc.T("sectionItem", i.Id.ToString(), "value", i.Value),
-                        i.Icon, i.ImageUrl, i.Url)).ToList(), s.DataJson);
+                        i.Icon, i.ImageUrl, i.Url)).ToList(), LocalizeSettings(loc, key, s.DataJson));
             }).ToList());
+    }
+
+    /// <summary>
+    /// The landing hero keeps its second button inside the section's settings rather than in a column of its own, and
+    /// the seeder writes a translation row for it under the same key as every other section field. Returning the
+    /// settings untouched left that button reading English in all four other languages while the row sat in the
+    /// database unused, so every string member is looked up by its own name and left alone when there is no row.
+    /// A settings blob that will not parse is returned as it is: a section that cannot be read is worse than one
+    /// button in the wrong language.
+    /// </summary>
+    private static string? LocalizeSettings(Localizer loc, string sectionKey, string? dataJson)
+    {
+        if (string.IsNullOrWhiteSpace(dataJson) || loc.Language == loc.DefaultLanguage) return dataJson;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(dataJson) is not System.Text.Json.Nodes.JsonObject settings)
+                return dataJson;
+
+            var changed = false;
+            foreach (var (name, node) in settings.ToList())
+            {
+                if (node is not System.Text.Json.Nodes.JsonValue value || !value.TryGetValue<string>(out var text)
+                    || string.IsNullOrWhiteSpace(text)) continue;
+                var translated = loc.T("section", sectionKey, name, text);
+                if (string.Equals(translated, text, StringComparison.Ordinal)) continue;
+                settings[name] = translated;
+                changed = true;
+            }
+            return changed ? settings.ToJsonString() : dataJson;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return dataJson;
+        }
     }
 }
 
