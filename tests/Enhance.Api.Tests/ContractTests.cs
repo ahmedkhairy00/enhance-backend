@@ -1,0 +1,422 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace Enhance.Api.Tests;
+
+/// <summary>
+/// Contracts, held to the same standard as the rest of the suite: who may create, read, edit, print and export, per
+/// role; the object rule inside one workspace; the workspace boundary; a reference number that is unique where it has
+/// to be; the recycle bin; and the promise that a printed copy never changes after the fact.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class ContractTests
+{
+    private readonly ApiFactory _factory;
+
+    public ContractTests(ApiFactory factory) => _factory = factory;
+
+    private const string EnglishBody =
+        "This sale contract is made on {{issueDate}} between {{sellerName}} and {{buyerName}}.\n" +
+        "Unit: {{unitTitle}}, {{unitArea}} square metres in {{unitDistrict}}, {{unitCity}}.\n" +
+        "Contract number {{reference}}.\n" +
+        "Total amount: {{totalAmount}} {{currency}}.\n" +
+        "Deposit: {{depositAmount}} {{currency}}.\n" +
+        "Payment terms: {{paymentTerms}}.";
+
+    private const string ArabicBody =
+        "عقد بيع محرر بتاريخ {{issueDate}} بين {{sellerName}} و {{buyerName}}.\n" +
+        "الوحدة: {{unitTitle}}، مساحة {{unitArea}} متر مربع في {{unitDistrict}}، {{unitCity}}.\n" +
+        "رقم العقد {{reference}}.\n" +
+        "المبلغ الإجمالي: {{totalAmount}} {{currency}}.\n" +
+        "المقدم: {{depositAmount}} {{currency}}.\n" +
+        "شروط السداد: {{paymentTerms}}.";
+
+    private static object Payload(Guid propertyId, string? reference = null, decimal total = 2_500_000m,
+        string buyer = "Sara Hassan") => new
+    {
+        propertyId,
+        type = "sale",
+        status = "draft",
+        referenceNumber = reference,
+        leadId = (Guid?)null,
+        sellerName = "Enhance for Real Estate",
+        sellerIdentifier = "CR 12345",
+        sellerAddress = "12 Nile Street, Giza",
+        sellerRepresentative = "Ahmed Khairy",
+        buyerName = buyer,
+        buyerIdentifier = "29001011201234",
+        buyerAddress = "6 El Nasr Road, Cairo",
+        buyerPhone = "+201000000000",
+        totalAmount = total,
+        currency = "EGP",
+        depositAmount = 250_000m,
+        installmentCount = 24,
+        installmentAmount = 93_750m,
+        paymentTerms = "10% on signing, the balance in 24 quarterly instalments",
+        issueDate = "2026-01-17",
+        startDate = "2026-02-01",
+        endDate = (string?)null,
+        ownerId = (Guid?)null
+    };
+
+    /// <summary>Both languages written the way a workspace writes them: its own words, our placeholders.</summary>
+    private async Task EnsureTemplateAsync(Api api)
+    {
+        var en = await api.PutAsync("/api/admin/contracts/template", new { languageCode = "en", body = EnglishBody }, _factory.OperatorToken);
+        Assert.True(en.IsSuccessStatusCode, await en.TextAsync());
+        var ar = await api.PutAsync("/api/admin/contracts/template", new { languageCode = "ar", body = ArabicBody }, _factory.OperatorToken);
+        Assert.True(ar.IsSuccessStatusCode, await ar.TextAsync());
+    }
+
+    private async Task<Guid> CreateAsync(Api api, string token, object? payload = null)
+    {
+        var resources = await _factory.ResourcesAsync();
+        var response = await api.PostAsync("/api/admin/contracts", payload ?? Payload(resources.AlphaPropertyId), token);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.TextAsync());
+        return (await response.BodyAsync()).GetProperty("id").GetGuid();
+    }
+
+    /// <summary>A second salesperson in the same workspace, so "somebody else's contract" is a real row.</summary>
+    private async Task<(Guid Id, string Token)> ColleagueAsync(Api api)
+    {
+        var email = $"broker-{Guid.NewGuid():N}@alpha.local";
+        var created = await api.PostAsync("/api/admin/users",
+            new { email, fullName = "Broker Two", password = ApiFactory.MemberPassword, role = "Sales" }, _factory.OperatorToken);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+        var login = await api.PostAsync("/api/auth/login", new { email, password = ApiFactory.MemberPassword });
+        var token = (await login.BodyAsync()).GetProperty("token").GetString()!;
+        return (id, token);
+    }
+
+    private static void AssertRefused(HttpResponseMessage response, string what) =>
+        Assert.True(response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound,
+            $"{what} answered {(int)response.StatusCode}; a colleague must not reach it");
+
+    // ---------------------------------------------------------------- the role matrix
+
+    [Fact]
+    public async Task A_salesperson_creates_and_works_their_own_contract_end_to_end()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+
+        var id = await CreateAsync(api, _factory.SalesToken);
+
+        var read = await api.GetAsync($"/api/admin/contracts/{id}", _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var detail = await read.BodyAsync();
+        Assert.Equal("sara hassan", detail.GetProperty("buyerName").GetString()!.ToLowerInvariant());
+        Assert.Equal("sale", detail.GetProperty("type").GetString());
+        Assert.Equal("draft", detail.GetProperty("status").GetString());
+        Assert.True(detail.GetProperty("canEdit").GetBoolean());
+        Assert.False(detail.GetProperty("canAssign").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(detail.GetProperty("referenceNumber").GetString()));
+
+        var edited = await api.PutAsync($"/api/admin/contracts/{id}", Payload(detail.GetProperty("propertyId").GetGuid(), total: 2_700_000m), _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+        Assert.Equal(2, (await edited.BodyAsync()).GetProperty("version").GetInt32());
+
+        var printed = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, printed.StatusCode);
+        var document = await printed.BodyAsync();
+        Assert.Contains("2,700,000", document.GetProperty("body").GetString());
+        Assert.Equal("ltr", document.GetProperty("direction").GetString());
+
+        var pdf = await api.GetAsync($"/api/admin/contracts/{id}/pdf?lang=en", _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+        Assert.Equal("application/pdf", pdf.Content.Headers.ContentType?.MediaType);
+        var bytes = await pdf.Content.ReadAsByteArrayAsync();
+        Assert.True(bytes.Length > 1000, $"a contract PDF should carry a page, got {bytes.Length} bytes");
+        Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
+
+        var status = await api.PatchAsync($"/api/admin/contracts/{id}/status", new { status = "issued" }, _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        Assert.Equal("issued", (await status.BodyAsync()).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task A_salesperson_cannot_open_change_print_or_delete_a_colleagues_contract()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var (_, colleagueToken) = await ColleagueAsync(api);
+        var theirs = await CreateAsync(api, colleagueToken);
+
+        AssertRefused(await api.GetAsync($"/api/admin/contracts/{theirs}", _factory.SalesToken), "read");
+        AssertRefused(await api.PutAsync($"/api/admin/contracts/{theirs}",
+            Payload((await _factory.ResourcesAsync()).AlphaPropertyId), _factory.SalesToken), "edit");
+        AssertRefused(await api.DeleteAsync($"/api/admin/contracts/{theirs}", _factory.SalesToken), "delete");
+        AssertRefused(await api.PostAsync($"/api/admin/contracts/{theirs}/documents", new { language = "en" }, _factory.SalesToken), "print");
+        AssertRefused(await api.GetAsync($"/api/admin/contracts/{theirs}/pdf?lang=en", _factory.SalesToken), "export");
+
+        // The list is theirs alone: the colleague's row is not in it.
+        var mine = await api.GetAsync("/api/admin/contracts", _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        var ids = (await mine.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.DoesNotContain(theirs, ids);
+    }
+
+    [Fact]
+    public async Task A_manager_reads_a_team_contract_and_hands_it_to_another_person()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var (colleagueId, colleagueToken) = await ColleagueAsync(api);
+        var theirs = await CreateAsync(api, colleagueToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await api.GetAsync($"/api/admin/contracts/{theirs}", _factory.ManagerToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await api.GetAsync($"/api/admin/contracts/{theirs}/pdf?lang=en", _factory.ManagerToken)).StatusCode);
+
+        var me = (await (await api.GetAsync("/api/auth/me", _factory.SalesToken)).BodyAsync()).GetProperty("id").GetGuid();
+        var moved = await api.PutAsync($"/api/admin/contracts/{theirs}/owner", new { ownerId = me }, _factory.ManagerToken);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+
+        // Now it is the salesperson's, and the colleague it was taken from can no longer open it.
+        Assert.Equal(HttpStatusCode.OK, (await api.GetAsync($"/api/admin/contracts/{theirs}", _factory.SalesToken)).StatusCode);
+        AssertRefused(await api.GetAsync($"/api/admin/contracts/{theirs}", colleagueToken), "read after reassignment");
+
+        // Handing a contract out is a manager's move, not a salesperson's.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PutAsync($"/api/admin/contracts/{theirs}/owner", new { ownerId = colleagueId }, _factory.SalesToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_admin_sees_every_contract_in_the_workspace()
+    {
+        using var api = new Api(_factory);
+        var (_, colleagueToken) = await ColleagueAsync(api);
+        var theirs = await CreateAsync(api, colleagueToken);
+
+        var list = await api.GetAsync("/api/admin/contracts", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var ids = (await list.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(theirs, ids);
+    }
+
+    [Fact]
+    public async Task An_editor_writes_the_site_not_a_contract()
+    {
+        using var api = new Api(_factory);
+        var resources = await _factory.ResourcesAsync();
+        var response = await api.PostAsync("/api/admin/contracts", Payload(resources.AlphaPropertyId), _factory.EditorToken);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        // The contract body is an admin decision too.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PutAsync("/api/admin/contracts/template", new { languageCode = "en", body = "x" }, _factory.EditorToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PutAsync("/api/admin/contracts/template", new { languageCode = "en", body = "x" }, _factory.SalesToken)).StatusCode);
+    }
+
+    // ---------------------------------------------------------------- the workspace boundary
+
+    [Fact]
+    public async Task A_contract_belongs_to_one_workspace()
+    {
+        using var api = new Api(_factory);
+        var mine = await CreateAsync(api, _factory.OperatorToken);
+
+        // Another workspace's admin, holding a real id, is told the row does not exist rather than that it is forbidden.
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/admin/contracts/{mine}", _factory.BetaAdminToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/admin/contracts/{mine}/pdf?lang=en", _factory.BetaAdminToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.DeleteAsync($"/api/admin/contracts/{mine}", _factory.BetaAdminToken)).StatusCode);
+
+        // And a unit from the other workspace cannot be the subject of their contract.
+        var resources = await _factory.ResourcesAsync();
+        var crossed = await api.PostAsync("/api/admin/contracts", Payload(resources.AlphaPropertyId), _factory.BetaAdminToken);
+        Assert.Equal(HttpStatusCode.BadRequest, crossed.StatusCode);
+        Assert.Contains("propertyId", await crossed.TextAsync());
+    }
+
+    // ---------------------------------------------------------------- the reference number
+
+    [Fact]
+    public async Task A_reference_number_is_unique_inside_the_workspace_and_free_outside_it()
+    {
+        using var api = new Api(_factory);
+        var resources = await _factory.ResourcesAsync();
+        var reference = $"REF-{Guid.NewGuid():N}"[..16].ToUpperInvariant();
+
+        var first = await api.PostAsync("/api/admin/contracts", Payload(resources.AlphaPropertyId, reference), _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(reference, (await first.BodyAsync()).GetProperty("referenceNumber").GetString());
+
+        var duplicate = await api.PostAsync("/api/admin/contracts", Payload(resources.AlphaPropertyId, reference), _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        // The same number in another workspace is a different contract entirely.
+        var other = await api.PostAsync("/api/admin/contracts", Payload(resources.BetaPropertyId, reference), _factory.BetaAdminToken);
+        Assert.Equal(HttpStatusCode.Created, other.StatusCode);
+
+        // Generated numbers are sequential per workspace and year, and never repeat.
+        var generated = await CreateAsync(api, _factory.OperatorToken);
+        var number = (await (await api.GetAsync($"/api/admin/contracts/{generated}", _factory.OperatorToken)).BodyAsync())
+            .GetProperty("referenceNumber").GetString()!;
+        Assert.StartsWith($"CN-{DateTime.UtcNow.Year}-", number);
+    }
+
+    // ---------------------------------------------------------------- the recycle bin
+
+    [Fact]
+    public async Task A_deleted_contract_waits_in_the_recycle_bin_and_comes_back()
+    {
+        using var api = new Api(_factory);
+        var id = await CreateAsync(api, _factory.OperatorToken);
+        var reference = (await (await api.GetAsync($"/api/admin/contracts/{id}", _factory.OperatorToken)).BodyAsync())
+            .GetProperty("referenceNumber").GetString()!;
+
+        Assert.Equal(HttpStatusCode.OK, (await api.DeleteAsync($"/api/admin/contracts/{id}?reason=wrong%20unit", _factory.OperatorToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync($"/api/admin/contracts/{id}", _factory.OperatorToken)).StatusCode);
+
+        var bin = await api.GetAsync("/api/admin/deleted", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, bin.StatusCode);
+        var entry = (await bin.BodyAsync()).EnumerateArray()
+            .FirstOrDefault(row => row.GetProperty("kind").GetString() == "contract" && row.GetProperty("id").GetGuid() == id);
+        Assert.Equal(JsonValueKind.Object, entry.ValueKind);
+        Assert.Equal(reference, entry.GetProperty("reference").GetString());
+
+        var restored = await api.PostAsync($"/api/admin/deleted/contract/{id}/restore", new { }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        var back = await api.GetAsync($"/api/admin/contracts/{id}", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.Equal(reference, (await back.BodyAsync()).GetProperty("referenceNumber").GetString());
+    }
+
+    // ---------------------------------------------------------------- the wording and the paper
+
+    [Fact]
+    public async Task A_printed_contract_does_not_change_when_the_template_or_the_record_changes()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var resources = await _factory.ResourcesAsync();
+        var id = await CreateAsync(api, _factory.OperatorToken);
+
+        var first = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var firstDocument = await first.BodyAsync();
+        var documentId = firstDocument.GetProperty("id").GetGuid();
+        var body = firstDocument.GetProperty("body").GetString()!;
+        Assert.Contains("Enhance for Real Estate", body);
+        Assert.DoesNotContain("{{", body);
+
+        // The workspace rewrites its wording afterwards. The copy that was already printed keeps its text.
+        var rewritten = await api.PutAsync("/api/admin/contracts/template",
+            new { languageCode = "en", body = "REWRITTEN BODY for {{reference}}" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, rewritten.StatusCode);
+
+        var again = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.OperatorToken);
+        var againDocument = await again.BodyAsync();
+        Assert.Equal(documentId, againDocument.GetProperty("id").GetGuid());
+        Assert.Equal(body, againDocument.GetProperty("body").GetString());
+
+        // Changing the record starts a new version, and that is a new document. The old one still reads as it did.
+        await EnsureTemplateAsync(api);
+        await api.PutAsync($"/api/admin/contracts/{id}", Payload(resources.AlphaPropertyId, total: 3_100_000m), _factory.OperatorToken);
+        var third = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.OperatorToken);
+        var thirdDocument = await third.BodyAsync();
+        Assert.NotEqual(documentId, thirdDocument.GetProperty("id").GetGuid());
+        Assert.Contains("3,100,000", thirdDocument.GetProperty("body").GetString());
+        Assert.Equal(2, thirdDocument.GetProperty("contractVersion").GetInt32());
+
+        var archived = await api.GetAsync($"/api/admin/contracts/documents/{documentId}", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, archived.StatusCode);
+        Assert.Equal(body, (await archived.BodyAsync()).GetProperty("body").GetString());
+
+        var archivedPdf = await api.GetAsync($"/api/admin/contracts/documents/{documentId}/pdf", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, archivedPdf.StatusCode);
+
+        await EnsureTemplateAsync(api);
+    }
+
+    [Fact]
+    public async Task The_contract_body_is_the_workspaces_own_and_an_unknown_token_is_refused()
+    {
+        using var api = new Api(_factory);
+
+        var empty = await api.GetAsync("/api/admin/contracts/placeholders", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+        var catalogue = await empty.BodyAsync();
+        var keys = catalogue.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("key").GetString()).ToList();
+        Assert.Contains("reference", keys);
+        Assert.Contains("buyerName", keys);
+        Assert.Contains("totalAmount", keys);
+
+        var refused = await api.PutAsync("/api/admin/contracts/template",
+            new { languageCode = "en", body = "Signed by {{buyerName}} on {{notAPlaceholder}}." }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("notAPlaceholder", await refused.TextAsync());
+
+        // A workspace with no body yet cannot print, and says why instead of producing a blank page.
+        var fresh = await api.GetAsync("/api/admin/contracts/template?lang=fr", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        Assert.Equal(string.Empty, (await fresh.BodyAsync()).GetProperty("body").GetString());
+
+        var id = await CreateAsync(api, _factory.OperatorToken);
+        var noBody = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "fr" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.Conflict, noBody.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_arabic_contract_is_right_to_left_on_the_page_and_in_the_pdf()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var resources = await _factory.ResourcesAsync();
+        var id = await CreateAsync(api, _factory.OperatorToken, Payload(resources.AlphaPropertyId, buyer: "سارة حسن"));
+
+        var document = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "ar" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+        var body = await document.BodyAsync();
+        Assert.Equal("rtl", body.GetProperty("direction").GetString());
+        Assert.Contains("عقد بيع", body.GetProperty("title").GetString());
+        Assert.Contains("سارة حسن", body.GetProperty("body").GetString());
+        Assert.DoesNotContain("{{", body.GetProperty("body").GetString());
+
+        var pdf = await api.GetAsync($"/api/admin/contracts/{id}/pdf?lang=ar", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+        var bytes = await pdf.Content.ReadAsByteArrayAsync();
+        Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
+        Assert.Contains("ar", pdf.Content.Headers.ContentDisposition?.FileName ?? string.Empty);
+    }
+
+    // ---------------------------------------------------------------- the permission component
+
+    [Fact]
+    public async Task Switching_the_contracts_component_off_is_a_refusal_from_the_api()
+    {
+        using var api = new Api(_factory);
+        var id = await CreateAsync(api, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/admin/contracts", _factory.ManagerToken)).StatusCode);
+
+        var off = await api.PutAsync("/api/admin/permissions/role/Manager/admin.contracts", new { isVisible = false }, _factory.OperatorToken);
+        Assert.True(off.IsSuccessStatusCode, await off.TextAsync());
+        try
+        {
+            var refused = await api.GetAsync("/api/admin/contracts", _factory.ManagerToken);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Contains("admin.contracts", await refused.TextAsync());
+            Assert.Equal(HttpStatusCode.Forbidden, (await api.GetAsync($"/api/admin/contracts/{id}", _factory.ManagerToken)).StatusCode);
+        }
+        finally
+        {
+            await api.DeleteAsync("/api/admin/permissions/role/Manager/admin.contracts", _factory.OperatorToken);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/admin/contracts", _factory.ManagerToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_contract_component_is_in_the_catalogue_an_admin_switches()
+    {
+        using var api = new Api(_factory);
+        var catalogue = await api.GetAsync("/api/admin/permissions/catalogue", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, catalogue.StatusCode);
+        var text = await catalogue.TextAsync();
+        Assert.Contains("admin.contracts", text);
+        Assert.Contains("Contracts", text);
+    }
+}

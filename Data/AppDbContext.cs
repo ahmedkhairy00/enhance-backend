@@ -27,6 +27,9 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<MediaVariant> MediaVariants => Set<MediaVariant>();
     public DbSet<Lead> Leads => Set<Lead>();
     public DbSet<Viewing> Viewings => Set<Viewing>();
+    public DbSet<Contract> Contracts => Set<Contract>();
+    public DbSet<ContractTemplate> ContractTemplates => Set<ContractTemplate>();
+    public DbSet<ContractDocument> ContractDocuments => Set<ContractDocument>();
     public DbSet<EmailCampaign> EmailCampaigns => Set<EmailCampaign>();
     public DbSet<EmailRecipient> EmailRecipients => Set<EmailRecipient>();
     public DbSet<EmailSuppression> EmailSuppressions => Set<EmailSuppression>();
@@ -182,6 +185,58 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasOne(x => x.Property).WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<Contract>(e =>
+        {
+            e.Property(x => x.ReferenceNumber).HasMaxLength(40).IsRequired();
+            // Unique inside the workspace and only among live rows: a deleted contract still holds its number in
+            // the table, so the index is filtered, and the API refuses to reuse a number a deleted row used.
+            e.HasIndex(x => new { x.TenantId, x.ReferenceNumber }).IsUnique().HasFilter("DeletedAt IS NULL");
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Currency).HasMaxLength(8);
+            e.Property(x => x.TotalAmount).HasPrecision(18, 2);
+            e.Property(x => x.DepositAmount).HasPrecision(18, 2);
+            e.Property(x => x.InstallmentAmount).HasPrecision(18, 2);
+            e.Property(x => x.SellerName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.SellerIdentifier).HasMaxLength(120);
+            e.Property(x => x.SellerAddress).HasMaxLength(300);
+            e.Property(x => x.SellerRepresentative).HasMaxLength(200);
+            e.Property(x => x.BuyerName).HasMaxLength(200).IsRequired();
+            e.Property(x => x.BuyerIdentifier).HasMaxLength(120);
+            e.Property(x => x.BuyerAddress).HasMaxLength(300);
+            e.Property(x => x.BuyerPhone).HasMaxLength(40);
+            e.Property(x => x.PaymentTerms).HasMaxLength(2000);
+            e.Property(x => x.DeletedReason).HasMaxLength(300);
+            e.HasIndex(x => new { x.TenantId, x.Status });
+            e.HasIndex(x => new { x.OwnerId, x.Status });
+            e.HasIndex(x => x.IssueDate);
+            e.HasOne(x => x.Property).WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(x => x.Documents).WithOne(d => d.Contract).HasForeignKey(d => d.ContractId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<ContractTemplate>(e =>
+        {
+            e.Property(x => x.LanguageCode).HasMaxLength(8).IsRequired();
+            e.Property(x => x.Body).HasMaxLength(40000);
+            // One body per language per workspace: the row a print reads is the row the admin last saved.
+            e.HasIndex(x => new { x.TenantId, x.LanguageCode }).IsUnique();
+        });
+
+        b.Entity<ContractDocument>(e =>
+        {
+            e.Property(x => x.LanguageCode).HasMaxLength(8).IsRequired();
+            e.Property(x => x.Direction).HasMaxLength(3).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(240);
+            e.Property(x => x.Body).HasMaxLength(40000);
+            // One frozen render per contract, language and version. This is what makes a reprint return the paper
+            // somebody already holds instead of a fresh render of a template that has since changed.
+            e.HasIndex(x => new { x.TenantId, x.ContractId, x.LanguageCode, x.ContractVersion }).IsUnique();
+            e.HasIndex(x => x.ContractId);
         });
 
         b.Entity<EmailCampaign>(e =>
@@ -345,6 +400,9 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<ComponentPermission>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<UploadSession>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Viewing>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Contract>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<ContractTemplate>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<ContractDocument>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
 
         // SQLite has no native DateTimeOffset ordering; store it as a sortable binary value in development.
         if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)

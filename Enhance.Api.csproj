@@ -19,12 +19,18 @@
     <!-- The demo catalogue seeds real photographs through the same media pipeline as an upload, so a fresh
          workspace shows a furnished landing page instead of synthetic gradients. -->
     <EmbeddedResource Include="Assets/seed/*.jpg" />
+    <!-- The contract PDF draws Arabic with the same typeface the site uses. It ships inside the assembly so a host
+         with no fonts installed still shapes Arabic correctly. IBM Plex Sans Arabic, SIL Open Font License 1.1. -->
+    <EmbeddedResource Include="Assets/fonts/*.ttf" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="AWSSDK.S3" Version="4.1.4" />
     <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
     <PackageReference Include="MailKit" Version="5.0.0" />
+    <!-- Server-side PDF for the contract paper. Community licence: free for a company under a million dollars of
+         revenue, and the setting lives in one place (Infrastructure/Pdf/ContractPdfWriter.cs). -->
+    <PackageReference Include="QuestPDF" Version="2026.9.2" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.15" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">

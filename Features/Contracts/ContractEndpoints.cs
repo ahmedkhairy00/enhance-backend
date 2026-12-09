@@ -1,0 +1,654 @@
+using System.Security.Claims;
+using Enhance.Api.Common;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Enhance.Api.Domain.Validation;
+using Enhance.Api.Features.Permissions;
+using Enhance.Api.Infrastructure.Pdf;
+using Microsoft.EntityFrameworkCore;
+
+namespace Enhance.Api.Features.Contracts;
+
+/// <summary>
+/// Contracts: the record, the workspace's own wording, the frozen render and the paper that comes out of it.
+///
+/// Three rules hold across every route here, and each one is enforced on the server rather than by hiding a button:
+/// the workspace boundary (the global query filter), the permission component <c>admin.contracts</c> (the endpoint
+/// filter on the group), and the object rule below, which is the same one an enquiry and a viewing already follow.
+/// </summary>
+public static class ContractEndpoints
+{
+    /// <summary>Draft moves forward to Issued and Signed, and anything not signed can be cancelled.</summary>
+    private static readonly Dictionary<ContractStatus, ContractStatus[]> AllowedTransitions = new()
+    {
+        [ContractStatus.Draft] = [ContractStatus.Issued, ContractStatus.Cancelled],
+        [ContractStatus.Issued] = [ContractStatus.Signed, ContractStatus.Cancelled],
+        [ContractStatus.Signed] = [ContractStatus.Cancelled],
+        [ContractStatus.Cancelled] = []
+    };
+
+    private const int ReferenceMax = 40;
+
+    /// <summary>A reference a person types: letters, digits, dash, slash and underscore. Generated ones look like CN-2026-0001.</summary>
+    private const string ReferencePattern = @"^[A-Za-z0-9][A-Za-z0-9\-_/ ]{2,39}$";
+
+    public static IEndpointRouteBuilder MapContractEndpoints(this IEndpointRouteBuilder app)
+    {
+        var contracts = app.MapGroup("/admin/contracts")
+            .WithTags("Admin: Contracts")
+            .RequireAuthorization("Staff")
+            .AddEndpointFilter(ComponentGuard.Require(ComponentRegistry.AdminContracts));
+
+        // ---------------------------------------------------------------- the record
+
+        contracts.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct,
+            string? status = null, string? type = null, string? q = null, bool? mine = null) =>
+        {
+            var query = db.Contracts.AsNoTracking()
+                .Include(c => c.Property).ThenInclude(p => p!.Project)
+                .Include(c => c.Owner)
+                .Include(c => c.CreatedBy)
+                .Include(c => c.Documents)
+                .AsQueryable();
+
+            if (!IsManager(principal) || mine == true)
+            {
+                if (!TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
+                query = query.Where(c => c.OwnerId == me);
+            }
+
+            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ContractStatus>(status, true, out var wanted))
+                query = query.Where(c => c.Status == wanted);
+            if (!string.IsNullOrWhiteSpace(type) && Enum.TryParse<ContractType>(type, true, out var kind))
+                query = query.Where(c => c.Type == kind);
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var term = q.Trim();
+                query = query.Where(c => c.ReferenceNumber.Contains(term)
+                                         || c.BuyerName.Contains(term)
+                                         || (c.Property != null && c.Property.Title.Contains(term)));
+            }
+
+            var rows = await query.OrderByDescending(c => c.UpdatedAt).Take(500).ToListAsync(ct);
+            return Results.Ok(rows.Select(ToSummary).ToList());
+        })
+        .WithName("ListContracts");
+
+        contracts.MapPost("/", async (ContractUpsertRequest request, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
+        {
+            // A contract is written by the person who sells it or by the person who runs the desk. An editor writes
+            // the site, not the paper a customer signs.
+            if (!MayWrite(principal))
+                return ApiResults.Forbidden("Only an admin, a manager or a salesperson can write a contract.");
+
+            var errors = Validate(request);
+            if (errors.Any) return errors.Problem();
+
+            var property = await db.Properties.AsNoTracking().Include(p => p.Project)
+                .FirstOrDefaultAsync(p => p.Id == request.PropertyId, ct);
+            if (property is null)
+                return new FieldErrors().Custom("propertyId", true, "propertyId must be a unit in this workspace.").Problem();
+
+            if (request.LeadId is { } leadId && !await db.Leads.AsNoTracking().AnyAsync(l => l.Id == leadId, ct))
+                return new FieldErrors().Custom("leadId", true, "leadId must be an enquiry in this workspace.").Problem();
+
+            TryGetUserId(principal, out var me);
+
+            var ownerId = request.OwnerId;
+            if (ownerId is { } wanted)
+            {
+                // Handing a contract to somebody else is the manager's move, the same rule the viewing board uses.
+                if (!IsManager(principal) && wanted != me)
+                    return ApiResults.Forbidden("Only an admin or a manager can give a contract to another person.");
+                if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == wanted && u.IsActive, ct))
+                    return new FieldErrors().Custom("ownerId", true, "ownerId must be an active person in this workspace.").Problem();
+            }
+            else if (!IsManager(principal))
+            {
+                ownerId = me;
+            }
+
+            var reference = request.ReferenceNumber?.Trim();
+            if (!string.IsNullOrWhiteSpace(reference))
+            {
+                if (await ReferenceTakenAsync(db, reference, null, ct))
+                    return ApiResults.Conflict($"The reference {reference} is already used in this workspace. Every contract keeps its own number, including a deleted one.");
+            }
+
+            Contract? contract = null;
+            // A generated reference is unique by arithmetic, but two people can save at the same instant. The database
+            // index is the real guard; this retries with the next number instead of answering a 500.
+            for (var attempt = 0; attempt < 5 && contract is null; attempt++)
+            {
+                contract = Build(request, property, ownerId, me,
+                    string.IsNullOrWhiteSpace(reference) ? await NextReferenceAsync(db, ct) : reference);
+                db.Contracts.Add(contract);
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException) when (string.IsNullOrWhiteSpace(reference) && attempt < 4)
+                {
+                    db.Entry(contract).State = EntityState.Detached;
+                    contract = null;
+                }
+            }
+            if (contract is null) return ApiResults.Conflict("Another contract took that number at the same moment. Try again.");
+
+            contract = await LoadAsync(db, contract.Id, ct);
+            return Results.Created($"/api/admin/contracts/{contract!.Id}", ToDetail(contract, principal));
+        })
+        .WithName("CreateContract");
+
+        contracts.MapGet("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+            return Results.Ok(ToDetail(contract, principal));
+        })
+        .WithName("GetContract");
+
+        contracts.MapPut("/{id:guid}", async (Guid id, ContractUpsertRequest request, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+
+            var errors = Validate(request);
+            if (errors.Any) return errors.Problem();
+
+            var property = await db.Properties.AsNoTracking().Include(p => p.Project)
+                .FirstOrDefaultAsync(p => p.Id == request.PropertyId, ct);
+            if (property is null)
+                return new FieldErrors().Custom("propertyId", true, "propertyId must be a unit in this workspace.").Problem();
+
+            if (request.LeadId is { } leadId && !await db.Leads.AsNoTracking().AnyAsync(l => l.Id == leadId, ct))
+                return new FieldErrors().Custom("leadId", true, "leadId must be an enquiry in this workspace.").Problem();
+
+            var reference = request.ReferenceNumber?.Trim();
+            if (!string.IsNullOrWhiteSpace(reference) && !string.Equals(reference, contract.ReferenceNumber, StringComparison.Ordinal)
+                && await ReferenceTakenAsync(db, reference, contract.Id, ct))
+                return ApiResults.Conflict($"The reference {reference} is already used in this workspace.");
+
+            // The owner is not something an edit can move: a salesperson editing their own contract keeps it even if
+            // the form leaves the owner out, and a manager who wants to move it has the assign route for that.
+            var ownerId = contract.OwnerId;
+            if (IsManager(principal) && request.OwnerId != contract.OwnerId)
+            {
+                if (request.OwnerId is { } wanted && !await db.Users.AsNoTracking().AnyAsync(u => u.Id == wanted && u.IsActive, ct))
+                    return new FieldErrors().Custom("ownerId", true, "ownerId must be an active person in this workspace.").Problem();
+                ownerId = request.OwnerId;
+            }
+
+            var before = Fingerprint(contract);
+            Apply(contract, request, ownerId, string.IsNullOrWhiteSpace(reference) ? contract.ReferenceNumber : reference);
+            contract.UpdatedAt = DateTimeOffset.UtcNow;
+            // A save that changed nothing must not orphan the document somebody already printed.
+            if (Fingerprint(contract) != before) contract.Version += 1;
+            await db.SaveChangesAsync(ct);
+
+            contract = await LoadAsync(db, id, ct);
+            return Results.Ok(ToDetail(contract!, principal));
+        })
+        .WithName("UpdateContract");
+
+        contracts.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct,
+            string? reason = null) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+
+            TryGetUserId(principal, out var me);
+            contract.MarkDeleted(me, reason?.Trim());
+            contract.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { kind = "contract", id = contract.Id, reference = contract.ReferenceNumber, deleted = true });
+        })
+        .WithName("DeleteContract");
+
+        contracts.MapPatch("/{id:guid}/status", async (Guid id, ContractStatusRequest request, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+
+            if (!Enum.TryParse<ContractStatus>(request.Status, true, out var next))
+                return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
+            if (!AllowedTransitions[contract.Status].Contains(next))
+                return ApiResults.Conflict(
+                    $"A contract that is {contract.Status.ToString().ToLowerInvariant()} cannot become {next.ToString().ToLowerInvariant()}.");
+
+            contract.Status = next;
+            contract.UpdatedAt = DateTimeOffset.UtcNow;
+            contract.Version += 1;
+            await db.SaveChangesAsync(ct);
+
+            contract = await LoadAsync(db, id, ct);
+            return Results.Ok(ToDetail(contract!, principal));
+        })
+        .WithName("SetContractStatus");
+
+        contracts.MapPut("/{id:guid}/owner", async (Guid id, ContractOwnerRequest request, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can move a contract to another person.");
+
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+
+            var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId && u.IsActive, ct);
+            if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+
+            contract.OwnerId = owner.Id;
+            contract.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            contract = await LoadAsync(db, id, ct);
+            return Results.Ok(ToDetail(contract!, principal));
+        })
+        .RequireAuthorization("Manager")
+        .WithName("AssignContract");
+
+        // ---------------------------------------------------------------- the wording
+
+        contracts.MapGet("/placeholders", async (LanguageCatalog languages, HttpContext http, CancellationToken ct,
+            string? lang = null) =>
+        {
+            var (language, isRtl) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var arabic = language.StartsWith("ar", StringComparison.OrdinalIgnoreCase);
+            var items = ContractPlaceholders.All
+                .Select(p => new ContractPlaceholderDto(p.Key, arabic ? p.LabelAr : p.LabelEn, arabic ? p.SampleAr : p.SampleEn))
+                .ToList();
+            var note = arabic
+                ? "قالب العقد فارغ حتى تكتبه أنت. اكتب نص العقد بكلماتك، وضع هذه الرموز في المكان الذي تريد أن يظهر فيه البيان، وستُستبدل بقيم العقد عند الطباعة."
+                : "The contract body starts empty: the wording is yours. Write it in your own words and put these tokens where a value belongs; they are replaced with the contract's values when it is printed.";
+            return Results.Ok(new ContractPlaceholdersDto(language, isRtl ? "rtl" : "ltr", note, items,
+                ContractPlaceholders.Describe(ContractPlaceholders.All, arabic)));
+        })
+        .WithName("ListContractPlaceholders");
+
+        contracts.MapGet("/template", async (AppDbContext db, LanguageCatalog languages, HttpContext http,
+            CancellationToken ct, string? lang = null) =>
+        {
+            var (language, isRtl) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var template = await db.ContractTemplates.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.LanguageCode == language, ct);
+            var updatedBy = template?.UpdatedByUserId is { } userId
+                ? await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == userId)
+                    .Select(u => u.FullName).FirstOrDefaultAsync(ct)
+                : null;
+
+            return Results.Ok(new ContractTemplateDto(language, isRtl ? "rtl" : "ltr", template?.Body ?? string.Empty,
+                template?.UpdatedAt, updatedBy, ContractPlaceholders.Unknown(template?.Body)));
+        })
+        .WithName("GetContractTemplate");
+
+        contracts.MapPut("/template", async (ContractTemplateRequest request, AppDbContext db, LanguageCatalog languages,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            // The body of every contract the workspace issues is an admin decision, not a salesperson's.
+            if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can change the contract body.");
+
+            var (language, isRtl) = await languages.ResolveAsync(request.LanguageCode, null, ct);
+            var body = (request.Body ?? string.Empty).Trim();
+            if (body.Length > 40_000) return ApiResults.BadRequest("A contract body must be at most 40,000 characters.");
+
+            var unknown = ContractPlaceholders.Unknown(body);
+            if (unknown.Count > 0)
+                return new FieldErrors()
+                    .Custom("body", true, $"These tokens are not in the placeholder list: {string.Join(", ", unknown.Select(u => "{{" + u + "}}"))}.")
+                    .Problem();
+
+            var template = await db.ContractTemplates.FirstOrDefaultAsync(t => t.LanguageCode == language, ct);
+            if (template is null)
+            {
+                template = new ContractTemplate { LanguageCode = language };
+                db.ContractTemplates.Add(template);
+            }
+
+            TryGetUserId(principal, out var me);
+            template.Body = body;
+            template.UpdatedAt = DateTimeOffset.UtcNow;
+            template.UpdatedByUserId = me;
+            await db.SaveChangesAsync(ct);
+
+            return Results.Ok(new ContractTemplateDto(language, isRtl ? "rtl" : "ltr", template.Body,
+                template.UpdatedAt, null, ContractPlaceholders.Unknown(template.Body)));
+        })
+        .WithName("SaveContractTemplate");
+
+        // ---------------------------------------------------------------- the paper
+
+        contracts.MapGet("/{id:guid}/documents", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+
+            return Results.Ok(contract.Documents
+                .OrderByDescending(d => d.CreatedAt)
+                .Select(d => ToDocument(d, contract.ReferenceNumber, null))
+                .ToList());
+        })
+        .WithName("ListContractDocuments");
+
+        contracts.MapPost("/{id:guid}/documents", async (Guid id, ContractDocumentRequest request, AppDbContext db,
+            ClaimsPrincipal principal, LanguageCatalog languages, CancellationToken ct) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+
+            var (language, isRtl) = await languages.ResolveAsync(request.Language, null, ct);
+            var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
+            if (document is null)
+                return ApiResults.Conflict($"This workspace has no contract body in {language} yet. An admin writes it on the contract template screen first.");
+
+            return Results.Ok(ToDocument(document, contract.ReferenceNumber, null));
+        })
+        .WithName("RenderContract");
+
+        contracts.MapGet("/{id:guid}/pdf", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
+            LanguageCatalog languages, ContractPdfWriter pdf, IConfiguration config, CancellationToken ct,
+            string? lang = null) =>
+        {
+            var contract = await LoadAsync(db, id, ct);
+            if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(principal, contract)) return NotYours();
+
+            var (language, isRtl) = await languages.ResolveAsync(lang, null, ct);
+            var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
+            if (document is null)
+                return ApiResults.Conflict($"This workspace has no contract body in {language} yet. An admin writes it on the contract template screen first.");
+
+            var bytes = pdf.Build(document, await WorkspaceNameAsync(db, ct));
+            return Results.File(bytes, "application/pdf", $"{SafeFileName(contract.ReferenceNumber)}-{language}.pdf");
+        })
+        .WithName("ExportContractPdf");
+
+        contracts.MapGet("/documents/{documentId:guid}", async (Guid documentId, AppDbContext db,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var document = await db.ContractDocuments.AsNoTracking().Include(d => d.Contract)
+                .FirstOrDefaultAsync(d => d.Id == documentId, ct);
+            if (document?.Contract is null) return ApiResults.NotFound("That document is not in this workspace.");
+            if (!MayRead(principal, document.Contract)) return NotYours();
+
+            return Results.Ok(ToDocument(document, document.Contract.ReferenceNumber, null));
+        })
+        .WithName("GetContractDocument");
+
+        contracts.MapGet("/documents/{documentId:guid}/pdf", async (Guid documentId, AppDbContext db,
+            ClaimsPrincipal principal, ContractPdfWriter pdf, CancellationToken ct) =>
+        {
+            var document = await db.ContractDocuments.AsNoTracking().Include(d => d.Contract)
+                .FirstOrDefaultAsync(d => d.Id == documentId, ct);
+            if (document?.Contract is null) return ApiResults.NotFound("That document is not in this workspace.");
+            if (!MayRead(principal, document.Contract)) return NotYours();
+
+            var bytes = pdf.Build(document, await WorkspaceNameAsync(db, ct));
+            return Results.File(bytes, "application/pdf",
+                $"{SafeFileName(document.Contract.ReferenceNumber)}-{document.LanguageCode}.pdf");
+        })
+        .WithName("ExportContractDocumentPdf");
+
+        return app;
+    }
+
+    // ---------------------------------------------------------------- rules
+
+    internal static bool IsManager(ClaimsPrincipal principal) =>
+        principal.IsInRole("Admin") || principal.IsInRole("Manager");
+
+    /// <summary>An editor writes the site, not the paper a customer signs.</summary>
+    internal static bool MayWrite(ClaimsPrincipal principal) =>
+        principal.IsInRole("Admin") || principal.IsInRole("Manager") || principal.IsInRole("Sales");
+
+    internal static bool TryGetUserId(ClaimsPrincipal principal, out Guid id) =>
+        Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out id);
+
+    /// <summary>
+    /// The object rule, in one place: an admin and a manager work every contract in their workspace, and anybody else
+    /// works the ones that are theirs. An unassigned contract belongs to whoever can assign it, so it is not theirs.
+    /// </summary>
+    internal static bool MayRead(ClaimsPrincipal principal, Contract contract)
+    {
+        if (IsManager(principal)) return true;
+        return TryGetUserId(principal, out var me) && contract.OwnerId == me;
+    }
+
+    /// <summary>
+    /// A refusal that does not confirm the row exists. The id is real and in this workspace, but the caller is not
+    /// allowed to know that, so the answer is the same one a made-up id gets.
+    /// </summary>
+    private static IResult NotYours() => ApiResults.NotFound("That contract is not in this workspace.");
+
+    private static FieldErrors Validate(ContractUpsertRequest request)
+    {
+        var errors = new FieldErrors()
+            .Custom("propertyId", request.PropertyId == Guid.Empty, "propertyId is required.")
+            .Length("sellerName", request.SellerName, RuleSet.NameMin, 200)
+            .Length("buyerName", request.BuyerName, RuleSet.NameMin, 200)
+            .Phone("buyerPhone", request.BuyerPhone)
+            .Custom("totalAmount", request.TotalAmount <= 0, "totalAmount must be more than zero.")
+            .Custom("totalAmount", request.TotalAmount > 1_000_000_000_000m, "totalAmount is out of range.")
+            .Custom("depositAmount", request.DepositAmount is { } deposit && (deposit < 0 || deposit > request.TotalAmount),
+                "depositAmount must be between zero and the total amount.")
+            .Custom("installmentCount", request.InstallmentCount is { } count && (count < 1 || count > 600),
+                "installmentCount must be between 1 and 600.")
+            .Custom("installmentAmount", request.InstallmentAmount is { } amount && amount < 0, "installmentAmount cannot be negative.")
+            .Custom("paymentTerms", request.PaymentTerms is { Length: > 2000 }, "paymentTerms must be at most 2000 characters.")
+            .Custom("sellerIdentifier", request.SellerIdentifier is { Length: > 120 }, "sellerIdentifier must be at most 120 characters.")
+            .Custom("buyerIdentifier", request.BuyerIdentifier is { Length: > 120 }, "buyerIdentifier must be at most 120 characters.")
+            .Custom("sellerAddress", request.SellerAddress is { Length: > 300 }, "sellerAddress must be at most 300 characters.")
+            .Custom("buyerAddress", request.BuyerAddress is { Length: > 300 }, "buyerAddress must be at most 300 characters.")
+            .Custom("sellerRepresentative", request.SellerRepresentative is { Length: > 200 }, "sellerRepresentative must be at most 200 characters.")
+            .Custom("currency", request.Currency is { Length: > 8 }, "currency must be at most 8 characters.");
+
+        if (!string.IsNullOrWhiteSpace(request.Type) && !Enum.TryParse<ContractType>(request.Type, true, out _))
+            errors.Custom("type", true, "type must be sale or rent.");
+        if (!string.IsNullOrWhiteSpace(request.Status) && !Enum.TryParse<ContractStatus>(request.Status, true, out _))
+            errors.Custom("status", true, "status must be draft, issued, signed or cancelled.");
+        if (!string.IsNullOrWhiteSpace(request.ReferenceNumber))
+        {
+            errors.Matches("referenceNumber", request.ReferenceNumber, ReferencePattern,
+                "referenceNumber must be 3 to 40 characters: letters, digits, dashes, slashes or spaces.");
+            errors.Custom("referenceNumber", request.ReferenceNumber.Trim().Length > ReferenceMax,
+                $"referenceNumber must be at most {ReferenceMax} characters.");
+        }
+
+        return errors;
+    }
+
+    private static Contract Build(ContractUpsertRequest request, Property property, Guid? ownerId, Guid me, string reference)
+    {
+        var contract = new Contract
+        {
+            ReferenceNumber = reference,
+            OwnerId = ownerId,
+            CreatedByUserId = me
+        };
+        // Only the id, never the navigation: the unit was read without tracking, and handing the tracker a detached
+        // graph marks the unit and its project as new rows. The response reloads the record with its unit anyway.
+        Apply(contract, request, ownerId, reference);
+        return contract;
+    }
+
+    private static void Apply(Contract contract, ContractUpsertRequest request, Guid? ownerId, string reference)
+    {
+        contract.PropertyId = request.PropertyId;
+        contract.ReferenceNumber = reference;
+        contract.Type = Enum.TryParse<ContractType>(request.Type, true, out var type) ? type : contract.Type;
+        contract.Status = Enum.TryParse<ContractStatus>(request.Status, true, out var status) ? status : contract.Status;
+        contract.LeadId = request.LeadId;
+
+        contract.SellerName = request.SellerName.Trim();
+        contract.SellerIdentifier = Clean(request.SellerIdentifier);
+        contract.SellerAddress = Clean(request.SellerAddress);
+        contract.SellerRepresentative = Clean(request.SellerRepresentative);
+
+        contract.BuyerName = request.BuyerName.Trim();
+        contract.BuyerIdentifier = Clean(request.BuyerIdentifier);
+        contract.BuyerAddress = Clean(request.BuyerAddress);
+        contract.BuyerPhone = Clean(request.BuyerPhone);
+
+        contract.TotalAmount = request.TotalAmount;
+        contract.Currency = string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency.Trim().ToUpperInvariant();
+        contract.DepositAmount = request.DepositAmount;
+        contract.InstallmentCount = request.InstallmentCount;
+        contract.InstallmentAmount = request.InstallmentAmount;
+        contract.PaymentTerms = Clean(request.PaymentTerms);
+
+        contract.IssueDate = request.IssueDate;
+        contract.StartDate = request.StartDate;
+        contract.EndDate = request.EndDate;
+        contract.OwnerId = ownerId;
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
+    /// Everything a printed page can show. A save that leaves all of it the same is not a new version, so a document
+    /// that was already printed stays the document of record.
+    /// </summary>
+    private static string Fingerprint(Contract c) => string.Join('|',
+        c.ReferenceNumber, c.Type, c.Status, c.PropertyId, c.LeadId, c.SellerName, c.SellerIdentifier, c.SellerAddress,
+        c.SellerRepresentative, c.BuyerName, c.BuyerIdentifier, c.BuyerAddress, c.BuyerPhone,
+        c.TotalAmount.ToString(System.Globalization.CultureInfo.InvariantCulture), c.Currency,
+        c.DepositAmount?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        c.InstallmentCount?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        c.InstallmentAmount?.ToString(System.Globalization.CultureInfo.InvariantCulture), c.PaymentTerms,
+        c.IssueDate, c.StartDate, c.EndDate, c.OwnerId);
+
+    // ---------------------------------------------------------------- reference numbers
+
+    /// <summary>
+    /// The next free number for this workspace and this year. Deleted rows are counted too: a reference that was
+    /// issued once is never issued again, even to a different contract, because somebody may still hold the paper.
+    /// </summary>
+    private static async Task<string> NextReferenceAsync(AppDbContext db, CancellationToken ct)
+    {
+        var prefix = $"CN-{DateTime.UtcNow.Year}-";
+        var tenant = db.CurrentTenantId;
+        var used = await db.Contracts.IgnoreQueryFilters().AsNoTracking()
+            .Where(c => c.TenantId == tenant && c.ReferenceNumber.StartsWith(prefix))
+            .Select(c => c.ReferenceNumber)
+            .ToListAsync(ct);
+
+        var highest = 0;
+        foreach (var reference in used)
+            if (int.TryParse(reference[prefix.Length..], out var number) && number > highest) highest = number;
+
+        return prefix + (highest + 1).ToString("0000");
+    }
+
+    /// <summary>
+    /// Uniqueness is per workspace, so the tenant is named here explicitly: IgnoreQueryFilters also lifts the tenant
+    /// filter, and a check without it would refuse a number another company already used.
+    /// </summary>
+    private static async Task<bool> ReferenceTakenAsync(AppDbContext db, string reference, Guid? exceptId, CancellationToken ct)
+    {
+        var tenant = db.CurrentTenantId;
+        return await db.Contracts.IgnoreQueryFilters().AsNoTracking()
+            .AnyAsync(c => c.TenantId == tenant && c.ReferenceNumber == reference && (exceptId == null || c.Id != exceptId), ct);
+    }
+
+    // ---------------------------------------------------------------- loading and shaping
+
+    private static Task<Contract?> LoadAsync(AppDbContext db, Guid id, CancellationToken ct) =>
+        db.Contracts
+            .Include(c => c.Property).ThenInclude(p => p!.Project)
+            .Include(c => c.Owner)
+            .Include(c => c.CreatedBy)
+            .Include(c => c.Lead)
+            .Include(c => c.Documents)
+            .FirstOrDefaultAsync(c => c.Id == id, ct);
+
+    private static async Task<string> WorkspaceNameAsync(AppDbContext db, CancellationToken ct) =>
+        await db.SiteSettings.AsNoTracking().Where(s => s.Key == "brand.name").Select(s => s.Value).FirstOrDefaultAsync(ct)
+        ?? "Enhance";
+
+    private static string SafeFileName(string reference) =>
+        string.Concat(reference.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '-' : ch)).Trim();
+
+    private static ContractSummaryDto ToSummary(Contract c) => new(
+        c.Id, c.ReferenceNumber, c.Type.ToString().ToLowerInvariant(), c.Status.ToString().ToLowerInvariant(),
+        c.PropertyId, c.Property?.Title ?? string.Empty, c.Property?.Project?.Name,
+        c.BuyerName, c.TotalAmount, c.Currency, c.IssueDate, c.StartDate, c.EndDate,
+        c.OwnerId, c.Owner?.FullName, c.CreatedBy?.FullName, c.Version, c.Documents.Count, c.UpdatedAt);
+
+    private static ContractDetailDto ToDetail(Contract c, ClaimsPrincipal principal) => new(
+        c.Id, c.ReferenceNumber, c.Type.ToString().ToLowerInvariant(), c.Status.ToString().ToLowerInvariant(),
+        c.PropertyId, c.Property?.Title ?? string.Empty, c.Property?.Slug, c.Property?.Project?.Name,
+        c.LeadId, c.Lead?.Name,
+        c.SellerName, c.SellerIdentifier, c.SellerAddress, c.SellerRepresentative,
+        c.BuyerName, c.BuyerIdentifier, c.BuyerAddress, c.BuyerPhone,
+        c.TotalAmount, c.Currency, c.DepositAmount, c.InstallmentCount, c.InstallmentAmount, c.PaymentTerms,
+        c.IssueDate, c.StartDate, c.EndDate,
+        c.OwnerId, c.Owner?.FullName, c.CreatedBy?.FullName, c.Version, c.CreatedAt, c.UpdatedAt,
+        MayWrite(principal) && MayRead(principal, c), IsManager(principal),
+        c.Documents.OrderByDescending(d => d.CreatedAt).Select(d => ToDocument(d, c.ReferenceNumber, null)).ToList());
+
+    private static ContractDocumentDto ToDocument(ContractDocument d, string reference, string? createdByName) => new(
+        d.Id, d.ContractId, reference, d.LanguageCode, d.Direction, d.ContractVersion, d.Title, d.Body,
+        ContractPlaceholders.Lines(d.Body), d.CreatedAt, createdByName);
+
+    /// <summary>
+    /// The frozen render for one contract, one language and one version. The first caller writes it; everybody after
+    /// that reads the same row, so the page printed in March is the page printed in December.
+    /// </summary>
+    private static async Task<ContractDocument?> FreezeAsync(AppDbContext db, Contract contract, string language,
+        bool isRtl, ClaimsPrincipal principal, CancellationToken ct)
+    {
+        var existing = await db.ContractDocuments.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.ContractId == contract.Id && d.LanguageCode == language
+                                      && d.ContractVersion == contract.Version, ct);
+        if (existing is not null) return existing;
+
+        var template = await db.ContractTemplates.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.LanguageCode == language, ct);
+        if (template is null || string.IsNullOrWhiteSpace(template.Body)) return null;
+
+        var workspaceName = await WorkspaceNameAsync(db, ct);
+        var workspaceAddress = await db.SiteSettings.AsNoTracking()
+            .Where(s => s.Key == "contact.address").Select(s => s.Value).FirstOrDefaultAsync(ct);
+
+        var values = ContractPlaceholders.Values(contract, language, workspaceName, workspaceAddress);
+        var body = ContractPlaceholders.Render(template.Body, values);
+        var title = $"{(contract.Type == ContractType.Sale ? "Sale" : "Rent")} contract · {contract.ReferenceNumber}";
+        if (language.StartsWith("ar", StringComparison.OrdinalIgnoreCase))
+            title = $"عقد {(contract.Type == ContractType.Sale ? "بيع" : "إيجار")} · {contract.ReferenceNumber}";
+
+        TryGetUserId(principal, out var me);
+        var document = new ContractDocument
+        {
+            ContractId = contract.Id,
+            LanguageCode = language,
+            Direction = isRtl ? "rtl" : "ltr",
+            ContractVersion = contract.Version,
+            Title = title,
+            Body = body,
+            CreatedByUserId = me
+        };
+        db.ContractDocuments.Add(document);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Two people printed the same contract at the same second: the other row is the document of record.
+            db.Entry(document).State = EntityState.Detached;
+            return await db.ContractDocuments.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.ContractId == contract.Id && d.LanguageCode == language
+                                          && d.ContractVersion == contract.Version, ct);
+        }
+        return document;
+    }
+}

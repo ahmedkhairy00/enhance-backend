@@ -1,0 +1,68 @@
+namespace Enhance.Api.Features.Contracts;
+
+/// <summary>One row on the contracts list. Enough to find the contract, not enough to print it.</summary>
+public sealed record ContractSummaryDto(Guid Id, string ReferenceNumber, string Type, string Status,
+    Guid PropertyId, string UnitTitle, string? ProjectName, string BuyerName, decimal TotalAmount, string Currency,
+    DateOnly IssueDate, DateOnly? StartDate, DateOnly? EndDate, Guid? OwnerId, string? OwnerName,
+    string? CreatedByName, int Version, int DocumentCount, DateTimeOffset UpdatedAt);
+
+/// <summary>The whole record, plus the two answers the screen needs to draw itself: may this person edit it, may they hand it out.</summary>
+public sealed record ContractDetailDto(Guid Id, string ReferenceNumber, string Type, string Status,
+    Guid PropertyId, string UnitTitle, string? UnitSlug, string? ProjectName, Guid? LeadId, string? LeadName,
+    string SellerName, string? SellerIdentifier, string? SellerAddress, string? SellerRepresentative,
+    string BuyerName, string? BuyerIdentifier, string? BuyerAddress, string? BuyerPhone,
+    decimal TotalAmount, string Currency, decimal? DepositAmount, int? InstallmentCount, decimal? InstallmentAmount,
+    string? PaymentTerms, DateOnly IssueDate, DateOnly? StartDate, DateOnly? EndDate,
+    Guid? OwnerId, string? OwnerName, string? CreatedByName, int Version, DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt, bool CanEdit, bool CanAssign, IReadOnlyList<ContractDocumentDto> Documents);
+
+public sealed record ContractUpsertRequest(
+    Guid PropertyId,
+    string? Type,
+    string? Status,
+    string? ReferenceNumber,
+    Guid? LeadId,
+    string SellerName,
+    string? SellerIdentifier,
+    string? SellerAddress,
+    string? SellerRepresentative,
+    string BuyerName,
+    string? BuyerIdentifier,
+    string? BuyerAddress,
+    string? BuyerPhone,
+    decimal TotalAmount,
+    string? Currency,
+    decimal? DepositAmount,
+    int? InstallmentCount,
+    decimal? InstallmentAmount,
+    string? PaymentTerms,
+    DateOnly IssueDate,
+    DateOnly? StartDate,
+    DateOnly? EndDate,
+    Guid? OwnerId);
+
+public sealed record ContractStatusRequest(string Status);
+public sealed record ContractOwnerRequest(Guid OwnerId);
+public sealed record ContractDocumentRequest(string? Language);
+
+/// <summary>
+/// A frozen render of the contract body. <see cref="Lines"/> is the body split the way both the print view and the
+/// PDF draw it, so the screen and the paper cannot disagree about where a paragraph ends.
+/// </summary>
+public sealed record ContractDocumentDto(Guid Id, Guid ContractId, string ReferenceNumber, string LanguageCode,
+    string Direction, int ContractVersion, string Title, string Body, IReadOnlyList<string> Lines,
+    DateTimeOffset CreatedAt, string? CreatedByName);
+
+public sealed record ContractTemplateDto(string LanguageCode, string Direction, string Body,
+    DateTimeOffset? UpdatedAt, string? UpdatedByName, IReadOnlyList<string> UnknownPlaceholders);
+
+public sealed record ContractTemplateRequest(string? LanguageCode, string? Body);
+
+public sealed record ContractPlaceholderDto(string Key, string Label, string Sample);
+
+/// <summary>
+/// What a workspace starts from: no wording of our own, the closed list of tokens it may use, and one worked line
+/// per token so the person writing the template can see what each one turns into.
+/// </summary>
+public sealed record ContractPlaceholdersDto(string Language, string Direction, string Note,
+    IReadOnlyList<ContractPlaceholderDto> Items, string Sheet);

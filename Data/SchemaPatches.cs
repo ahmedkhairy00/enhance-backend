@@ -88,6 +88,157 @@ BEGIN
 END
 """;
 
+    // Contracts: the record, the workspace's own wording, and the frozen render of it. Additive: a database created
+    // before this feature has none of the three tables and gets them here, before anything reads one.
+    private const string ContractsSqlite = """
+CREATE TABLE IF NOT EXISTS "Contracts" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_Contracts" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "ReferenceNumber" TEXT NOT NULL,
+    "Type" TEXT NOT NULL,
+    "Status" TEXT NOT NULL,
+    "PropertyId" TEXT NOT NULL,
+    "LeadId" TEXT NULL,
+    "SellerName" TEXT NOT NULL,
+    "SellerIdentifier" TEXT NULL,
+    "SellerAddress" TEXT NULL,
+    "SellerRepresentative" TEXT NULL,
+    "BuyerName" TEXT NOT NULL,
+    "BuyerIdentifier" TEXT NULL,
+    "BuyerAddress" TEXT NULL,
+    "BuyerPhone" TEXT NULL,
+    "TotalAmount" TEXT NOT NULL,
+    "Currency" TEXT NOT NULL,
+    "DepositAmount" TEXT NULL,
+    "InstallmentCount" INTEGER NULL,
+    "InstallmentAmount" TEXT NULL,
+    "PaymentTerms" TEXT NULL,
+    "IssueDate" TEXT NOT NULL,
+    "StartDate" TEXT NULL,
+    "EndDate" TEXT NULL,
+    "Version" INTEGER NOT NULL,
+    "OwnerId" TEXT NULL,
+    "CreatedByUserId" TEXT NOT NULL,
+    "CreatedAt" TEXT NOT NULL,
+    "UpdatedAt" TEXT NOT NULL,
+    "DeletedAt" TEXT NULL,
+    "DeletedByUserId" TEXT NULL,
+    "DeletedReason" TEXT NULL,
+    CONSTRAINT "FK_Contracts_Properties_PropertyId" FOREIGN KEY ("PropertyId") REFERENCES "Properties" ("Id") ON DELETE RESTRICT,
+    CONSTRAINT "FK_Contracts_Leads_LeadId" FOREIGN KEY ("LeadId") REFERENCES "Leads" ("Id") ON DELETE SET NULL,
+    CONSTRAINT "FK_Contracts_AspNetUsers_OwnerId" FOREIGN KEY ("OwnerId") REFERENCES "AspNetUsers" ("Id") ON DELETE SET NULL,
+    CONSTRAINT "FK_Contracts_AspNetUsers_CreatedByUserId" FOREIGN KEY ("CreatedByUserId") REFERENCES "AspNetUsers" ("Id") ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Contracts_TenantId_ReferenceNumber" ON "Contracts" ("TenantId", "ReferenceNumber") WHERE "DeletedAt" IS NULL;
+CREATE INDEX IF NOT EXISTS "IX_Contracts_TenantId_Status" ON "Contracts" ("TenantId", "Status");
+CREATE INDEX IF NOT EXISTS "IX_Contracts_OwnerId_Status" ON "Contracts" ("OwnerId", "Status");
+CREATE INDEX IF NOT EXISTS "IX_Contracts_IssueDate" ON "Contracts" ("IssueDate");
+CREATE TABLE IF NOT EXISTS "ContractTemplates" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_ContractTemplates" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "LanguageCode" TEXT NOT NULL,
+    "Body" TEXT NOT NULL,
+    "UpdatedAt" TEXT NOT NULL,
+    "UpdatedByUserId" TEXT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_ContractTemplates_TenantId_LanguageCode" ON "ContractTemplates" ("TenantId", "LanguageCode");
+CREATE TABLE IF NOT EXISTS "ContractDocuments" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_ContractDocuments" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "ContractId" TEXT NOT NULL,
+    "LanguageCode" TEXT NOT NULL,
+    "Direction" TEXT NOT NULL,
+    "ContractVersion" INTEGER NOT NULL,
+    "Title" TEXT NOT NULL,
+    "Body" TEXT NOT NULL,
+    "CreatedAt" TEXT NOT NULL,
+    "CreatedByUserId" TEXT NULL,
+    CONSTRAINT "FK_ContractDocuments_Contracts_ContractId" FOREIGN KEY ("ContractId") REFERENCES "Contracts" ("Id") ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_ContractDocuments_TenantId_ContractId_LanguageCode_ContractVersion"
+    ON "ContractDocuments" ("TenantId", "ContractId", "LanguageCode", "ContractVersion");
+CREATE INDEX IF NOT EXISTS "IX_ContractDocuments_ContractId" ON "ContractDocuments" ("ContractId");
+""";
+
+    private const string ContractsSqlServer = """
+IF OBJECT_ID(N'[Contracts]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [Contracts] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_Contracts] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [ReferenceNumber] nvarchar(40) NOT NULL,
+        [Type] nvarchar(16) NOT NULL,
+        [Status] nvarchar(16) NOT NULL,
+        [PropertyId] uniqueidentifier NOT NULL,
+        [LeadId] uniqueidentifier NULL,
+        [SellerName] nvarchar(200) NOT NULL,
+        [SellerIdentifier] nvarchar(120) NULL,
+        [SellerAddress] nvarchar(300) NULL,
+        [SellerRepresentative] nvarchar(200) NULL,
+        [BuyerName] nvarchar(200) NOT NULL,
+        [BuyerIdentifier] nvarchar(120) NULL,
+        [BuyerAddress] nvarchar(300) NULL,
+        [BuyerPhone] nvarchar(40) NULL,
+        [TotalAmount] decimal(18,2) NOT NULL,
+        [Currency] nvarchar(8) NOT NULL,
+        [DepositAmount] decimal(18,2) NULL,
+        [InstallmentCount] int NULL,
+        [InstallmentAmount] decimal(18,2) NULL,
+        [PaymentTerms] nvarchar(2000) NULL,
+        [IssueDate] date NOT NULL,
+        [StartDate] date NULL,
+        [EndDate] date NULL,
+        [Version] int NOT NULL,
+        [OwnerId] uniqueidentifier NULL,
+        [CreatedByUserId] uniqueidentifier NOT NULL,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [UpdatedAt] datetimeoffset NOT NULL,
+        [DeletedAt] datetimeoffset NULL,
+        [DeletedByUserId] uniqueidentifier NULL,
+        [DeletedReason] nvarchar(300) NULL,
+        CONSTRAINT [FK_Contracts_Properties_PropertyId] FOREIGN KEY ([PropertyId]) REFERENCES [Properties] ([Id]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_Contracts_Leads_LeadId] FOREIGN KEY ([LeadId]) REFERENCES [Leads] ([Id]) ON DELETE SET NULL,
+        CONSTRAINT [FK_Contracts_AspNetUsers_OwnerId] FOREIGN KEY ([OwnerId]) REFERENCES [AspNetUsers] ([Id]) ON DELETE SET NULL,
+        CONSTRAINT [FK_Contracts_AspNetUsers_CreatedByUserId] FOREIGN KEY ([CreatedByUserId]) REFERENCES [AspNetUsers] ([Id]) ON DELETE NO ACTION
+    );
+    CREATE UNIQUE INDEX [IX_Contracts_TenantId_ReferenceNumber] ON [Contracts] ([TenantId], [ReferenceNumber]) WHERE [DeletedAt] IS NULL;
+    CREATE INDEX [IX_Contracts_TenantId_Status] ON [Contracts] ([TenantId], [Status]);
+    CREATE INDEX [IX_Contracts_OwnerId_Status] ON [Contracts] ([OwnerId], [Status]);
+    CREATE INDEX [IX_Contracts_IssueDate] ON [Contracts] ([IssueDate]);
+END
+IF OBJECT_ID(N'[ContractTemplates]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [ContractTemplates] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_ContractTemplates] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [LanguageCode] nvarchar(8) NOT NULL,
+        [Body] nvarchar(max) NOT NULL,
+        [UpdatedAt] datetimeoffset NOT NULL,
+        [UpdatedByUserId] uniqueidentifier NULL
+    );
+    CREATE UNIQUE INDEX [IX_ContractTemplates_TenantId_LanguageCode] ON [ContractTemplates] ([TenantId], [LanguageCode]);
+END
+IF OBJECT_ID(N'[ContractDocuments]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [ContractDocuments] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_ContractDocuments] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [ContractId] uniqueidentifier NOT NULL,
+        [LanguageCode] nvarchar(8) NOT NULL,
+        [Direction] nvarchar(3) NOT NULL,
+        [ContractVersion] int NOT NULL,
+        [Title] nvarchar(240) NOT NULL,
+        [Body] nvarchar(max) NOT NULL,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [CreatedByUserId] uniqueidentifier NULL,
+        CONSTRAINT [FK_ContractDocuments_Contracts_ContractId] FOREIGN KEY ([ContractId]) REFERENCES [Contracts] ([Id]) ON DELETE CASCADE
+    );
+    CREATE UNIQUE INDEX [IX_ContractDocuments_TenantId_ContractId_LanguageCode_ContractVersion]
+        ON [ContractDocuments] ([TenantId], [ContractId], [LanguageCode], [ContractVersion]);
+    CREATE INDEX [IX_ContractDocuments_ContractId] ON [ContractDocuments] ([ContractId]);
+END
+""";
+
     public static async Task ApplyAsync(AppDbContext db, ILogger logger, CancellationToken ct = default)
     {
         var sqlite = db.Database.IsSqlite();
@@ -119,10 +270,12 @@ END
         if (sqlite)
         {
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlite, ct);
+            await db.Database.ExecuteSqlRawAsync(ContractsSqlite, ct);
         }
         else if (sqlServer)
         {
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlServer, ct);
+            await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
         }
     }
 }

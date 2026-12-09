@@ -1,0 +1,163 @@
+using System.Globalization;
+using Enhance.Api.Domain;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
+
+namespace Enhance.Api.Infrastructure.Pdf;
+
+/// <summary>
+/// Turns a frozen contract document into a PDF, on the server, from the stored text rather than from a picture of a
+/// page. The same document always produces the same paper: the body it draws is the body that was written when the
+/// contract was printed, and nothing here reads the record or the template.
+///
+/// The typeface is IBM Plex Sans Arabic, the same family the site uses for Arabic, embedded in the assembly so a host
+/// with no fonts installed still shapes Arabic correctly. Shaping is done by the PDF library's own text engine, not
+/// by the operating system, so the Arabic page looks the same on every server.
+/// </summary>
+public sealed class ContractPdfWriter
+{
+    private const string FontFamily = "IBM Plex Sans Arabic";
+
+    private static readonly Lazy<bool> FontsReady = new(RegisterFonts, isThreadSafe: true);
+
+    private static bool RegisterFonts()
+    {
+        // QuestPDF is free for a company under a million dollars of revenue and needs a licence above that. The
+        // setting lives here, in one place, so that decision is a one-line change when it stops being true.
+        QuestPDF.Settings.License = LicenseType.Community;
+
+        var assembly = typeof(ContractPdfWriter).Assembly;
+        var registered = false;
+        foreach (var name in new[]
+                 {
+                     "Enhance.Api.Assets.fonts.IBMPlexSansArabic-Regular.ttf",
+                     "Enhance.Api.Assets.fonts.IBMPlexSansArabic-SemiBold.ttf",
+                     "Enhance.Api.Assets.fonts.IBMPlexSansArabic-Bold.ttf"
+                 })
+        {
+            try
+            {
+                QuestPDF.Drawing.FontManager.RegisterFontFromEmbeddedResource(assembly, name);
+                registered = true;
+            }
+            catch (Exception)
+            {
+                // A build that lost its embedded fonts still produces a PDF in a system typeface rather than a 500.
+            }
+        }
+        return registered;
+    }
+
+    public byte[] Build(ContractDocument document, string workspaceName)
+    {
+        _ = FontsReady.Value;
+
+        var rtl = string.Equals(document.Direction, "rtl", StringComparison.OrdinalIgnoreCase);
+        var lines = string.IsNullOrWhiteSpace(document.Body)
+            ? Array.Empty<string>()
+            : document.Body.Replace("\r\n", "\n").Split('\n');
+
+        return Document.Create(container =>
+            {
+                container.Page(page =>
+                {
+                    page.Size(PageSizes.A4);
+                    page.Margin(2, Unit.Centimetre);
+                    page.DefaultTextStyle(style =>
+                    {
+                        var baseStyle = style.FontFamily(FontFamily).FontSize(11).LineHeight(1.55f).FontColor(Colors.Grey.Darken4);
+                        return rtl ? baseStyle.DirectionFromRightToLeft() : baseStyle.DirectionFromLeftToRight();
+                    });
+
+                    page.Header().Column(header =>
+                    {
+                        header.Item().Row(row =>
+                        {
+                            // A fixed gutter between the two lines of the head: without it the workspace name and the
+                            // contract title meet in the middle and read as one word.
+                            row.RelativeItem().Element(cell =>
+                                Cell(cell, workspaceName, rtl, 12, Colors.Grey.Darken4, semiBold: true));
+                            row.ConstantItem(24);
+                            row.RelativeItem().Element(cell =>
+                                Cell(cell, document.Title, rtl, 9, Colors.Grey.Darken1, alignEnd: true));
+                        });
+                        header.Item().PaddingTop(6).LineHorizontal(0.75f).LineColor(Colors.Grey.Medium);
+                    });
+
+                    page.Content().PaddingVertical(14).Column(column =>
+                    {
+                        foreach (var line in lines)
+                        {
+                            if (string.IsNullOrWhiteSpace(line))
+                            {
+                                column.Item().Height(7);
+                                continue;
+                            }
+
+                            column.Item().PaddingBottom(5).Text(text =>
+                            {
+                                text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(11).LineHeight(1.55f)
+                                    .FontColor(Colors.Grey.Darken4));
+                                if (rtl) text.AlignRight();
+                                text.Span(line);
+                            });
+                        }
+                    });
+
+                    page.Footer().Column(footer =>
+                    {
+                        footer.Item().LineHorizontal(0.5f).LineColor(Colors.Grey.Lighten1);
+                        footer.Item().PaddingTop(4).Row(row =>
+                        {
+                            // The stamp is the moment the document was frozen, not the moment it was printed: a copy
+                            // printed a year later carries the same date as the one that was signed.
+                            var stamp = document.CreatedAt.ToOffset(TimeSpan.FromHours(2))
+                                .ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture);
+                            var label = rtl ? $"نسخة محفوظة · إصدار {document.ContractVersion}" : $"Frozen copy · version {document.ContractVersion}";
+
+                            row.RelativeItem().Element(cell => Cell(cell, label, rtl, 8, Colors.Grey.Darken1));
+                            row.RelativeItem().Element(cell =>
+                            {
+                                cell.AlignCenter().Text(text =>
+                                {
+                                    text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(8)
+                                        .FontColor(Colors.Grey.Darken1));
+                                    if (rtl) text.AlignRight();
+                                    text.CurrentPageNumber();
+                                    text.Span(" / ");
+                                    text.TotalPages();
+                                });
+                            });
+                            row.RelativeItem().Element(cell => Cell(cell, stamp, rtl, 8, Colors.Grey.Darken1, alignEnd: true));
+                        });
+                    });
+                });
+            })
+            .WithMetadata(new DocumentMetadata
+            {
+                Title = document.Title,
+                Author = workspaceName,
+                Subject = document.LanguageCode,
+                Creator = "Enhance"
+            })
+            .GeneratePdf();
+    }
+
+    private static void Cell(IContainer cell, string value, bool rtl, float size, string colour,
+        bool semiBold = false, bool alignEnd = false)
+    {
+        var container = alignEnd ? (rtl ? cell.AlignLeft() : cell.AlignRight()) : (rtl ? cell.AlignRight() : cell.AlignLeft());
+        container.Text(text =>
+        {
+            text.DefaultTextStyle(style =>
+            {
+                var built = style.FontFamily(FontFamily).FontSize(size).FontColor(colour);
+                if (semiBold) built = built.SemiBold();
+                return built;
+            });
+            if (rtl) text.AlignRight();
+            text.Span(value);
+        });
+    }
+}

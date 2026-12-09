@@ -195,6 +195,12 @@ public static class AdminEndpoints
                 .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
             rows.AddRange(users.Select(x => new DeletedRecordDto("user", x.Id, x.FullName, x.Email ?? string.Empty, x.DeletedAt, x.DeletedByUserId, null, x.DeletedReason)));
 
+            var contracts = await db.Contracts.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.DeletedAt != null && (tenant == Guid.Empty || x.TenantId == tenant))
+                .OrderByDescending(x => x.DeletedAt).Take(200).ToListAsync(ct);
+            rows.AddRange(contracts.Select(x => new DeletedRecordDto("contract", x.Id,
+                $"{x.ReferenceNumber} · {x.BuyerName}", x.ReferenceNumber, x.DeletedAt, x.DeletedByUserId, null, x.DeletedReason)));
+
             // Who did it, by name. A restore decision needs the person, not a guid, and the actor may since have
             // been deleted themselves, so the lookup includes marked rows.
             var actors = rows.Select(r => r.DeletedByUserId).Where(x => x is not null).Select(x => x!.Value).Distinct().ToList();
@@ -260,8 +266,26 @@ public static class AdminEndpoints
                     await db.SaveChangesAsync(ct);
                     return Results.Ok(new { kind = "user", id, restored = true });
                 }
+                case "contract":
+                {
+                    var contract = await db.Contracts.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == id && x.TenantId == tenantId, ct);
+                    if (contract is null) return ApiResults.NotFound("Contract not found.");
+                    if (contract.DeletedAt is null) return ApiResults.Conflict("That contract is not deleted.");
+                    // A contract number is never reissued. If another live contract took this one's number while it sat
+                    // in the bin, putting it back would leave two papers with one number, so the restore is refused
+                    // and the number is what the admin has to sort out first.
+                    var taken = await db.Contracts.IgnoreQueryFilters().AsNoTracking()
+                        .AnyAsync(x => x.Id != id && x.TenantId == tenantId && x.DeletedAt == null
+                                       && x.ReferenceNumber == contract.ReferenceNumber, ct);
+                    if (taken)
+                        return ApiResults.Conflict($"The reference {contract.ReferenceNumber} is used by another contract now. Give that one a different number before restoring this one.");
+                    contract.Restore();
+                    contract.UpdatedAt = DateTimeOffset.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { kind = "contract", id, reference = contract.ReferenceNumber, restored = true });
+                }
                 default:
-                    return ApiResults.BadRequest("Kind must be project, property, lead or user.");
+                    return ApiResults.BadRequest("Kind must be project, property, lead, user or contract.");
             }
         });
 

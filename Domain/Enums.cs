@@ -22,3 +22,9 @@ public enum RecipientStatus { Pending = 0, Sent = 1, Failed = 2, Skipped = 3 }
 public enum AudienceKind { Users = 0, Leads = 1, Everyone = 2, Custom = 3 }
 
 public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10, Team = 11 }
+
+/// <summary>A sale transfers the unit; a rent hands it over for a term.</summary>
+public enum ContractType { Sale = 1, Rent = 2 }
+
+/// <summary>Draft while it is being written, Issued when it goes to the parties, Signed when they signed, Cancelled when it is void.</summary>
+public enum ContractStatus { Draft = 0, Issued = 1, Signed = 2, Cancelled = 3 }

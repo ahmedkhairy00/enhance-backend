@@ -20,6 +20,7 @@ using Enhance.Api.Features.Platform;
 using Enhance.Api.Features.Reports;
 using Enhance.Api.Features.Sales;
 using Enhance.Api.Features.Viewings;
+using Enhance.Api.Features.Contracts;
 using Enhance.Api.Features.Billing;
 using Enhance.Api.Infrastructure;
 using Enhance.Api.Infrastructure.Email;
@@ -181,6 +182,7 @@ builder.Services.AddHostedService<CampaignWorker>();
 builder.Services.AddHostedService<UploadCleanupService>();
 builder.Services.AddScoped<Enhance.Api.Infrastructure.Leads.LeadRoutingService>();
 builder.Services.AddSingleton<Enhance.Api.Features.Viewings.ViewingSchedule>();
+builder.Services.AddSingleton<Enhance.Api.Infrastructure.Pdf.ContractPdfWriter>();
 builder.Services.AddHostedService<Enhance.Api.Infrastructure.Leads.LeadFollowUpWorker>();
 
 builder.Services.AddScoped<IEmailSender>(sp =>
@@ -383,6 +385,7 @@ api.MapMetaEndpoints();
 api.MapMatchEndpoints();
 api.MapLeadEndpoints();
 api.MapViewingEndpoints();
+api.MapContractEndpoints();
 api.MapSalesEndpoints();
 api.MapContentEndpoints();
 api.MapAdminContentEndpoints();

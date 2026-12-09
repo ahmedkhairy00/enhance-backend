@@ -20,6 +20,9 @@ public static class ComponentRegistry
     /// <summary>The screen that decides every other switch, and the one that cannot be switched off for Admin.</summary>
     public const string AdminPermissions = "admin.permissions";
 
+    /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
+    public const string AdminContracts = "admin.contracts";
+
     public const string PlatformWorkspaces = "platform.workspaces";
     public const string PlatformCreate = "platform.create";
     public const string PlatformDeactivate = "platform.deactivate";
@@ -51,6 +54,7 @@ public static class ComponentRegistry
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor."),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list."),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending."),
+        new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF."),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles."),
         new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen."),
         new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades."),
