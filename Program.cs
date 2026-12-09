@@ -29,6 +29,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -36,6 +37,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 
+builder.Services.AddSingleton<Enhance.Api.Data.StartupState>();
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
 builder.Services.AddScoped<TenantStore>();
@@ -55,6 +57,12 @@ builder.Services.AddDbContext<AppDbContext>((sp, options) =>
         var connection = tenant.ConnectionString ?? config.GetConnectionString("Sqlite") ?? "Data Source=App_Data/enhance.db";
         options.UseSqlite(connection);
     }
+
+    // The model and the migration snapshot are allowed to disagree in this application: additive schema changes live
+    // in SchemaPatches, which every start applies before anything reads a table, and a migration is generated for them
+    // later. EF Core 9 treats that disagreement as a fatal error inside Migrate(), and because Migrate runs before the
+    // API listens, that error answers every route with HTTP 500.30. The warning is expected here, so it is not fatal.
+    options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
 });
 
 builder.Services.AddIdentityCore<AppUser>(o =>
@@ -249,9 +257,10 @@ app.UseAuthorization();
 await DatabaseInitializer.InitializeAsync(app.Services, config, app.Logger);
 
 var api = app.MapGroup("/api");
-api.MapGet("/health", () => Results.Ok(new
+api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 {
-    status = "ok",
+    status = startup.Problems.Count == 0 ? "ok" : "degraded",
+    problems = startup.Problems,
     service = "enhance-api",
     version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0.0",
     timeUtc = DateTimeOffset.UtcNow
