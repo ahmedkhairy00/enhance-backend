@@ -2,6 +2,7 @@ using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
+using Enhance.Api.Features.Tenancy;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -82,6 +83,10 @@ public static class SignupEndpoints
                     created.Errors.FirstOrDefault()?.Description ?? "That password was refused.").Problem();
 
             await users.AddToRoleAsync(owner, "Admin");
+
+            // A workspace with no page cannot hold a hero, and the menu has nothing to point at: give it the
+            // structure now, so the first thing the owner opens is editable.
+            await WorkspaceDefaults.ApplyAsync(db, tenant.Id, request.CompanyName, ct);
 
             return Results.Created($"/api/tenants/{tenant.Slug}",
                 new SignupResult(tenant.Slug, email, plan.Code, "trialing", trialEndsAt, trialDays));

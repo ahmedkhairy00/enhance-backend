@@ -62,6 +62,10 @@ public static class DemoTenantSeed
 
             tenantContext.Set(tenant);
 
+            // A demo company is a workspace like any other: it gets the same page, menu and brand identity, so
+            // its hero is editable the moment it exists.
+            await Features.Tenancy.WorkspaceDefaults.ApplyAsync(db, tenant.Id, company.Name, ct);
+
             var now = DateTimeOffset.UtcNow;
             var billedInUsd = company.Currency == "AED";
             db.Subscriptions.Add(new Subscription
