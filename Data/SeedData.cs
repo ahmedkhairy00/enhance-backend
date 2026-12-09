@@ -32,10 +32,16 @@ public static class SeedData
         var tenant = await tenants.FindAsync(defaultSlug, ct);
         if (tenant is null)
         {
-            tenant = new Tenant { Slug = defaultSlug, Name = "Enhance", Plan = "standard" };
+            // Active is set here rather than left to the model default: an inactive workspace answers every route with
+            // the same 404 as a missing one, and that is a hard thing to see from the outside. The line says the slug
+            // out loud because the one thing that makes a seeded workspace invisible is a slug the host does not
+            // resolve to, and the host label and Tenancy:DefaultSlug have to agree.
+            tenant = new Tenant { Slug = defaultSlug, Name = "Enhance", Plan = "standard", IsActive = true };
             db.Tenants.Add(tenant);
             await db.SaveChangesAsync(ct);
+            logger.LogWarning("Created the owner's workspace with slug {Slug}. Requests must resolve to this slug: the host label or the X-Tenant header has to match it, and Tenancy:DefaultSlug should be the same.", defaultSlug);
         }
+        else logger.LogInformation("Seeding the owner's workspace {Slug}", defaultSlug);
         tenantContext.Set(tenant);
 
         // Plans are reference data and already exist by now (ReferenceData runs before seeding). All this
