@@ -157,3 +157,41 @@ public sealed class CampaignComposerTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 }
+
+/// <summary>
+/// A unit card reads the workspace's own catalogue when the email is drawn. The block carries a catalogue id, so the
+/// question this file answers is what that id can reach: an id from another workspace must draw nothing at all.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class CampaignListingBoundaryTests
+{
+    private readonly ApiFactory _factory;
+
+    public CampaignListingBoundaryTests(ApiFactory factory) => _factory = factory;
+
+    private static object Listing(Guid id) => new { type = "listing", propertyId = id };
+
+    [Fact]
+    public async Task A_unit_card_cannot_be_pointed_at_another_workspace_unit()
+    {
+        var resources = await _factory.ResourcesAsync();
+        using var api = new Api(_factory);
+
+        var own = await api.PostAsync("/api/admin/campaigns/preview",
+            new { subject = "December picks", blocks = new[] { Listing(resources.AlphaPropertyId) } },
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Contains("View this unit", (await own.BodyAsync()).GetProperty("html").GetString()!);
+
+        // The same block, pointed at the other workspace's unit: the card resolves through this workspace's own
+        // catalogue, so the id finds no property and the block draws nothing rather than somebody else's listing.
+        var foreign = await api.PostAsync("/api/admin/campaigns/preview",
+            new { subject = "December picks", blocks = new[] { Listing(resources.BetaPropertyId) } },
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, foreign.StatusCode);
+        var html = (await foreign.BodyAsync()).GetProperty("html").GetString()!;
+        Assert.DoesNotContain("View this unit", html);
+        Assert.DoesNotContain("Beta Villa", html);
+        Assert.DoesNotContain("1,500,000", html);
+    }
+}

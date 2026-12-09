@@ -420,8 +420,22 @@ api.MapChunkedUploadEndpoints();
 
 // The report schedule: one job, once a day, that asks every workspace whether a period closed today. The Hangfire
 // dashboard is deliberately not exposed: it would be a single login in front of a platform that holds many workspaces.
-app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<ReportDeliveryJob>(
-    "reports-periodic", job => job.RunScheduled(), Cron.Daily(5), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+//
+// This call connects to the storage now, and Hangfire creates its own schema on that first connection. On SQL Server a
+// login without DDL rights, or a database that is briefly unreachable, would throw here, before the API ever listens,
+// and IIS would answer every route with 500.30. The database initializer already follows the rule that a startup step
+// failure is logged and reported instead of ending the process; the report schedule follows it too, so a workspace
+// without the report still has a site.
+try
+{
+    app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<ReportDeliveryJob>(
+        "reports-periodic", job => job.RunScheduled(), Cron.Daily(5), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+}
+catch (Exception ex)
+{
+    app.Logger.LogError(ex, "The scheduled report could not be registered. The API keeps serving and /api/health reports it.");
+    app.Services.GetRequiredService<StartupState>().Fail("report schedule", ex);
+}
 
 app.Run();
 
