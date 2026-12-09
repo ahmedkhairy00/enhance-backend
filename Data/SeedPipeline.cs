@@ -68,6 +68,17 @@ public static class SeedPipeline
             logger.LogInformation("Demo workspaces are disabled");
         }
 
+        // The landing page and the "what we offer" page are the platform's own, and the words they carried promised
+        // things the product does not do. This rewrites them in every workspace that still holds the old text and
+        // leaves a workspace whose owner has written its own words alone. On unless switched off: the page it fixes
+        // is the one a customer reads first, and it is idempotent, so a second start writes nothing.
+        var landingCopy = Settings.Read(config, Features.Tenancy.LandingCopyRevision.ConfigKey);
+        if (!string.Equals(landingCopy?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(landingCopy?.Trim(), "0", StringComparison.OrdinalIgnoreCase))
+        {
+            await Features.Tenancy.LandingCopyRevision.RunAsync(db, logger, ct);
+        }
+
         // The one-off pass that gives the workspaces made before the seed learned the other languages their menu
         // back. Off unless somebody asks for it: "report" counts the rows and writes nothing, "true" writes them,
         // and either way it only fills gaps. See TranslationBackfill for what it refuses to touch.

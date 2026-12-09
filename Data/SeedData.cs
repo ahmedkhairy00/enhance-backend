@@ -192,12 +192,13 @@ public static class SeedData
         };
         db.NavItems.AddRange(nav);
 
-        var home = new SitePage { Slug = "home", Title = "Enhance - Luxury real estate", MetaDescription = "Curated villas, penthouses and apartments across Egypt, with media that does the property justice." };
-        var offering = new SitePage { Slug = "offering", Title = "What we offer", MetaDescription = "The product behind the site: property catalogue, media pipeline, client pipeline and multi-language content." };
+        // The words for both pages live in LandingCopy, which the seeder and the revision pass both read, so a
+        // change to the copy reaches a database built before it as well as one built after. See that file for why
+        // neither page may describe the software, and for the list of things the product does not do.
+        var home = new SitePage { Slug = "home", Title = "" };
+        var offering = new SitePage { Slug = "offering", Title = "What we offer" };
 
-        var hero = Section(home, "hero", SectionKind.Hero, "LUXURY REAL ESTATE", "Find a home that matches the way you live",
-            "A curated catalogue of villas, penthouses and apartments, with verified pricing and media you can trust.", null,
-            "Browse properties", "/properties");
+        var hero = Section(home, "hero", SectionKind.Hero, "", "", "", null, "", "/properties");
         hero.Items.Add(new SectionItem { Title = "Verified listings", Body = "Every property is inspected before it is published.", Value = "01" });
         hero.Items.Add(new SectionItem { Title = "Direct advisors", Body = "You talk to the advisor who knows the building.", Value = "02" });
         hero.Items.Add(new SectionItem { Title = "Clear pricing", Body = "Price, fees and payment plan stated up front.", Value = "03" });
@@ -208,13 +209,11 @@ public static class SeedData
         var projectsSection = Section(home, "projects", SectionKind.Projects, "DEVELOPMENTS", "Landmark projects",
             "New developments we represent, with availability and completion dates.", null, "See all projects", "/projects");
 
-        var offeringTeaser = Section(home, "offering-teaser", SectionKind.Offering, "WHAT WE OFFER", "One platform for property,|media and clients",
-            "The same application runs the public site, the media pipeline and the admin back office. Nothing is typed twice, and nothing is hardcoded in the page.", null,
-            "How it works", "/offering");
-        offeringTeaser.Items.Add(new SectionItem { Title = "Property catalogue", Body = "Properties, projects, features and media with real relations, not a flat table.", Icon = "home", Value = "01" });
-        offeringTeaser.Items.Add(new SectionItem { Title = "Media pipeline", Body = "Every upload is converted to WebP at five widths with a low-quality placeholder.", Icon = "image", Value = "02" });
-        offeringTeaser.Items.Add(new SectionItem { Title = "Client pipeline", Body = "Enquiries land in the admin inbox with the property attached.", Icon = "users", Value = "03" });
-        offeringTeaser.Items.Add(new SectionItem { Title = "Five languages", Body = "Content is translated in the database, not in the template.", Icon = "globe", Value = "04" });
+        var offeringTeaser = Section(home, "offering-teaser", SectionKind.Offering, "", "", "", null, "", "/offering");
+        offeringTeaser.Items.Add(new SectionItem { Title = "", Body = "", Icon = "home", Value = "01" });
+        offeringTeaser.Items.Add(new SectionItem { Title = "", Body = "", Icon = "image", Value = "02" });
+        offeringTeaser.Items.Add(new SectionItem { Title = "", Body = "", Icon = "users", Value = "03" });
+        offeringTeaser.Items.Add(new SectionItem { Title = "", Body = "", Icon = "globe", Value = "04" });
 
         var stats = Section(home, "stats", SectionKind.Stats, null, "The catalogue today", null, null, null, null);
         var categories = Section(home, "categories", SectionKind.Categories, "BROWSE BY TYPE", "Property|Categories",
@@ -225,10 +224,7 @@ public static class SeedData
 
         // The vision band: brand tone, not a factual claim. The headline is the template's own line, the paragraph
         // describes what this product actually does, and all of it is editable in the admin.
-        var vision = Section(home, "vision", SectionKind.RichText, "THE VISION", "Property is not just a purchase. | It is a legacy.",
-            null,
-            "Every home on this page is published from the same workspace that answers the enquiry behind it: the photographs run through the media pipeline, the words are translated into five languages, and the reply lands in the admin for an advisor to pick up. Nothing you see here is a static brochure.",
-            "Our philosophy", "/offering");
+        var vision = Section(home, "vision", SectionKind.RichText, "", "", null, "", "", "/offering");
         var testimonials = Section(home, "testimonials", SectionKind.Testimonials, "CLIENTS", "What clients say", null, null, null, null);
         // No quotes are seeded: a client endorsement and a client's name are claims about real people that nobody
         // here can back. The block renders only the testimonials a workspace publishes.
@@ -236,29 +232,23 @@ public static class SeedData
         // The team block carries no seeded people: its cards come from the workspace's staff accounts, and the
         // reference's "full team" button has no page behind it yet, so it is not rendered.
         var team = Section(home, "team", SectionKind.Team, "THE TEAM", "Meet our|advisors", null, null, null, null);
-        var cta = Section(home, "cta", SectionKind.Cta, "START YOUR JOURNEY", "Your dream property|awaits you.",
-            null,
-            "Tell us what you are looking for and an advisor will match it against what we have.",
-            "Talk to an advisor", "/contact");
+        var cta = Section(home, "cta", SectionKind.Cta, "", "", null, "", "", "/signup");
         var contact = Section(home, "contact", SectionKind.Contact, "CONTACT", "Start a conversation", "Leave your details and we will call you back.", null, null, null);
 
-        var offIntro = Section(offering, "intro", SectionKind.Hero, "THE PRODUCT", "The site you are looking at is the product",
-            "Enhance is a property platform: a public catalogue, a media pipeline, an admin back office and a translation layer, all in one application.", null, "See the catalogue", "/properties");
-        var problem = Section(offering, "problem", SectionKind.RichText, "THE PROBLEM", "Property sites are brochures that go stale",
-            "Listings live in a spreadsheet, photos are re-uploaded by hand, the Arabic version is a copy of the English one, and the enquiry lands in an inbox nobody owns. Every change needs a developer.", null, null, null);
-        var solution = Section(offering, "solution", SectionKind.RichText, "WHAT WE BUILT", "One data model, one pipeline, one admin",
-            "Properties and projects are real entities with relations. Media is processed once into five widths and served from object storage. Content and translations live in the database, so the site changes without a deploy. The admin sees every record and can email the whole audience in one action.", null, null, null);
-        var offerItems = Section(offering, "what-you-get", SectionKind.Offering, "WHAT YOU GET", "Four things, working end to end", null, null, null, null);
-        offerItems.Items.Add(new SectionItem { Title = "Catalogue and search", Body = "Filter by type, city, price and bedrooms; every listing has its own page and URL.", Value = "01" });
-        offerItems.Items.Add(new SectionItem { Title = "Media that stays light", Body = "WebP variants at 400, 800, 1200, 1600 and 2400 pixels, plus a 24 pixel placeholder that loads instantly.", Value = "02" });
-        offerItems.Items.Add(new SectionItem { Title = "Admin back office", Body = "Every property, project, lead, user and campaign in one place, with a single email to the whole audience.", Value = "03" });
-        offerItems.Items.Add(new SectionItem { Title = "Five languages, one schema", Body = "Arabic, English, Spanish, German and French today; a sixth language is a row, not a migration.", Value = "04" });
-        var howItWorks = Section(offering, "how-it-works", SectionKind.Stats, "UNDER THE HOOD", "What runs it", null, null, null, null);
-        howItWorks.Items.Add(new SectionItem { Value = ".NET 10", Label = "API, EF Core, SQL Server" });
-        howItWorks.Items.Add(new SectionItem { Value = "Angular 21", Label = "Design system, tokens, RTL" });
-        howItWorks.Items.Add(new SectionItem { Value = "WebP", Label = "Five widths per image" });
-        howItWorks.Items.Add(new SectionItem { Value = "Multi-tenant", Label = "One database, isolated by tenant key" });
-        var offCta = Section(offering, "cta", SectionKind.Cta, null, "Want this for your company?", "It can run as your site, on your domain, in your language.", null, "Talk to us", "/contact");
+        var offIntro = Section(offering, "intro", SectionKind.Hero, "", "", "", null, "", "/properties");
+        var problem = Section(offering, "problem", SectionKind.RichText, "", "", null, "", null, null);
+        var solution = Section(offering, "solution", SectionKind.RichText, "", "", null, "", null, null);
+        var offerItems = Section(offering, "what-you-get", SectionKind.Offering, "", "", null, null, null, null);
+        offerItems.Items.Add(new SectionItem { Title = "", Body = "", Value = "01" });
+        offerItems.Items.Add(new SectionItem { Title = "", Body = "", Value = "02" });
+        offerItems.Items.Add(new SectionItem { Title = "", Body = "", Value = "03" });
+        offerItems.Items.Add(new SectionItem { Title = "", Body = "", Value = "04" });
+        var howItWorks = Section(offering, "how-it-works", SectionKind.Stats, "", "", null, null, null, null);
+        howItWorks.Items.Add(new SectionItem { Value = "", Label = "" });
+        howItWorks.Items.Add(new SectionItem { Value = "", Label = "" });
+        howItWorks.Items.Add(new SectionItem { Value = "", Label = "" });
+        howItWorks.Items.Add(new SectionItem { Value = "", Label = "" });
+        var offCta = Section(offering, "cta", SectionKind.Cta, null, "", "", null, "", "/contact");
 
         db.SitePages.AddRange(home, offering);
 
@@ -314,6 +304,12 @@ public static class SeedData
         void Tr(string lang, string ns, string key, string field, string value) =>
             translations.Add(new Translation { LanguageCode = lang, Namespace = ns, EntityKey = key, Field = field, Value = value });
 
+        // The landing page and the "what we offer" page take every word from LandingCopy, in the default language
+        // and in the four that follow it. Nothing on those two pages is written here, so the seeder and the
+        // revision pass cannot drift apart.
+        LandingCopy.Apply(home, Tr);
+        LandingCopy.Apply(offering, Tr);
+
         foreach (var setting in settings.Where(s => s.Key is "brand.tagline" or "contact.address" or "contact.hours"))
         {
             if (setting.Key == "brand.tagline") Tr("ar", "setting", setting.Key, "value", "عقارات فاخرة، بإدارة احترافية");
@@ -335,54 +331,8 @@ public static class SeedData
             Tr("fr", "nav", nav[i].Id.ToString(), "label", navFrench[i]);
         }
 
-        Tr("ar", "page", home.Id.ToString(), "title", "إنهانس - عقارات فاخرة");
-        Tr("ar", "page", home.Id.ToString(), "metaDescription", "فيلات وبنتهاوس وشقق مختارة في مصر، بصور تليق بالعقار.");
         Tr("ar", "page", offering.Id.ToString(), "title", "ما نقدمه");
-        Tr("ar", "page", offering.Id.ToString(), "metaDescription", "المنتج الذي يقف خلف الموقع: كتالوج عقارات، وخط معالجة صور، ولوحة تحكم، وخمس لغات.");
 
-        Tr("ar", "section", hero.Id.ToString(), "eyebrow", "عقارات فاخرة");
-        Tr("ar", "section", hero.Id.ToString(), "title", "اختر منزلًا يشبه طريقة حياتك");
-        Tr("ar", "section", hero.Id.ToString(), "subtitle", "كتالوج مختار من الفيلات والبنتهاوس والشقق، بأسعار موثوقة وصور يمكنك الوثوق بها.");
-        Tr("ar", "section", hero.Id.ToString(), "actionLabel", "تصفح العقارات");
-        Tr("ar", "section", featured.Id.ToString(), "eyebrow", "مختار بعناية");
-        Tr("ar", "section", featured.Id.ToString(), "title", "عقارات|مميزة");
-        Tr("ar", "section", categories.Id.ToString(), "title", "أنواع|العقارات");
-        Tr("ar", "section", categories.Id.ToString(), "eyebrow", "تصفح حسب النوع");
-        Tr("ar", "section", featured.Id.ToString(), "subtitle", "اختيار الأسبوع من الكتالوج.");
-        Tr("ar", "section", featured.Id.ToString(), "actionLabel", "كل العقارات");
-        Tr("ar", "section", projectsSection.Id.ToString(), "eyebrow", "مشاريع");
-        Tr("ar", "section", projectsSection.Id.ToString(), "title", "مشاريع نمثلها");
-        Tr("ar", "section", projectsSection.Id.ToString(), "subtitle", "مشاريع جديدة بمتاحيتها وتاريخ التسليم.");
-        Tr("ar", "section", projectsSection.Id.ToString(), "actionLabel", "كل المشاريع");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "eyebrow", "ما نقدمه");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "title", "منصة واحدة للعقار والصور والعملاء");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "subtitle", "التطبيق نفسه يشغّل الموقع ولوحة التحكم وخط الصور. لا شيء مكتوب مرتين، ولا شيء ثابت في الصفحة.");
-        Tr("ar", "section", offeringTeaser.Id.ToString(), "actionLabel", "كيف يعمل");
-        Tr("ar", "section", stats.Id.ToString(), "title", "الكتالوج اليوم");
-        Tr("ar", "section", vision.Id.ToString(), "eyebrow", "الرؤية");
-        Tr("ar", "section", vision.Id.ToString(), "title", "العقار ليس مجرد عملية شراء. | إنه إرث.");
-        Tr("ar", "section", vision.Id.ToString(), "body", "كل عقار على هذه الصفحة يُنشر من المساحة نفسها التي ترد على الاستفسار عنه: الصور تمر عبر خط معالجة الوسائط، والنص يُترجم إلى خمس لغات، والرد يصل إلى لوحة التحكم ليأخذه مستشار. لا شيء هنا بروشور ثابت.");
-        Tr("ar", "section", vision.Id.ToString(), "actionLabel", "فلسفتنا");
-        Tr("ar", "section", testimonials.Id.ToString(), "eyebrow", "عملاء");
-        Tr("ar", "section", testimonials.Id.ToString(), "title", "ماذا يقول عملاؤنا");
-        Tr("ar", "section", team.Id.ToString(), "eyebrow", "الفريق");
-        Tr("ar", "section", team.Id.ToString(), "title", "تعرّف على|مستشارينا");
-        Tr("ar", "section", cta.Id.ToString(), "eyebrow", "ابدأ رحلتك");
-        Tr("ar", "section", cta.Id.ToString(), "title", "العقار الذي تحلم به|ينتظرك.");
-        Tr("ar", "section", cta.Id.ToString(), "body", "أخبرنا بما تبحث عنه وسيطابقه أحد مستشارينا بما لدينا.");
-        Tr("ar", "section", cta.Id.ToString(), "actionLabel", "تحدث مع مستشار");
-        Tr("ar", "section", contact.Id.ToString(), "eyebrow", "اتصل بنا");
-        Tr("ar", "section", contact.Id.ToString(), "title", "ابدأ المحادثة");
-        Tr("ar", "section", contact.Id.ToString(), "subtitle", "اترك بياناتك وسنتصل بك.");
-        Tr("ar", "section", offIntro.Id.ToString(), "eyebrow", "المنتج");
-        Tr("ar", "section", offIntro.Id.ToString(), "title", "الموقع الذي أمامك هو المنتج");
-        Tr("ar", "section", offIntro.Id.ToString(), "subtitle", "إنهانس منصة عقارات: كتالوج عام، خط معالجة صور، لوحة تحكم، وطبقة ترجمة، في تطبيق واحد.");
-        Tr("ar", "section", problem.Id.ToString(), "title", "مواقع العقارات كتيّبات تقدم");
-        Tr("ar", "section", problem.Id.ToString(), "body", "العقارات في ملف إكسل، والصور تُرفع يدويًا، والنسخة العربية نسخة من الإنجليزية، والطلب يصل إلى بريد لا يتابعه أحد. وأي تغيير يحتاج مبرمجًا.");
-        Tr("ar", "section", solution.Id.ToString(), "title", "ما بنيناه");
-        Tr("ar", "section", solution.Id.ToString(), "body", "العقارات والمشاريع كيانات حقيقية بعلاقات. تُعالج الصور مرة واحدة بخمسة مقاسات وتُقدَّم من تخزين خارجي. المحتوى والترجمات في قاعدة البيانات، فيتغير الموقع دون نشر. ولوحة التحكم ترى كل شيء وترسل بريدًا إلى كل جمهور بضغطة واحدة.");
-        Tr("ar", "section", offerItems.Id.ToString(), "title", "أربع وظائف تعمل من البداية إلى النهاية");
-        Tr("ar", "section", howItWorks.Id.ToString(), "title", "ما يشغلها");
 
         for (var i = 0; i < properties.Count; i++)
         {
