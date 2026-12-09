@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace Enhance.Api.Domain;
 
 public interface ITenantEntity
@@ -25,4 +27,18 @@ public class Tenant
 
     /// <summary>Who removed it, so the console can say so rather than only that it is gone.</summary>
     public Guid? DeletedByUserId { get; set; }
+
+    // The licence that makes this company a licensed broker, which is what an owner is being asked to trust when he
+    // approves an appointment. Empty on every workspace that existed before appointments: the appointment rule
+    // refuses an unlicensed company, and the publish rule does not look here at all, so nothing that worked before
+    // this column is switched off by it.
+    public string? LicenceNumber { get; set; }
+    public string? LicenceAuthority { get; set; }
+    public DateTimeOffset? LicenceVerifiedAt { get; set; }
+    public Guid? LicenceVerifiedByUserId { get; set; }
+    public string? LicenceVerifiedNote { get; set; }
+
+    /// <summary>Whether an owner may appoint this company. Nothing else reads it.</summary>
+    [NotMapped]
+    public bool IsLicensed => LicenceVerifiedAt is not null;
 }
