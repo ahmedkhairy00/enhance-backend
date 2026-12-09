@@ -334,6 +334,7 @@ api.MapHeroEndpoints();
 api.MapCampaignEndpoints();
 api.MapUnsubscribeEndpoints();
 api.MapPermissionEndpoints();
+api.MapPermissionAdminEndpoints();
 api.MapAvatarEndpoints();
 api.MapReportEndpoints();
 api.MapBillingEndpoints();

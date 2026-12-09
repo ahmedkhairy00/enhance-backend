@@ -28,7 +28,8 @@ public static class SchemaPatches
         ("Leads", "DeletedReason", "TEXT", "nvarchar(300)"),
         ("AspNetUsers", "DeletedAt", "TEXT", "datetimeoffset"),
         ("AspNetUsers", "DeletedByUserId", "TEXT", "uniqueidentifier"),
-        ("AspNetUsers", "DeletedReason", "TEXT", "nvarchar(300)")
+        ("AspNetUsers", "DeletedReason", "TEXT", "nvarchar(300)"),
+        ("ComponentPermissions", "UpdatedByUserId", "TEXT", "uniqueidentifier")
     };
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.

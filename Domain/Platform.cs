@@ -34,4 +34,7 @@ public class ComponentPermission : ITenantEntity
     public Guid? UserId { get; set; }
     public bool IsVisible { get; set; } = true;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>Who last wrote this row. Null on rows written before the column existed.</summary>
+    public Guid? UpdatedByUserId { get; set; }
 }
