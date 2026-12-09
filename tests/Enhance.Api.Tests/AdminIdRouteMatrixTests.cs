@@ -24,19 +24,35 @@ public sealed class AdminIdRouteMatrixTests
 
     public AdminIdRouteMatrixTests(ApiFactory factory) => _factory = factory;
 
+    /// <summary>
+    /// The colleague every case borrows a row from. One person for the whole class, not one per case: the workspace
+    /// plan caps how many people it holds, and a case needs a row of someone else's, not a new colleague each time.
+    /// The factory is the collection's, so this person lives in the database the rest of the suite uses.
+    /// </summary>
+    private static Lazy<Task<(Guid UserId, string Token)>>? _colleague;
+
+    private Task<(Guid UserId, string Token)> ColleagueAsync() =>
+        (_colleague ??= new Lazy<Task<(Guid UserId, string Token)>>(async () =>
+        {
+            using var api = new Api(_factory);
+            var email = $"matrix-{Guid.NewGuid():N}@alpha.local";
+            var created = await api.PostAsync("/api/admin/users",
+                new { email, fullName = "Matrix Sales", password = ApiFactory.MemberPassword, role = "Sales" },
+                _factory.OperatorToken);
+            Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+            var userId = (await created.BodyAsync()).GetProperty("id").GetGuid();
+            var token = (await (await api.PostAsync("/api/auth/login",
+                new { email, password = ApiFactory.MemberPassword })).BodyAsync()).GetProperty("token").GetString()!;
+            return (userId, token);
+        })).Value;
+
     private sealed record Rows(Guid UserId, string UserToken, Guid LeadId, Guid PropertyId, Guid ProjectId,
-        Guid CampaignId, Guid ViewingId, Guid UploadId, Guid NavId, Guid SectionId, Guid SectionItemId);
+        Guid CampaignId, Guid ViewingId, Guid UploadId, Guid NavId, Guid SectionId, Guid SectionItemId, Guid PermissionId);
 
     private async Task<Rows> BuildAsync()
     {
         using var api = new Api(_factory);
-        var email = $"matrix-{Guid.NewGuid():N}@alpha.local";
-        var created = await api.PostAsync("/api/admin/users",
-            new { email, fullName = "Matrix Sales", password = ApiFactory.MemberPassword, role = "Sales" }, _factory.OperatorToken);
-        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
-        var userId = (await created.BodyAsync()).GetProperty("id").GetGuid();
-        var userToken = (await (await api.PostAsync("/api/auth/login", new { email, password = ApiFactory.MemberPassword })).BodyAsync())
-            .GetProperty("token").GetString()!;
+        var (userId, userToken) = await ColleagueAsync();
 
         var submitted = await api.PostAsync("/api/leads",
             new { name = "Matrix Visitor", email = $"mv-{Guid.NewGuid():N}@example.com", message = "hello" }, slug: ApiFactory.AlphaSlug);
@@ -64,14 +80,25 @@ public sealed class AdminIdRouteMatrixTests
             new { fileName = "matrix.jpg", contentType = "image/jpeg", sizeBytes = 2048 }, userToken);
         var uploadId = (await upload.BodyAsync()).GetProperty("id").GetGuid();
 
+        // The colleague is shared, so their diary fills up across cases: take the first opening that is still free
+        // rather than the first one on the list, and let the booking itself be the judge.
         var availability = await (await api.GetAsync($"/api/viewings/availability?propertyId={propertyId}&days=14", slug: ApiFactory.AlphaSlug)).BodyAsync();
-        var slot = availability.GetProperty("slots")[0].GetProperty("startsAt").GetString();
-        var booking = await api.PostAsync("/api/viewings", new
+        HttpResponseMessage? booking = null;
+        var viewingId = Guid.Empty;
+        foreach (var offered in availability.GetProperty("slots").EnumerateArray().Take(40))
         {
-            propertyId, startsAt = slot, name = "Matrix Visitor", email = $"mb-{Guid.NewGuid():N}@example.com", phone = "+201124861015"
-        }, slug: ApiFactory.AlphaSlug);
-        Assert.True(booking.IsSuccessStatusCode, await booking.TextAsync());
-        var viewingId = (await booking.BodyAsync()).GetProperty("id").GetGuid();
+            var attempt = await api.PostAsync("/api/viewings", new
+            {
+                propertyId, startsAt = offered.GetProperty("startsAt").GetString(), name = "Matrix Visitor",
+                email = $"mb-{Guid.NewGuid():N}@example.com", phone = "+201124861015"
+            }, slug: ApiFactory.AlphaSlug);
+            if (attempt.StatusCode == HttpStatusCode.Conflict) continue;
+            booking = attempt;
+            Assert.True(attempt.IsSuccessStatusCode, await attempt.TextAsync());
+            viewingId = (await attempt.BodyAsync()).GetProperty("id").GetGuid();
+            break;
+        }
+        Assert.NotNull(booking);
         Assert.True((await api.PutAsync($"/api/admin/viewings/{viewingId}/owner", new { ownerId = userId }, _factory.OperatorToken)).IsSuccessStatusCode);
 
         var nav = await (await api.GetAsync("/api/admin/content/nav", _factory.OperatorToken)).BodyAsync();
@@ -91,8 +118,17 @@ public sealed class AdminIdRouteMatrixTests
             ? (await item.BodyAsync()).GetProperty("id").GetGuid()
             : Guid.Empty;
 
+        // One permission row of the colleague's, so the route that deletes a permission by its own id is called with
+        // an id that exists. It also gives every case a colleague who already carries an override.
+        await api.PutAsync($"/api/admin/permissions/user/{userId}/admin.reports",
+            new { isVisible = false }, _factory.OperatorToken);
+        var listed = await (await api.GetAsync($"/api/admin/permissions/user/{userId}", _factory.OperatorToken)).BodyAsync();
+        var permissionId = listed.TryGetProperty("overrides", out var overrides) && overrides.GetArrayLength() > 0
+            ? overrides[0].GetProperty("id").GetGuid()
+            : Guid.Empty;
+
         return new Rows(userId, userToken, leadId, propertyId, projectId, campaignId, viewingId, uploadId, navId,
-            sectionId, sectionItemId);
+            sectionId, sectionItemId, permissionId);
     }
 
     public static TheoryData<string, string, string> Cases()
@@ -128,6 +164,7 @@ public sealed class AdminIdRouteMatrixTests
             ("site section item", "POST", "staff"),
             ("site section item put", "PUT", "staff"),
             ("site section item delete", "DELETE", "staff"),
+            ("site nav delete", "DELETE", "staff"),
             ("site page", "GET", "staff"),
             // Admin-only rows: a lower role never reaches the handler. The role-level switches target Customer, a
             // role no test signs in as, so the allowed Admin cell changes nothing another test depends on.
@@ -135,6 +172,10 @@ public sealed class AdminIdRouteMatrixTests
             ("permission role switch", "PUT", "admin"),
             ("permission role reset", "DELETE", "admin"),
             ("permission module switch", "PUT", "admin"),
+            ("permission role module switch", "PUT", "admin"),
+            ("permission override delete", "DELETE", "admin"),
+            ("permission component delete", "DELETE", "admin"),
+            ("permission row delete", "DELETE", "admin"),
             ("deleted restore", "POST", "admin"),
         }) data.Add(label, method, who);
         return data;
@@ -166,7 +207,7 @@ public sealed class AdminIdRouteMatrixTests
             "upload session" or "upload abort" => $"/api/admin/uploads/{rows.UploadId}",
             "upload part" => $"/api/admin/uploads/{rows.UploadId}/parts/0",
             "upload complete" => $"/api/admin/uploads/{rows.UploadId}/complete",
-            "site nav" => $"/api/admin/content/nav/{rows.NavId}",
+            "site nav" or "site nav delete" => $"/api/admin/content/nav/{rows.NavId}",
             "site section" => $"/api/admin/content/sections/{rows.SectionId}",
             "site section item" => $"/api/admin/content/sections/{rows.SectionId}/items",
             "site section item put" or "site section item delete" =>
@@ -174,6 +215,10 @@ public sealed class AdminIdRouteMatrixTests
             "permission role row" => "/api/admin/permissions/role/Customer",
             "permission role switch" or "permission role reset" => "/api/admin/permissions/role/Customer/admin.reports",
             "permission module switch" => $"/api/admin/permissions/user/{rows.UserId}/module/admin",
+            "permission role module switch" => "/api/admin/permissions/role/Customer/module/admin",
+            "permission override delete" => $"/api/admin/permissions/user/{rows.UserId}/overrides/admin",
+            "permission component delete" => $"/api/admin/permissions/user/{rows.UserId}/admin.users",
+            "permission row delete" => $"/api/admin/permissions/{rows.PermissionId}",
             "deleted restore" => $"/api/admin/deleted/project/{rows.ProjectId}/restore",
             "site page" => "/api/admin/content/pages/home",
             _ => throw new ArgumentOutOfRangeException(nameof(label))
@@ -185,7 +230,7 @@ public sealed class AdminIdRouteMatrixTests
             "campaign send" or "upload complete" or "person avatar" or "site section item" => new { },
             "project put" => new { name = "Hijacked", city = "Cairo", district = "Giza", isPublished = true },
             "property put" => new { title = "Hijacked", price = 1m, bedrooms = 1, bathrooms = 1, areaSqm = 10.0, city = "Cairo", district = "Giza", isPublished = true },
-            "person active" => new { isActive = false },
+            "person active" => new { isActive = true },
             "permission switch" => new { isVisible = false },
             "enquiry status" => new { status = "closed" },
             "enquiry next step" => new { nextStep = "hijacked" },
@@ -195,7 +240,7 @@ public sealed class AdminIdRouteMatrixTests
             "site nav" => new { label = "hijacked", url = "/hijacked", sortOrder = 99 },
             "site section" => new { title = "hijacked" },
             "site section item put" => new { title = "hijacked" },
-            "permission role switch" or "permission module switch" => new { isVisible = false },
+            "permission role switch" or "permission module switch" or "permission role module switch" => new { isVisible = false },
             "deleted restore" => new { },
             _ => null
         };
