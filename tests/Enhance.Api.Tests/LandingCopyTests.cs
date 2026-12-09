@@ -53,16 +53,18 @@ public sealed class LandingCopyTests
         }
     }
 
-    [Fact]
-    public async Task The_landing_page_carries_no_English_sentence_in_the_other_languages()
+    [Theory]
+    [InlineData("home")]
+    [InlineData("offering")]
+    public async Task Neither_page_carries_an_English_sentence_in_the_other_languages(string slug)
     {
         using var api = new Api(_factory);
-        var english = await PageAsync(api, "home", "en");
+        var english = await PageAsync(api, slug, "en");
         var englishText = CopyFields(english);
 
         foreach (var lang in OtherLanguages)
         {
-            var page = await PageAsync(api, "home", lang);
+            var page = await PageAsync(api, slug, lang);
             var translated = CopyFields(page);
             var allowed = SameWord.TryGetValue(lang, out var words) ? words : Array.Empty<string>();
             var untranslated = englishText
@@ -71,7 +73,7 @@ public sealed class LandingCopyTests
                 .Select(pair => $"{pair.Key} = {pair.Value}")
                 .ToList();
             Assert.True(untranslated.Count == 0,
-                $"{lang} still reads English on: {string.Join("; ", untranslated)}");
+                $"{slug} in {lang} still reads English on: {string.Join("; ", untranslated)}");
         }
     }
 

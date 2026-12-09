@@ -79,6 +79,15 @@ public static class SeedPipeline
             await Features.Tenancy.LandingCopyRevision.RunAsync(db, logger, ct);
         }
 
+        // The catalogue carried real developers' compound names. This moves a database seeded before the rename onto
+        // invented ones, and only where the stored text is still the seed's own. See CatalogueRename.
+        var catalogueRename = Settings.Read(config, Features.Tenancy.CatalogueRename.ConfigKey);
+        if (!string.Equals(catalogueRename?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(catalogueRename?.Trim(), "0", StringComparison.OrdinalIgnoreCase))
+        {
+            await Features.Tenancy.CatalogueRename.RunAsync(db, logger, ct);
+        }
+
         // The one-off pass that gives the workspaces made before the seed learned the other languages their menu
         // back. Off unless somebody asks for it: "report" counts the rows and writes nothing, "true" writes them,
         // and either way it only fills gaps. See TranslationBackfill for what it refuses to touch.

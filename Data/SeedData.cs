@@ -263,14 +263,14 @@ public static class SeedData
 
         var properties = new List<Property>
         {
-            NewProperty("Palm Hills Villa", "A five-bedroom villa with a private pool, a landscaped garden and a roof terrace, ten minutes from Sheikh Zayed's main gate.", PropertyType.Villa, ListingStatus.Available, 18_500_000m, 5, 6, 620, "Sheikh Zayed", "Palm Hills", projectGrove, agent, true),
+            NewProperty("Amber Grove Villa", "A five-bedroom villa with a private pool, a landscaped garden and a roof terrace, ten minutes from Sheikh Zayed's main gate.", PropertyType.Villa, ListingStatus.Available, 18_500_000m, 5, 6, 620, "Sheikh Zayed", "Amber Grove", projectGrove, agent, true),
             NewProperty("Nile View Penthouse", "A full-floor penthouse with a 60 square metre terrace facing the Nile, in a 2019 building with two lifts and a doorman.", PropertyType.Penthouse, ListingStatus.Available, 24_000_000m, 4, 4, 410, "Cairo", "Zamalek", null, agent, true),
-            NewProperty("Mivida Townhouse", "A four-bedroom townhouse in Mivida with a private garden, covered parking and access to the community club.", PropertyType.Townhouse, ListingStatus.Reserved, 12_900_000m, 4, 4, 380, "New Cairo", "Mivida", projectAurora, agent, false),
-            NewProperty("Hyde Park Duplex", "A three-bedroom duplex with a double-height living room and a private entrance, ready to move.", PropertyType.Duplex, ListingStatus.Available, 9_750_000m, 3, 3, 290, "New Cairo", "Hyde Park", projectAurora, agent, false),
-            NewProperty("Hacienda Bay Chalet", "A three-bedroom chalet a two minute walk from the beach, sold furnished with the management contract in place.", PropertyType.Chalet, ListingStatus.Available, 7_400_000m, 3, 3, 165, "North Coast", "Hacienda Bay", projectMarina, agent, true),
+            NewProperty("Cedar Line Townhouse", "A four-bedroom townhouse in Cedar Line with a private garden, covered parking and access to the community club.", PropertyType.Townhouse, ListingStatus.Reserved, 12_900_000m, 4, 4, 380, "New Cairo", "Cedar Line", projectAurora, agent, false),
+            NewProperty("North Fern Duplex", "A three-bedroom duplex with a double-height living room and a private entrance, ready to move.", PropertyType.Duplex, ListingStatus.Available, 9_750_000m, 3, 3, 290, "New Cairo", "North Fern", projectAurora, agent, false),
+            NewProperty("Saltwind Bay Chalet", "A three-bedroom chalet a two minute walk from the beach, sold furnished with the management contract in place.", PropertyType.Chalet, ListingStatus.Available, 7_400_000m, 3, 3, 165, "North Coast", "Saltwind Bay", projectMarina, agent, true),
             NewProperty("Downtown Office Floor", "A 210 square metre office floor in the New Capital's downtown district, fitted and available immediately.", PropertyType.Office, ListingStatus.Available, 6_200_000m, 0, 2, 210, "New Administrative Capital", "Downtown", null, agent, false),
-            NewProperty("Waterway Apartment", "A three-bedroom apartment overlooking the Waterway promenade, with a shared pool and gym.", PropertyType.Apartment, ListingStatus.Sold, 5_300_000m, 3, 2, 180, "Sheikh Zayed", "Waterway", null, agent, false),
-            NewProperty("Zayed Regency Villa", "A four-bedroom villa on a corner plot with a garden on three sides and a separate staff room.", PropertyType.Villa, ListingStatus.Available, 15_200_000m, 4, 5, 540, "Sheikh Zayed", "Zayed Regency", projectGrove, agent, false)
+            NewProperty("Marigold Walk Apartment", "A three-bedroom apartment overlooking the Marigold Walk promenade, with a shared pool and gym.", PropertyType.Apartment, ListingStatus.Sold, 5_300_000m, 3, 2, 180, "Sheikh Zayed", "Marigold Walk", null, agent, false),
+            NewProperty("Sunstone Park Villa", "A four-bedroom villa on a corner plot with a garden on three sides and a separate staff room.", PropertyType.Villa, ListingStatus.Available, 15_200_000m, 4, 5, 540, "Sheikh Zayed", "Sunstone Park", projectGrove, agent, false)
         };
         db.Properties.AddRange(properties);
 
@@ -278,10 +278,10 @@ public static class SeedData
         // not open with invented people in its inbox.
         var leadSeeds = !isDevelopment ? Array.Empty<(string, string, string?, string, LeadStatus, int)>() : new[]
         {
-            ("Omar Fathy", "omar.fathy@example.com", "+20 100 111 2233", "Interested in the Palm Hills villa. Is the price negotiable?", LeadStatus.New, 0),
+            ("Omar Fathy", "omar.fathy@example.com", "+20 100 111 2233", "Interested in the Amber Grove villa. Is the price negotiable?", LeadStatus.New, 0),
             ("Mariam Adel", "mariam.adel@example.com", "+20 101 222 3344", "Can I see the penthouse on Saturday morning?", LeadStatus.Contacted, 1),
-            ("Youssef Ibrahim", "youssef.i@example.com", "+20 102 333 4455", "Looking for a chalet in Hacienda Bay, cash purchase.", LeadStatus.Qualified, 4),
-            ("Hana Samir", "hana.samir@example.com", null, "Do you have anything in Mivida under 13 million?", LeadStatus.New, 2),
+            ("Youssef Ibrahim", "youssef.i@example.com", "+20 102 333 4455", "Looking for a chalet in Saltwind Bay, cash purchase.", LeadStatus.Qualified, 4),
+            ("Hana Samir", "hana.samir@example.com", null, "Do you have anything in Cedar Line under 13 million?", LeadStatus.New, 2),
             ("Tarek Nabil", "tarek.nabil@example.com", "+20 106 444 5566", "I want to list my apartment with you. Who do I talk to?", LeadStatus.New, 6),
             ("Dina Mostafa", "dina.mostafa@example.com", "+20 109 555 6677", "Requested a viewing for the duplex next week.", LeadStatus.Closed, 3)
         };
@@ -331,7 +331,6 @@ public static class SeedData
             Tr("fr", "nav", nav[i].Id.ToString(), "label", navFrench[i]);
         }
 
-        Tr("ar", "page", offering.Id.ToString(), "title", "ما نقدمه");
 
 
         for (var i = 0; i < properties.Count; i++)
@@ -545,14 +544,14 @@ public static class SeedData
 
     private static (string Title, string Description) PropertyArabic(int index) => index switch
     {
-        0 => ("فيلا بالم هيلز", "فيلا خمس غرف بحمام سباحة خاص وحديقة منسقة وروف، على عشر دقايق من بوابة الشيخ زايد."),
+        0 => ("فيلا أمبر جروف", "فيلا خمس غرف بحمام سباحة خاص وحديقة منسقة وروف، على عشر دقايق من بوابة الشيخ زايد."),
         1 => ("بنتهاوس بفيو النيل", "بنتهاوس بدور كامل بتراس ستين متر على النيل، في مبنى ٢٠١٩ بأسانسيرين وبواب."),
-        2 => ("تاون هاوس ميفيدا", "تاون هاوس أربع غرف بحديقة خاصة وجراج مغطى وعضوية الكلوب."),
-        3 => ("دوبلكس هايد بارك", "دوبلكس تلات غرف بصالة بارتفاع دورين ومدخل خاص، جاهز للسكن."),
-        4 => ("شاليه هاسيندا باي", "شاليه تلات غرف على دقيقتين من البحر، مفروش ومعاه عقد إدارة."),
+        2 => ("تاون هاوس سيدر لاين", "تاون هاوس أربع غرف بحديقة خاصة وجراج مغطى وعضوية الكلوب."),
+        3 => ("دوبلكس نورث فيرن", "دوبلكس تلات غرف بصالة بارتفاع دورين ومدخل خاص، جاهز للسكن."),
+        4 => ("شاليه سولت ويند باي", "شاليه تلات غرف على دقيقتين من البحر، مفروش ومعاه عقد إدارة."),
         5 => ("دور مكتبي داون تاون", "دور مكتبي ٢١٠ متر في داون تاون العاصمة الإدارية، متشطب ومتاح فوراً."),
-        6 => ("شقة ووتر واي", "شقة تلات غرف على كورنيش الووتر واي، بحمام سباحة وصالة جيم مشتركة."),
-        _ => ("فيلا زايد ريجنسي", "فيلا أربع غرف على ناصية بحديقة من تلات جهات وغرفة خدم منفصلة.")
+        6 => ("شقة ماريجولد ووك", "شقة تلات غرف على كورنيش ماريجولد ووك، بحمام سباحة وصالة جيم مشتركة."),
+        _ => ("فيلا صن ستون بارك", "فيلا أربع غرف على ناصية بحديقة من تلات جهات وغرفة خدم منفصلة.")
     };
 
     /// <summary>

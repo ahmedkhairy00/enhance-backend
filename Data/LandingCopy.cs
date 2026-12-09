@@ -222,6 +222,12 @@ public static class LandingCopy
             "الكتالوج اليوم", "El catálogo hoy", "Le catalogue aujourd'hui", "Der Katalog heute"),
 
         // ---------------------------------------------------------------- what we offer
+        // The page's own title was never translated: the seeder wrote "What we offer" into the Title column and only
+        // an older Arabic row existed, so Spanish, French and German showed the English title on the page itself.
+        new("offering", "", "title",
+            "What we offer", "What we offer",
+            "ما نقدمه", "Lo que ofrecemos", "Ce que nous proposons", "Was wir bieten"),
+
         new("offering", "", "metaDescription",
             "The product behind the site: property catalogue, media pipeline, client pipeline and multi-language content.",
             "What we offer our clients: a catalogue you can search, projects with their delivery dates, a viewing you can book, and one named advisor who answers.",

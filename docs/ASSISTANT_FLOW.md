@@ -20,7 +20,7 @@ A conversation on the public site, not a form. One question at a time, in the vi
    backend can satisfy in that location.
 4. It then shows two or three concrete matches from `/api/properties` (title, price, type, area,
    delivery), and asks which one they want to see. If nothing matches, it says so plainly and offers
-   the nearest thing that does exist, with the difference named ("closest is a duplex in Mivida at
+   the nearest thing that does exist, with the difference named ("closest is a duplex in Cedar Line at
    12.4M, 8% above your range").
 5. Contact: name, then phone or email, one field at a time, validated with the same rule set the API
    enforces. It says why it needs each one.
