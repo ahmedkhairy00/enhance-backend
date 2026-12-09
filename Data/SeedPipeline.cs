@@ -57,5 +57,16 @@ public static class SeedPipeline
         {
             logger.LogInformation("Demo workspaces are disabled");
         }
+
+        // The one-off pass that gives the workspaces made before the seed learned the other languages their menu
+        // back. Off unless somebody asks for it: "report" counts the rows and writes nothing, "true" writes them,
+        // and either way it only fills gaps. See TranslationBackfill for what it refuses to touch.
+        var backfill = Settings.Read(config, Features.Tenancy.TranslationBackfill.ConfigKey);
+        if (!string.IsNullOrWhiteSpace(backfill))
+        {
+            var apply = backfill.Trim().ToLowerInvariant() is "true" or "1" or "yes" or "apply";
+            await Features.Tenancy.TranslationBackfill.RunAsync(db, apply, logger, ct);
+            if (apply) await Features.Tenancy.TranslationBackfill.ApplyAsync(db, logger, ct);
+        }
     }
 }
