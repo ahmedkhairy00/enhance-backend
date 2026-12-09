@@ -82,7 +82,8 @@ public static class AuthEndpoints
                     RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct))));
         })
         .WithName("Login")
-        .AllowAnonymous();
+        .AllowAnonymous()
+        .RequireRateLimiting("login");
 
         group.MapGet("/me", async (ClaimsPrincipal principal, UserManager<AppUser> users, AppDbContext db, CancellationToken ct) =>
         {

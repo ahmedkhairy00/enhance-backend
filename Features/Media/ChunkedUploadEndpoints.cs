@@ -46,7 +46,8 @@ public static class ChunkedUploadEndpoints
 
         // 1. Start a session. The client sends the size and the content type it believes it has.
         uploads.MapPost("/", async (InitUploadRequest request, AppDbContext db, ITenantContext tenant, MediaService mediaService,
-            IOptions<MediaOptions> options, ClaimsPrincipal principal, CancellationToken ct) =>
+            IOptions<MediaOptions> options, ClaimsPrincipal principal,
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.FileName)) return ApiResults.BadRequest("fileName is required.");
             if (request.SizeBytes <= 0) return ApiResults.BadRequest("sizeBytes must be greater than zero.");
@@ -57,8 +58,13 @@ public static class ChunkedUploadEndpoints
             if (mediaService.VideoPassthrough && contentType.Equals("video/quicktime", StringComparison.OrdinalIgnoreCase))
                 return ApiResults.BadRequest("Send MP4 or WebM video. Videos are stored as uploaded, and .mov does not play in Chrome or Firefox.");
 
+            // Two ceilings, both real: the workspace quota the operator configured, and the storage the plan sells.
             var quotaError = await mediaService.QuotaErrorAsync(request.SizeBytes, ct);
             if (quotaError is not null) return ApiResults.Conflict(quotaError);
+            var storageLimit = await entitlements.DenyReasonAsync(
+                Enhance.Api.Infrastructure.Subscriptions.PlanLimit.StorageMb,
+                (int)Math.Ceiling(request.SizeBytes / 1048576.0), ct);
+            if (storageLimit is not null) return ApiResults.Forbidden(storageLimit);
 
             var chunkSize = request.ChunkSize is > 0 ? Math.Min(request.ChunkSize.Value, MaxChunkSize) : DefaultChunkSize;
             var totalChunks = (int)Math.Ceiling(request.SizeBytes / (double)chunkSize);

@@ -33,7 +33,8 @@ public static class BillingEndpoints
         .WithName("GetSubscription")
         .RequireAuthorization("Staff");
 
-        var admin = app.MapGroup("/admin/billing").WithTags("Admin: Billing").RequireAuthorization("Admin");
+        var admin = app.MapGroup("/admin/billing").WithTags("Admin: Billing").RequireAuthorization("Admin")
+            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.billing"));
 
         admin.MapPut("/subscription", async (ChangePlanRequest request, AppDbContext db, CancellationToken ct) =>
         {

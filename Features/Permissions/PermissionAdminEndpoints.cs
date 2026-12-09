@@ -48,7 +48,8 @@ public static class PermissionAdminEndpoints
 {
     public static IEndpointRouteBuilder MapPermissionAdminEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin");
+        var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin")
+            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.permissions"));
 
         // The catalogue is what this caller may hand out. A console component appears only for someone who holds
         // it, so a workspace admin never sees a switch they would be refused for using.
@@ -139,6 +140,7 @@ public static class PermissionAdminEndpoints
             if (roleName is null) return ApiResults.NotFound($"Role '{role}' was not found.");
             if (!ComponentRegistry.Exists(componentKey)) return UnknownComponent(componentKey);
             if (await PlatformGrantGuard.DenyAsync(db, principal, componentKey, ct) is { } denied) return denied;
+            if (RefuseLockout(componentKey, roleName, request.IsVisible) is { } locked) return locked;
 
             var row = await UpsertAsync(db, ComponentRegistry.Canonical(componentKey), roleName, null, request.IsVisible, Actor(principal), ct);
             await db.SaveChangesAsync(ct);
@@ -205,6 +207,8 @@ public static class PermissionAdminEndpoints
             var module = ComponentRegistry.Module(moduleKey);
             if (module is null) return ApiResults.NotFound($"Module '{moduleKey}' was not found.");
             if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(module.Key).Select(c => c.Key), ct) is { } denied) return denied;
+            if (ComponentRegistry.InModule(module.Key).Any(c => RefuseLockout(c.Key, roleName, request.IsVisible) is not null))
+                return ApiResults.BadRequest("The Admin role cannot switch off the permission screen for itself: that would leave nobody able to switch it back on.");
 
             var changed = await SwitchModuleAsync(db, module.Key, roleName, null, request.IsVisible, Actor(principal), ct);
             return Results.Ok(new ModuleSwitchResult(changed, await CountsForRoleAsync(db, roleName, ct)));
@@ -267,6 +271,18 @@ public static class PermissionAdminEndpoints
         title: "Unknown component",
         detail: $"'{componentKey}' is not a component in the registry.",
         statusCode: StatusCodes.Status422UnprocessableEntity);
+
+    /// <summary>
+    /// The one switch that can lock a workspace out of its own permission screen. Everything else can be undone by
+    /// an admin from that screen; this one cannot, so it is refused rather than left as a trap.
+    /// </summary>
+    private static IResult? RefuseLockout(string componentKey, string? roleName, bool isVisible)
+    {
+        if (isVisible) return null;
+        if (!string.Equals(componentKey, ComponentRegistry.AdminPermissions, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!string.Equals(roleName, "Admin", StringComparison.OrdinalIgnoreCase)) return null;
+        return ApiResults.BadRequest("The Admin role cannot switch off the permission screen for itself: that would leave nobody able to switch it back on.");
+    }
 
     private static Guid? Actor(ClaimsPrincipal principal) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;

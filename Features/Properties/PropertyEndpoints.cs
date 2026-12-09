@@ -82,7 +82,8 @@ public static class PropertyEndpoints
         .WithName("GetProperty")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Admin");
+        var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Admin")
+            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.properties"));
 
         admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1, int pageSize = 20) =>
         {

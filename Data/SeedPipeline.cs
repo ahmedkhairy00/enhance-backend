@@ -20,14 +20,24 @@ public static class SeedPipeline
 
         // Both switches default to on, and neither implies the other.
         var seedEnabled = Settings.ReadBool(config, "Seed:Enabled") ?? true;
-        var demoTenants = Settings.ReadBool(config, DemoTenantSeed.ConfigKey) ?? true;
+
+        // Demo workspaces are a demonstration, not a default. They hold invented companies and fixed passwords, so
+        // a deployment has to ask for them by name, and production refuses even when it asks: a real customer's
+        // platform must never carry accounts whose password is in the repository.
+        var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
+        var askedForDemo = Settings.ReadBool(config, DemoTenantSeed.ConfigKey) ?? false;
+        var demoTenants = askedForDemo && !environment.IsProduction();
+        if (askedForDemo && environment.IsProduction())
+        {
+            logger.LogError("Demo workspaces were requested but this is Production: they were NOT created. " +
+                            "Demo accounts carry fixed passwords and belong in a demonstration environment only.");
+        }
 
         // Outside Development the seeder never invents an admin password, and a database with no languages is the
         // one state that needs one, because that is where the admin is created. A missing variable must not take the
         // site down: the whole seed is skipped and the API serves. An empty catalogue is recoverable, an API that
         // answers nothing is not. The guard in the seeder is untouched, so no admin is ever created with a known
         // password, and nothing is written on this path, not even the tenant row.
-        var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
         var passwordMissing = !environment.IsDevelopment() && string.IsNullOrWhiteSpace(Settings.Read(config, "Seed:AdminPassword"));
         if (passwordMissing && !await db.Languages.AnyAsync(ct))
         {

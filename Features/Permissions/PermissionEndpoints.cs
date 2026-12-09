@@ -37,7 +37,8 @@ public static class PermissionEndpoints
         .WithName("GetMyPermissions")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin");
+        var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin")
+            .AddEndpointFilter(ComponentGuard.Require("admin.permissions"));
 
         // `subject` is role:Sales or user:<id>. With it, the server resolves each component's visibility
         // (person override, then role, then visible) so the screen displays the same answer the API enforces.

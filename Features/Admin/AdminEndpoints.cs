@@ -10,7 +10,8 @@ namespace Enhance.Api.Features.Admin;
 
 public sealed record AdminOverviewDto(
     int Properties, int PublishedProperties, int Projects, int Leads, int NewLeads, int Users, int ActiveUsers,
-    int MediaAssets, long StorageBytes, int Campaigns, int Translations, string Tenant, int Tenants);
+    int MediaAssets, long StorageBytes, int Campaigns, int Translations, string Tenant, int Tenants,
+    string Scope = "workspace");
 
 public sealed record AdminUserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive,
     string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl);
@@ -29,24 +30,38 @@ public static class AdminEndpoints
     {
         var admin = app.MapGroup("/admin").WithTags("Admin").RequireAuthorization("Admin");
 
-        admin.MapGet("/overview", async (AppDbContext db, ITenantInfo tenantInfo, ClaimsPrincipal user, CancellationToken ct) =>
+        // The dashboard is for everyone who can open the back office, but the numbers are scoped: an admin or a
+        // manager reads the whole workspace, and a salesperson or an editor reads their own book. A screen that
+        // refuses the person whose numbers it shows is a broken screen, and a screen that shows a salesperson the
+        // whole team's figures is a leak. Scope says which one the caller is looking at.
+        app.MapGet("/admin/overview", async (AppDbContext db, ITenantInfo tenantInfo, ClaimsPrincipal user, CancellationToken ct) =>
         {
+            var isManager = user.IsInRole("Admin") || user.IsInRole("Manager");
+            var me = Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed) ? parsed : Guid.Empty;
+
+            var properties = isManager ? db.Properties : db.Properties.Where(p => p.AgentId == me);
+            var leads = isManager ? db.Leads : db.Leads.Where(l => l.OwnerId == me);
+
             var overview = new AdminOverviewDto(
-                await db.Properties.CountAsync(ct),
-                await db.Properties.CountAsync(p => p.IsPublished, ct),
-                await db.Projects.CountAsync(ct),
-                await db.Leads.CountAsync(ct),
-                await db.Leads.CountAsync(l => l.Status == LeadStatus.New, ct),
-                await db.Users.CountAsync(ct),
-                await db.Users.CountAsync(u => u.IsActive, ct),
-                await db.MediaAssets.CountAsync(ct),
-                await db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0,
-                await db.EmailCampaigns.CountAsync(ct),
-                await db.Translations.CountAsync(ct),
+                await properties.CountAsync(ct),
+                await properties.CountAsync(p => p.IsPublished, ct),
+                isManager ? await db.Projects.CountAsync(ct) : 0,
+                await leads.CountAsync(ct),
+                await leads.CountAsync(l => l.Status == LeadStatus.New),
+                isManager ? await db.Users.CountAsync(ct) : 0,
+                isManager ? await db.Users.CountAsync(u => u.IsActive, ct) : 0,
+                isManager ? await db.MediaAssets.CountAsync(ct) : 0,
+                isManager ? await db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0 : 0,
+                isManager ? await db.EmailCampaigns.CountAsync(ct) : 0,
+                isManager ? await db.Translations.CountAsync(ct) : 0,
                 tenantInfo.Slug,
-                user.IsInRole("PlatformOwner") ? await db.Tenants.CountAsync(t => t.IsActive, ct) : 1);
+                user.IsInRole("PlatformOwner") ? await db.Tenants.CountAsync(t => t.IsActive, ct) : 1,
+                isManager ? "workspace" : "mine");
             return Results.Ok(overview);
-        });
+        })
+        .RequireAuthorization("Staff")
+        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.overview"))
+        .WithName("AdminOverview");
 
         admin.MapGet("/users", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25) =>
         {
@@ -61,10 +76,12 @@ public static class AdminEndpoints
             var mapped = users.Select(u => new AdminUserDto(u.Id, u.Email ?? string.Empty, u.FullName, u.JobTitle, u.IsActive,
                 roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty).ToArray(), u.CreatedAt, u.AvatarUrl)).ToList();
             return Results.Ok(new PagedResult<AdminUserDto>(mapped, currentPage, size, total));
-        });
+        })
+        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
 
         admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
-            ILookupNormalizer lookup, CancellationToken ct) =>
+            ILookupNormalizer lookup, Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements,
+            CancellationToken ct) =>
         {
             var role = string.IsNullOrWhiteSpace(request.Role) ? "Editor" : request.Role;
             var errors = new FieldErrors()
@@ -74,6 +91,11 @@ public static class AdminEndpoints
                 .In("role", role, RuleSet.Roles)
                 .Custom("jobTitle", request.JobTitle is { Length: > 80 }, "jobTitle must be at most 80 characters.");
             if (errors.Any) return errors.Problem();
+
+            // A person is a seat, and a plan says how many seats it sells. Without this an expired or small plan
+            // could keep adding people forever, which is the trial that never ends.
+            var seatLimit = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Users, 1, ct);
+            if (seatLimit is not null) return ApiResults.Forbidden(seatLimit);
 
             // The account table is shared by every workspace, so an email is unique across the platform, not just
             // inside this one. Identity's own check only sees this workspace (every user query is tenant filtered),
@@ -96,7 +118,8 @@ public static class AdminEndpoints
             if (!created.Succeeded) return ApiResults.BadRequest(string.Join(" ", created.Errors.Select(e => e.Description)));
             await users.AddToRoleAsync(user, role);
             return Results.Created($"/api/admin/users/{user.Id}", new { user.Id, user.Email, role });
-        });
+        })
+        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
 
         admin.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users, CancellationToken ct) =>
         {
@@ -105,7 +128,8 @@ public static class AdminEndpoints
             user.IsActive = request.IsActive;
             await users.UpdateAsync(user);
             return Results.NoContent();
-        });
+        })
+        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
 
         admin.MapGet("/tenants", async (AppDbContext db, UserManager<AppUser> users, ClaimsPrincipal user, CancellationToken ct) =>
         {

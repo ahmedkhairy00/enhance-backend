@@ -24,7 +24,8 @@ public static class CampaignEndpoints
 {
     public static IEndpointRouteBuilder MapCampaignEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Admin");
+        var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Admin")
+            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.campaigns"));
 
         admin.MapGet("/", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 20) =>
         {
@@ -50,8 +51,15 @@ public static class CampaignEndpoints
                 campaign.TotalCount, campaign.SentCount, campaign.FailedCount, campaign.SkippedCount, campaign.CreatedAt, recipients));
         });
 
-        admin.MapPost("/", async (CreateCampaignRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        admin.MapPost("/", async (CreateCampaignRequest request, AppDbContext db, ClaimsPrincipal principal,
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
         {
+            // Campaigns are a plan feature, not a count: the starter plan does not include them at all.
+            var snapshot = await entitlements.SnapshotAsync(ct);
+            if (!snapshot.AllowsCampaigns)
+                return ApiResults.Forbidden(snapshot.IsReadOnly
+                    ? "This workspace is read only because the subscription is not active."
+                    : $"Campaigns are not included in the {snapshot.PlanName} plan.");
             var errors = new FieldErrors()
                 .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
                 .Length("subject", request.Subject, RuleSet.NameMin, 200)

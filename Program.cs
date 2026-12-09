@@ -33,6 +33,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Enhance.Api.Infrastructure.Configuration;
 using Microsoft.AspNetCore.DataProtection;
+using System.Threading.RateLimiting;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -223,6 +224,40 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
     policy.WithOrigins(origins.ToArray()).AllowAnyHeader().AllowAnyMethod()));
 
 builder.Services.AddProblemDetails();
+
+// Nothing stopped a script from trying a thousand passwords a minute, and nothing stopped one from filling the
+// public forms. These are ceilings on the few routes an anonymous caller can reach, per address, from configuration
+// so an operator can tighten them without a deploy.
+var loginPerMinute = config.GetValue("RateLimiting:LoginPerMinute", 100);
+var signupPerHour = config.GetValue("RateLimiting:SignupPerHour", 20);
+var publicPerMinute = config.GetValue("RateLimiting:PublicPerMinute", 60);
+var leadsPerMinute = config.GetValue("RateLimiting:LeadsPerMinute", 30);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, ct) =>
+    {
+        context.HttpContext.Response.ContentType = "application/problem+json";
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            type = "https://httpstatuses.io/429",
+            title = "Too many requests",
+            detail = "Slow down and try again in a minute.",
+            status = 429
+        }, ct);
+    };
+
+    static string Address(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    options.AddPolicy("login", http => RateLimitPartition.GetFixedWindowLimiter("login:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = loginPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("signup", http => RateLimitPartition.GetFixedWindowLimiter("signup:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = signupPerHour, Window = TimeSpan.FromHours(1) }));
+    options.AddPolicy("public", http => RateLimitPartition.GetFixedWindowLimiter("public:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = publicPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("leads", http => RateLimitPartition.GetFixedWindowLimiter("leads:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = leadsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+});
 builder.Services.AddEndpointsApiExplorer();
 var swaggerEnabled = config.GetValue("Swagger:Enabled", true);
 if (swaggerEnabled) builder.Services.AddSwaggerGen();
@@ -232,6 +267,9 @@ builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
     o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
     o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+    // JSON is data, and it is served with a JSON content type and nosniff. Escaping markup as well costs a few
+    // bytes and means a stored payload stays inert even if something later renders the body as a page.
+    o.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Default;
 });
 
 builder.Services.Configure<FormOptions>(o => o.MultipartBodyLengthLimit = 209_715_200);
@@ -295,7 +333,24 @@ if (rejectedOrigins.Count > 0)
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+
+// Headers a browser needs before it can trust anything this API says. JSON answers are told they may not load
+// anything at all, which is what makes a stored payload harmless if a client ever renders it as a document; the
+// media route is exempt because it serves images and video on purpose.
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "no-referrer";
+    headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
+    if (context.Request.Path.StartsWithSegments("/api"))
+        headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+    await next();
+});
+
 app.UseCors();
+app.UseRateLimiter();
 app.UseMiddleware<TenantResolutionMiddleware>();
 if (swaggerEnabled)
 {

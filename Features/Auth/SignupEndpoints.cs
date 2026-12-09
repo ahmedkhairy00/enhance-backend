@@ -101,7 +101,8 @@ public static class SignupEndpoints
         })
         .AllowAnonymous()
         .WithTags("Auth")
-        .WithName("Signup");
+        .WithName("Signup")
+        .RequireRateLimiting("signup");
 
         // Anonymous on purpose: the landing page asks this before anyone has signed up, and the console asks it
         // for the create dialog. Three fields, no identifiers, nothing that belongs to anyone.
@@ -115,7 +116,8 @@ public static class SignupEndpoints
         })
         .AllowAnonymous()
         .WithTags("Auth")
-        .WithName("TrialOffer");
+        .WithName("TrialOffer")
+        .RequireRateLimiting("public");
 
         return app;
     }

@@ -18,10 +18,12 @@ public static class MediaEndpoints
 
     public static IEndpointRouteBuilder MapMediaEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Staff");
+        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Staff")
+            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.media"));
 
         admin.MapPost("/", async (HttpContext http, AppDbContext db, MediaService mediaService,
-            IStorageService storage, IOptions<MediaOptions> options, CancellationToken ct) =>
+            IStorageService storage, IOptions<MediaOptions> options,
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
         {
             if (!http.Request.HasFormContentType)
                 return ApiResults.BadRequest("Send the file as multipart/form-data with the field name 'file'.");
@@ -31,6 +33,11 @@ public static class MediaEndpoints
             if (file is null || file.Length == 0) return ApiResults.BadRequest("A file is required in the 'file' field.");
             if (file.Length > options.Value.MaxUploadBytes)
                 return ApiResults.BadRequest($"File is larger than the {options.Value.MaxUploadBytes / (1024 * 1024)} MB limit.");
+
+            var storageLimit = await entitlements.DenyReasonAsync(
+                Enhance.Api.Infrastructure.Subscriptions.PlanLimit.StorageMb,
+                (int)Math.Ceiling(file.Length / 1048576.0), ct);
+            if (storageLimit is not null) return ApiResults.Forbidden(storageLimit);
 
             var contentType = file.ContentType ?? string.Empty;
             if (!AllowedImageTypes.Contains(contentType) && !AllowedVideoTypes.Contains(contentType))

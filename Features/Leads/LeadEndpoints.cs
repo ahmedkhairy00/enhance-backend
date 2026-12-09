@@ -38,6 +38,20 @@ public static class LeadEndpoints
         catch { return null; }
     }
 
+    private static bool IsManager(ClaimsPrincipal principal) =>
+        principal.IsInRole("Admin") || principal.IsInRole("Manager");
+
+    private static Guid CurrentUserId(ClaimsPrincipal principal) =>
+        Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
+
+    /// <summary>
+    /// An enquiry carries a visitor's name, phone, email and the assistant transcript. A salesperson or an editor
+    /// works the enquiries that are theirs and cannot read or move anybody else's, including an unassigned one,
+    /// which belongs to whoever can assign it.
+    /// </summary>
+    private static bool MayWork(ClaimsPrincipal principal, Lead lead) =>
+        IsManager(principal) || (lead.OwnerId is { } owner && owner == CurrentUserId(principal));
+
     public static IEndpointRouteBuilder MapLeadEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/leads", async (LeadRequest request, AppDbContext db, LeadRoutingService routing, CancellationToken ct) =>
@@ -96,7 +110,8 @@ public static class LeadEndpoints
         })
         .WithTags("Leads")
         .WithName("CreateLead")
-        .AllowAnonymous();
+        .AllowAnonymous()
+        .RequireRateLimiting("leads");
 
         var admin = app.MapGroup("/admin/leads").WithTags("Admin: Leads").RequireAuthorization("Staff");
 
@@ -104,10 +119,14 @@ public static class LeadEndpoints
         {
             var query = db.Leads.AsNoTracking().Include(l => l.Property).Include(l => l.Owner).AsQueryable();
 
-            // A salesperson sees the enquiries they own. Managers and admins see the whole board.
-            var isManager = principal.IsInRole("Admin") || principal.IsInRole("Manager");
-            if (!isManager && Guid.TryParse(principal.FindFirstValue(System.Security.Claims.ClaimTypes.NameIdentifier), out var me))
-                query = query.Where(l => l.OwnerId == me || l.OwnerId == null);
+            // A salesperson sees the enquiries they own. Managers and admins see the whole board. An unassigned
+            // enquiry is nobody's yet, and it carries a visitor's name, phone, email and the assistant transcript:
+            // it stays with the people who can assign it, which is what the viewing list already does.
+            if (!IsManager(principal))
+            {
+                var me = CurrentUserId(principal);
+                query = query.Where(l => l.OwnerId == me);
+            }
             if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<LeadStatus>(status, true, out var parsed))
                 query = query.Where(l => l.Status == parsed);
 
@@ -123,10 +142,10 @@ public static class LeadEndpoints
             return Results.Ok(new PagedResult<LeadDto>(mapped, currentPage, size, total));
         });
 
-        admin.MapPatch("/{id:guid}/status", async (Guid id, LeadStatusRequest request, AppDbContext db, CancellationToken ct) =>
+        admin.MapPatch("/{id:guid}/status", async (Guid id, LeadStatusRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct);
-            if (lead is null) return ApiResults.NotFound("Lead not found.");
+            if (lead is null || !MayWork(principal, lead)) return ApiResults.NotFound("Lead not found.");
             if (!Enum.TryParse<LeadStatus>(request.Status, true, out var parsed))
                 return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
             lead.Status = parsed;
@@ -165,9 +184,12 @@ public static class LeadEndpoints
         })
         .WithName("GetLeadRouting");
 
-        admin.MapPut("/{id:guid}/owner", async (Guid id, AssignLeadRequest request, AppDbContext db,
+        admin.MapPut("/{id:guid}/owner", async (Guid id, AssignLeadRequest request, AppDbContext db, ClaimsPrincipal principal,
             LeadRoutingService routing, CancellationToken ct) =>
         {
+            // Handing an enquiry to a person is the manager's move. If a salesperson could do it they could assign
+            // themselves any enquiry in the workspace, which is the scoping above undone in one request.
+            if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can assign an enquiry.");
             var lead = await db.Leads.Include(l => l.Property).FirstOrDefaultAsync(l => l.Id == id, ct);
             if (lead is null) return ApiResults.NotFound("Lead not found.");
             var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
@@ -184,10 +206,10 @@ public static class LeadEndpoints
         })
         .WithName("AssignLead");
 
-        admin.MapPut("/{id:guid}/next-step", async (Guid id, NextStepRequest request, AppDbContext db, CancellationToken ct) =>
+        admin.MapPut("/{id:guid}/next-step", async (Guid id, NextStepRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct);
-            if (lead is null) return ApiResults.NotFound("Lead not found.");
+            if (lead is null || !MayWork(principal, lead)) return ApiResults.NotFound("Lead not found.");
             lead.NextStep = request.NextStep?.Trim();
             lead.NextStepDueAt = request.DueAt;
             await db.SaveChangesAsync(ct);

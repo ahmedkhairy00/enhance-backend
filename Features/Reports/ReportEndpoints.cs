@@ -1,6 +1,8 @@
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Features.Permissions;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 
 namespace Enhance.Api.Features.Reports;
 
@@ -19,20 +21,35 @@ public sealed record MapPointDto(Guid Id, string Kind, string Name, string City,
 public sealed record ReportsDto(IReadOnlyList<ReportKpi> Kpis, IReadOnlyList<PropertyPerformanceDto> BestSelling,
     IReadOnlyList<PropertyPerformanceDto> WorstSelling, IReadOnlyList<UserPerformanceDto> TopUsers,
     IReadOnlyList<UserPerformanceDto> Leaderboard, IReadOnlyList<MonthPointDto> Monthly,
-    IReadOnlyList<StatusCountDto> LeadsByStatus, IReadOnlyList<MapPointDto> Map);
+    IReadOnlyList<StatusCountDto> LeadsByStatus, IReadOnlyList<MapPointDto> Map, string Scope = "workspace");
 
 public static class ReportEndpoints
 {
     public static IEndpointRouteBuilder MapReportEndpoints(this IEndpointRouteBuilder app)
     {
-        var reports = app.MapGroup("/admin/reports").WithTags("Admin: Reports").RequireAuthorization("Manager");
+        // Every role that can open the dashboard may read these numbers, scoped the same way the overview is: an
+        // admin or a manager sees the workspace, a salesperson or an editor sees their own book and only their own
+        // row on the leaderboard.
+        var reports = app.MapGroup("/admin/reports").WithTags("Admin: Reports")
+            .RequireAuthorization("Staff")
+            .AddEndpointFilter(ComponentGuard.Require("admin.reports"));
 
-        reports.MapGet("/", async (AppDbContext db, CancellationToken ct) =>
+        reports.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
-            var properties = await db.Properties.AsNoTracking()
-                .Include(p => p.Leads).Include(p => p.Agent).ToListAsync(ct);
-            var leads = await db.Leads.AsNoTracking().ToListAsync(ct);
-            var users = await db.Users.AsNoTracking().ToListAsync(ct);
+            var isManager = principal.IsInRole("Admin") || principal.IsInRole("Manager");
+            var me = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed) ? parsed : Guid.Empty;
+
+            var propertyQuery = db.Properties.AsNoTracking().Include(p => p.Leads).Include(p => p.Agent).AsQueryable();
+            if (!isManager) propertyQuery = propertyQuery.Where(p => p.AgentId == me);
+            var properties = await propertyQuery.ToListAsync(ct);
+
+            var leadQuery = db.Leads.AsNoTracking().AsQueryable();
+            if (!isManager) leadQuery = leadQuery.Where(l => l.OwnerId == me);
+            var leads = await leadQuery.ToListAsync(ct);
+
+            var userQuery = db.Users.AsNoTracking().AsQueryable();
+            if (!isManager) userQuery = userQuery.Where(u => u.Id == me);
+            var users = await userQuery.ToListAsync(ct);
             var userRoles = await db.UserRoles.AsNoTracking().ToListAsync(ct);
             var roles = await db.Roles.AsNoTracking().ToDictionaryAsync(r => r.Id, r => r.Name ?? string.Empty, ct);
 
@@ -109,7 +126,8 @@ public static class ReportEndpoints
                     point.Value.Lat, point.Value.Lng, point.Value.IsExact, property.Status.ToString(), property.Price, property.Currency));
             }
 
-            return Results.Ok(new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus, map));
+            return Results.Ok(new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus, map,
+                isManager ? "workspace" : "mine"));
         })
         .WithName("GetReports");
 

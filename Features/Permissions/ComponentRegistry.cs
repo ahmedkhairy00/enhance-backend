@@ -17,6 +17,9 @@ public static class ComponentRegistry
     /// <summary>The module whose components belong to the operator's console rather than to one workspace.</summary>
     public const string PlatformModule = "platform";
 
+    /// <summary>The screen that decides every other switch, and the one that cannot be switched off for Admin.</summary>
+    public const string AdminPermissions = "admin.permissions";
+
     public const string PlatformWorkspaces = "platform.workspaces";
     public const string PlatformCreate = "platform.create";
     public const string PlatformDeactivate = "platform.deactivate";
@@ -49,7 +52,7 @@ public static class ComponentRegistry
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list."),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending."),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles."),
-        new("admin.permissions", "Component permissions", "Admin", "admin", "This screen."),
+        new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen."),
         new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades."),
         new(PlatformWorkspaces, "Workspace list", "Platform", PlatformModule, "Every workspace on the platform, what is inside each one, and the totals across all of them."),
         new(PlatformCreate, "Create a workspace", "Platform", PlatformModule, "Start a workspace on a free trial and hand it to its owner."),
