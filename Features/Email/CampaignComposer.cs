@@ -52,6 +52,13 @@ public static class CampaignComposer
         ComposeBodyAsync(db, storage, options, CampaignBlocks.Parse(campaign.BlocksJson).Blocks, campaign.HtmlBody,
             campaign.TextBody, ct);
 
+    /// <summary>
+    /// What the layout prints above the body. A body built from blocks carries its own headline in its banner, so the
+    /// subject is not printed a second time above it; a body that is one HTML string has no headline of its own, and
+    /// the subject is the only thing that can name it.
+    /// </summary>
+    private static string Heading(string subject, ComposedBody body) => body.UsesBlocks ? string.Empty : subject;
+
     /// <summary>One message, wrapped in the platform layout for one recipient's unsubscribe link.</summary>
     public static string Wrap(string brand, string subject, string? preheader, ComposedBody body, string? unsubscribeUrl) =>
         EmailTemplates.Wrap(brand, subject, body.Html, unsubscribeUrl, null, preheader);
@@ -61,8 +68,8 @@ public static class CampaignComposer
     {
         var brand = await BrandAsync(db, ct);
         var body = await ComposeBodyAsync(db, storage, options, campaign, ct);
-        return new ComposedCampaign(Wrap(brand, campaign.Subject, campaign.Preheader, body, unsubscribeUrl), body.Text,
-            body.BlockCount, body.UsesBlocks);
+        return new ComposedCampaign(Wrap(brand, Heading(campaign.Subject, body), campaign.Preheader, body, unsubscribeUrl),
+            body.Text, body.BlockCount, body.UsesBlocks);
     }
 
     public static async Task<ComposedCampaign> ComposeAsync(AppDbContext db, IStorageService storage, EmailOptions options,
@@ -70,7 +77,7 @@ public static class CampaignComposer
         string? unsubscribeUrl, CancellationToken ct)
     {
         var body = await ComposeBodyAsync(db, storage, options, blocks, htmlBody, textBody, ct);
-        return new ComposedCampaign(Wrap(brand, subject, preheader, body, unsubscribeUrl), body.Text, body.BlockCount,
-            body.UsesBlocks);
+        return new ComposedCampaign(Wrap(brand, Heading(subject, body), preheader, body, unsubscribeUrl), body.Text,
+            body.BlockCount, body.UsesBlocks);
     }
 }

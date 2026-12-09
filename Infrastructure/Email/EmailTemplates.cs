@@ -46,6 +46,13 @@ public static class EmailTemplates
             : $"<div style=\"display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;color:transparent;height:0;width:0;font-size:1px;line-height:1px\">{WebUtility.HtmlEncode(preheader)}</div>";
         var closing = WebUtility.HtmlEncode(footerNote ?? $"Sent by {brand}. Replies reach a real advisor.");
 
+        // A body that carries its own headline - a campaign's banner block does - must not be given a second one above
+        // it. The subject is already the subject; printing it again as a heading made a sender type it once and see it
+        // twice. An empty heading here means the body owns the top of the message.
+        var headingRow = string.IsNullOrWhiteSpace(heading)
+            ? string.Empty
+            : $@"<h1 style=""margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-weight:400;font-size:26px;line-height:1.25;color:{InkText}"">{WebUtility.HtmlEncode(heading)}</h1>";
+
         return $@"<!doctype html>
 <html lang=""en""><head><meta charset=""utf-8"" /><meta name=""viewport"" content=""width=device-width,initial-scale=1"" /></head>
 <body style=""margin:0;padding:0;background:{Cream};"">
@@ -61,7 +68,7 @@ public static class EmailTemplates
         </td></tr>
         <tr><td style=""height:2px;background:{Gold};line-height:2px;font-size:0"">&nbsp;</td></tr>
         <tr><td style=""padding:36px 32px 8px"">
-          <h1 style=""margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-weight:400;font-size:26px;line-height:1.25;color:{InkText}"">{WebUtility.HtmlEncode(heading)}</h1>
+          {headingRow}
           <div style=""font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.7;color:#2C3138"">{htmlBody}</div>
         </td></tr>
         <tr><td style=""padding:24px 32px 32px"">

@@ -46,9 +46,11 @@ public sealed class CampaignComposerTests
         var body = await preview.BodyAsync();
         var html = body.GetProperty("html").GetString()!;
 
-        Assert.Contains("December picks", html);
         Assert.Contains("Three units we would live in", html);
-        Assert.Contains("A home worth the move", html);
+        // The banner block owns the headline. The subject is the subject: printing it above the body as well made a
+        // sender type one headline and see it twice in the message.
+        Assert.DoesNotContain("December picks", html);
+        Assert.Equal(1, html.Split("A home worth the move").Length - 1);
         Assert.Contains("See the collection", html);
         Assert.Contains("https://example.com/properties", html);
         // The preheader is hidden in the body, and everything is inline: no stylesheet to be stripped by an inbox.
