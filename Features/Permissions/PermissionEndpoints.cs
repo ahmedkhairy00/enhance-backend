@@ -97,7 +97,9 @@ public static class PermissionEndpoints
         })
         .WithName("ListPermissions");
 
-        admin.MapPut("/", async (SetPermissionRequest request, AppDbContext db, CancellationToken ct) =>
+        // The flat write the current screen still uses. Same table, same answer; it now also records who wrote the
+        // row, so the audit column is filled by every write rather than only by the newer per-subject routes.
+        admin.MapPut("/", async (SetPermissionRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var errors = new FieldErrors()
                 .Custom("componentKey", !ComponentRegistry.Exists(request.ComponentKey), $"componentKey must be a known component, not '{request.ComponentKey}'.")
@@ -117,7 +119,8 @@ public static class PermissionEndpoints
                     ComponentKey = request.ComponentKey,
                     RoleName = string.IsNullOrWhiteSpace(request.RoleName) ? null : request.RoleName,
                     UserId = request.UserId,
-                    IsVisible = request.IsVisible
+                    IsVisible = request.IsVisible,
+                    UpdatedByUserId = ActorId(principal)
                 };
                 db.ComponentPermissions.Add(existing);
             }
@@ -125,6 +128,7 @@ public static class PermissionEndpoints
             {
                 existing.IsVisible = request.IsVisible;
                 existing.UpdatedAt = DateTimeOffset.UtcNow;
+                existing.UpdatedByUserId = ActorId(principal);
             }
 
             await db.SaveChangesAsync(ct);
@@ -144,4 +148,7 @@ public static class PermissionEndpoints
 
         return app;
     }
+
+    private static Guid? ActorId(ClaimsPrincipal principal) =>
+        Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 }
