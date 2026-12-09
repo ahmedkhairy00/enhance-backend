@@ -25,7 +25,7 @@ in `Data/DemoTenantSeed.cs`.
 
 Swagger UI: http://localhost:5080/swagger
 
-Seeded admin: `admin@enhance.local` / `Enhance2026!` (from `Seed:AdminEmail` / `Seed:AdminPassword`; change it).
+Seeded admin: `admin@enhance.local`, password from `Seed:AdminPassword`. A fresh database with no `Seed:AdminPassword` set is not seeded at all, and the demo workspaces only appear when `Seed:DemoTenants` is deliberately turned on. Production refuses demo tenants even when asked.
 
 ## Configuration
 

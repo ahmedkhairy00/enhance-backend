@@ -30,6 +30,24 @@ public sealed class SecurityHeadersTests
     }
 
     [Fact]
+    public async Task CORS_names_the_configured_origin_and_no_other()
+    {
+        using var client = _factory.Client();
+        foreach (var (origin, expected) in new[] { ("http://localhost:4200", true), ("https://evil.example", false) })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Options, "/api/health");
+            request.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Access-Control-Request-Method", "GET");
+            var response = await client.SendAsync(request);
+
+            var allowed = response.Headers.TryGetValues("Access-Control-Allow-Origin", out var values) &&
+                          values.Contains(origin);
+            Assert.Equal(expected, allowed);
+        }
+    }
+
+    [Fact]
     public async Task An_error_body_carries_a_title_status_and_trace_id_and_nothing_else()
     {
         using var api = new Api(_factory);
