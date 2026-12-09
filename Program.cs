@@ -302,6 +302,7 @@ if (swaggerEnabled)
     app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "Enhance API v1"));
 }
 app.UseAuthentication();
+app.UseMiddleware<TenantBindingMiddleware>();
 app.UseAuthorization();
 
 await DatabaseInitializer.InitializeAsync(app.Services, config, app.Logger);

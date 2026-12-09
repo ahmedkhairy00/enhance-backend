@@ -10,6 +10,12 @@ namespace Enhance.Api.Features.Auth;
 
 public sealed class TokenService
 {
+    /// <summary>
+    /// The workspace the token was signed for. A request is only answered for that workspace: the header a
+    /// caller sends cannot move a signed in person into someone else's data.
+    /// </summary>
+    public const string TenantClaim = "tenant";
+
     private readonly JwtOptions _options;
 
     public TokenService(IOptions<JwtOptions> options) => _options = options.Value;
@@ -23,7 +29,8 @@ public sealed class TokenService
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Email, user.Email ?? string.Empty),
             new(ClaimTypes.Name, user.FullName),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"))
+            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new(TenantClaim, user.TenantId.ToString())
         };
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
 
