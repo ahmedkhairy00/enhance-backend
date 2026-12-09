@@ -16,6 +16,8 @@ public sealed class DashboardAndScopingTests
 
     private async Task<string> PersonAsync(Api api, string role)
     {
+        // A workspace has one Admin, its owner: the suite's operator is already that person.
+        if (role == "Admin") return _factory.OperatorToken;
         var email = $"dash-{role.ToLowerInvariant()}-{Guid.NewGuid():N}@alpha.local";
         var created = await api.PostAsync("/api/admin/users",
             new { email, fullName = "Dash Person", password = ApiFactory.MemberPassword, role }, _factory.OperatorToken);

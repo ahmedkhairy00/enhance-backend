@@ -1,5 +1,6 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
+using Enhance.Api.Domain.Validation;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
 using Enhance.Api.Features.Tenancy;
@@ -15,7 +16,8 @@ namespace Enhance.Api.Features.Platform;
 /// </summary>
 public sealed record PlatformWorkspaceDto(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     string Plan, string PlanCode, bool IsTrial, DateTimeOffset? TrialEndsAt,
-    int Users, int Properties, int Projects, int Leads, int Campaigns);
+    int Users, int Properties, int Projects, int Leads, int Campaigns,
+    Guid? AdminId = null, string? AdminName = null);
 
 public sealed record PlatformWorkspacePageDto(IReadOnlyList<PlatformWorkspaceDto> Items, int Page, int PageSize,
     int Total, int TotalPages);
@@ -33,6 +35,9 @@ public sealed record PlatformSummaryDto(PlatformWorkspaceTotalsDto Workspaces, i
 public sealed record CreateWorkspaceRequest(string CompanyName, string FullName, string Email, string Password);
 
 public sealed record SetWorkspaceActiveRequest(bool IsActive);
+
+/// <summary>The one way an Admin changes: the platform names the new Admin and what the old one becomes.</summary>
+public sealed record SetWorkspaceAdminRequest(Guid UserId, string? PreviousRole);
 
 /// <summary>
 /// The operator's console: every workspace on the platform, what is inside each one, and the two actions that
@@ -148,6 +153,29 @@ public static class PlatformEndpoints
         .WithName("PlatformSetWorkspaceActive")
         .AddEndpointFilter(Requires(ComponentRegistry.PlatformDeactivate));
 
+        // The Admin of a workspace is changed here and nowhere else. A tenant Admin cannot hand the role on, demote
+        // themselves, or be demoted from inside the workspace; only the platform role moves it, and the move is one
+        // transaction: the person named becomes the Admin and the person who held it takes the role you name.
+        platform.MapPut("/workspaces/{id:guid}/admin", async (Guid id, SetWorkspaceAdminRequest request,
+            AppDbContext db, CancellationToken ct) =>
+        {
+            var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (tenant is null) return ApiResults.NotFound("Workspace not found.");
+
+            var previousRole = string.IsNullOrWhiteSpace(request.PreviousRole) ? "Manager" : request.PreviousRole.Trim();
+            if (!RuleSet.Roles.Contains(previousRole, StringComparer.OrdinalIgnoreCase) ||
+                string.Equals(previousRole, Features.Tenancy.WorkspaceOwner.Role, StringComparison.OrdinalIgnoreCase))
+                return ApiResults.BadRequest($"previousRole must be one of {string.Join(", ", RuleSet.Roles.Where(r => r != Features.Tenancy.WorkspaceOwner.Role))}.");
+
+            var refused = await Features.Tenancy.WorkspaceOwner.ReplaceAsync(db, id, request.UserId,
+                RuleSet.Roles.First(r => string.Equals(r, previousRole, StringComparison.OrdinalIgnoreCase)), ct);
+            if (refused is not null) return ApiResults.BadRequest(refused);
+
+            return Results.Ok(new { workspaceId = id, adminId = request.UserId, previousRole });
+        })
+        .WithName("PlatformSetWorkspaceAdmin")
+        .RequireAuthorization("PlatformOwner");
+
         return app;
     }
 
@@ -170,7 +198,17 @@ public static class PlatformEndpoints
             db.Properties.IgnoreQueryFilters().Count(p => p.TenantId == t.Id && p.DeletedAt == null),
             db.Projects.IgnoreQueryFilters().Count(p => p.TenantId == t.Id && p.DeletedAt == null),
             db.Leads.IgnoreQueryFilters().Count(l => l.TenantId == t.Id && l.DeletedAt == null),
-            db.EmailCampaigns.IgnoreQueryFilters().Count(c => c.TenantId == t.Id)));
+            db.EmailCampaigns.IgnoreQueryFilters().Count(c => c.TenantId == t.Id),
+            (from ur in db.UserRoles
+             join u in db.Users.IgnoreQueryFilters() on ur.UserId equals u.Id
+             join r in db.Roles on ur.RoleId equals r.Id
+             where u.TenantId == t.Id && r.Name == Features.Tenancy.WorkspaceOwner.Role && u.DeletedAt == null
+             select u.Id).FirstOrDefault(),
+            (from ur in db.UserRoles
+             join u in db.Users.IgnoreQueryFilters() on ur.UserId equals u.Id
+             join r in db.Roles on ur.RoleId equals r.Id
+             where u.TenantId == t.Id && r.Name == Features.Tenancy.WorkspaceOwner.Role && u.DeletedAt == null
+             select u.FullName).FirstOrDefault()));
 
     /// <summary>
     /// The console route guard: the caller's own rows decide, through the same resolver the permissions screen

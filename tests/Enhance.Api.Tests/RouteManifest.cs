@@ -95,6 +95,7 @@ public static class RouteManifest
         new("GET", "/api/viewings/availability", Auth.Anonymous, "/api/viewings/availability"),
         new("GET", "/api/admin/reports/", Auth.Manager, "/api/admin/reports"),
         new("GET", "/api/platform/summary", Auth.Platform, "/api/platform/summary"),
+        new("PUT", "/api/platform/workspaces/{id:guid}/admin", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/admin"),
         new("GET", "/api/platform/workspaces", Auth.Platform, "/api/platform/workspaces"),
         new("POST", "/api/platform/workspaces", Auth.Platform, "/api/platform/workspaces"),
         new("PATCH", "/api/platform/workspaces/{id:guid}/active", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/active"),

@@ -62,6 +62,10 @@ public static class RuleSet
             password = new { min = PasswordMin, max = PasswordMax }
         },
         ranges = new { budget = new { min = BudgetMin, max = BudgetMax }, pageSize = new { max = PageSizeMax } },
-        allowed = new { languages = Languages, roles = Roles, audiences = CampaignAudiences, leadStatuses = LeadStatuses }
+        allowed = new
+        {
+            languages = Languages, roles = Roles, audiences = CampaignAudiences, leadStatuses = LeadStatuses,
+            roleLabels = RoleLabels.All()
+        }
     };
 }

@@ -9,7 +9,7 @@ namespace Enhance.Api.Features.Permissions;
 
 public sealed record CatalogueComponentDto(string Key, string Label, string Description);
 public sealed record CatalogueModuleDto(string Key, string Label, IReadOnlyList<CatalogueComponentDto> Components);
-public sealed record CatalogueRoleDto(string Name, int UserCount);
+public sealed record CatalogueRoleDto(string Name, int UserCount, string Label);
 public sealed record PermissionCatalogueDto(int ComponentCount, IReadOnlyList<CatalogueModuleDto> Modules, IReadOnlyList<CatalogueRoleDto> Roles);
 
 public sealed record PermissionComponentDto(string Key, string ModuleKey, string Label, string Description,
@@ -154,6 +154,7 @@ public static class PermissionAdminEndpoints
             if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return ApiResults.NotFound("User not found.");
             if (!ComponentRegistry.Exists(componentKey)) return UnknownComponent(componentKey);
             if (await PlatformGrantGuard.DenyAsync(db, principal, componentKey, ct) is { } denied) return denied;
+            if (await RefuseOwnerSwitchAsync(db, userId, request.IsVisible, ct) is { } owner) return owner;
 
             var row = await UpsertAsync(db, ComponentRegistry.Canonical(componentKey), null, userId, request.IsVisible, Actor(principal), ct);
             await db.SaveChangesAsync(ct);
@@ -208,7 +209,7 @@ public static class PermissionAdminEndpoints
             if (module is null) return ApiResults.NotFound($"Module '{moduleKey}' was not found.");
             if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(module.Key).Select(c => c.Key), ct) is { } denied) return denied;
             if (ComponentRegistry.InModule(module.Key).Any(c => RefuseLockout(c.Key, roleName, request.IsVisible) is not null))
-                return ApiResults.BadRequest("The Admin role cannot switch off the permission screen for itself: that would leave nobody able to switch it back on.");
+                return ApiResults.BadRequest("A module cannot be switched off for the workspace owner: there is nobody above them in the workspace to switch it back on.");
 
             var changed = await SwitchModuleAsync(db, module.Key, roleName, null, request.IsVisible, Actor(principal), ct);
             return Results.Ok(new ModuleSwitchResult(changed, await CountsForRoleAsync(db, roleName, ct)));
@@ -222,6 +223,7 @@ public static class PermissionAdminEndpoints
             var module = ComponentRegistry.Module(moduleKey);
             if (module is null) return ApiResults.NotFound($"Module '{moduleKey}' was not found.");
             if (await PlatformGrantGuard.DenyAsync(db, principal, ComponentRegistry.InModule(module.Key).Select(c => c.Key), ct) is { } denied) return denied;
+            if (await RefuseOwnerSwitchAsync(db, userId, request.IsVisible, ct) is { } owner) return owner;
 
             var changed = await SwitchModuleAsync(db, module.Key, null, userId, request.IsVisible, Actor(principal), ct);
             return Results.Ok(new ModuleSwitchResult(changed, await CountsForUserAsync(db, userId, ct)));
@@ -273,15 +275,25 @@ public static class PermissionAdminEndpoints
         statusCode: StatusCodes.Status422UnprocessableEntity);
 
     /// <summary>
-    /// The one switch that can lock a workspace out of its own permission screen. Everything else can be undone by
-    /// an admin from that screen; this one cannot, so it is refused rather than left as a trap.
+    /// The workspace owner is not switchable. A workspace has one Admin, who creates the managers and decides what
+    /// each of them may see; there is nobody above them inside the workspace, so no component can be taken away from
+    /// that role or from that person. Every other switch is theirs to make and theirs to undo.
     /// </summary>
     private static IResult? RefuseLockout(string componentKey, string? roleName, bool isVisible)
     {
         if (isVisible) return null;
-        if (!string.Equals(componentKey, ComponentRegistry.AdminPermissions, StringComparison.OrdinalIgnoreCase)) return null;
-        if (!string.Equals(roleName, "Admin", StringComparison.OrdinalIgnoreCase)) return null;
-        return ApiResults.BadRequest("The Admin role cannot switch off the permission screen for itself: that would leave nobody able to switch it back on.");
+        if (!string.Equals(roleName, Features.Tenancy.WorkspaceOwner.Role, StringComparison.OrdinalIgnoreCase)) return null;
+        return ApiResults.BadRequest(
+            $"'{componentKey}' cannot be switched off for the workspace owner. A workspace has one Admin and nobody above them to switch it back on.");
+    }
+
+    /// <summary>The same rule, reached from the person's side rather than the role's.</summary>
+    private static async Task<IResult?> RefuseOwnerSwitchAsync(AppDbContext db, Guid userId, bool isVisible, CancellationToken ct)
+    {
+        if (isVisible) return null;
+        if (!await Features.Tenancy.WorkspaceOwner.IsAsync(db, userId, ct)) return null;
+        return ApiResults.BadRequest(
+            "This person is the workspace owner. A component cannot be switched off for them: there is nobody above them in the workspace.");
     }
 
     private static Guid? Actor(ClaimsPrincipal principal) =>
@@ -416,7 +428,7 @@ public static class PermissionAdminEndpoints
         return known
             .OrderBy(name => Array.IndexOf(RuleSet.Roles, name) is var i && i >= 0 ? i : int.MaxValue)
             .ThenBy(name => name)
-            .Select(name => new CatalogueRoleDto(name, counts.FirstOrDefault(c => c.Name == name)?.Count ?? 0))
+            .Select(name => new CatalogueRoleDto(name, counts.FirstOrDefault(c => c.Name == name)?.Count ?? 0, RoleLabels.Of(name)))
             .ToList();
     }
 

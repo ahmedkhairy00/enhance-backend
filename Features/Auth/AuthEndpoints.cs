@@ -21,7 +21,7 @@ public sealed record ChangePasswordRequest(string CurrentPassword, string NewPas
 public sealed record TenantRefDto(Guid Id, string Name, string Slug);
 
 public sealed record UserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive, string[] Roles,
-    DateTimeOffset CreatedAt, TenantRefDto? Tenant);
+    DateTimeOffset CreatedAt, TenantRefDto? Tenant, string[] RoleLabels);
 
 public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, UserDto User);
 
@@ -79,7 +79,8 @@ public static class AuthEndpoints
             // object says which workspace that is, in words.
             return Results.Ok(new LoginResponse(token, expiresAt,
                 new UserDto(user.Id, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive,
-                    RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct))));
+                    RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct),
+                    Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)))));
         })
         .WithName("Login")
         .AllowAnonymous()
@@ -93,7 +94,8 @@ public static class AuthEndpoints
             if (user is null) return ApiResults.Unauthorized();
             var roles = await users.GetRolesAsync(user);
             return Results.Ok(new UserDto(user.Id, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive,
-                RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct)));
+                RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct),
+                Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles))));
         })
         .WithName("Me")
         .RequireAuthorization();

@@ -14,7 +14,7 @@ public sealed record AdminOverviewDto(
     string Scope = "workspace");
 
 public sealed record AdminUserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive,
-    string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl);
+    string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl, string[] RoleLabels);
 
 public sealed record CreateUserRequest(string Email, string FullName, string Password, string Role, string? JobTitle);
 
@@ -74,7 +74,8 @@ public static class AdminEndpoints
                                select new { ur.UserId, Role = r.Name }).ToListAsync(ct);
 
             var mapped = users.Select(u => new AdminUserDto(u.Id, u.Email ?? string.Empty, u.FullName, u.JobTitle, u.IsActive,
-                roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty).ToArray(), u.CreatedAt, u.AvatarUrl)).ToList();
+                roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty).ToArray(), u.CreatedAt, u.AvatarUrl,
+                RoleLabels.Of(roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty)))).ToList();
             return Results.Ok(new PagedResult<AdminUserDto>(mapped, currentPage, size, total));
         })
         .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
@@ -91,6 +92,13 @@ public static class AdminEndpoints
                 .In("role", role, RuleSet.Roles)
                 .Custom("jobTitle", request.JobTitle is { Length: > 80 }, "jobTitle must be at most 80 characters.");
             if (errors.Any) return errors.Problem();
+
+            // A workspace has one Admin, its owner, who creates the managers and sets what each may see. A second
+            // Admin would be somebody the owner cannot switch off, and two of them is two answers to every question
+            // about who is in charge.
+            if (string.Equals(role, Features.Tenancy.WorkspaceOwner.Role, StringComparison.OrdinalIgnoreCase))
+                return new FieldErrors().Custom("role", true,
+                    "A workspace has one Admin, its owner. Invite this person as a Manager and set their permissions from the permission screen.").Problem();
 
             // A person is a seat, and a plan says how many seats it sells. Without this an expired or small plan
             // could keep adding people forever, which is the trial that never ends.
@@ -121,10 +129,13 @@ public static class AdminEndpoints
         })
         .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
 
-        admin.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users, CancellationToken ct) =>
+        admin.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users,
+            AppDbContext db, CancellationToken ct) =>
         {
             var user = await users.FindByIdAsync(id.ToString());
             if (user is null) return ApiResults.NotFound("User not found.");
+            if (!request.IsActive && await Features.Tenancy.WorkspaceOwner.IsAsync(db, id, ct))
+                return ApiResults.BadRequest("The workspace owner cannot be deactivated: there is nobody above them in the workspace to switch them back on.");
             user.IsActive = request.IsActive;
             await users.UpdateAsync(user);
             return Results.NoContent();
