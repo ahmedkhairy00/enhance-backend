@@ -16,6 +16,9 @@ public class Project : ITenantEntity, ISoftDeletable
     public bool IsFeatured { get; set; }
     // Where the project sits. Optional: the map falls back to the district centre when it is empty.
     public double? Latitude { get; set; }
+    // A photograph for the project itself. The listing and the home rail show this when the project has no
+    // cover in its media collection, so a project can have a picture without a full gallery.
+    public string? ImageUrl { get; set; }
     public double? Longitude { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
