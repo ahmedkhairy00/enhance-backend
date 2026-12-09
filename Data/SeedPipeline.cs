@@ -1,4 +1,5 @@
 using Enhance.Api.Data;
+using Enhance.Api.Infrastructure.Configuration;
 using Microsoft.EntityFrameworkCore;
 
 namespace Enhance.Api.Data;
@@ -18,8 +19,8 @@ public static class SeedPipeline
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         // Both switches default to on, and neither implies the other.
-        var seedEnabled = config.GetValue<bool?>("Seed:Enabled") ?? true;
-        var demoTenants = config.GetValue<bool?>(DemoTenantSeed.ConfigKey) ?? true;
+        var seedEnabled = Settings.ReadBool(config, "Seed:Enabled") ?? true;
+        var demoTenants = Settings.ReadBool(config, DemoTenantSeed.ConfigKey) ?? true;
 
         // Outside Development the seeder never invents an admin password, and a database with no languages is the
         // one state that needs one, because that is where the admin is created. A missing variable must not take the
@@ -27,7 +28,7 @@ public static class SeedPipeline
         // answers nothing is not. The guard in the seeder is untouched, so no admin is ever created with a known
         // password, and nothing is written on this path, not even the tenant row.
         var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
-        var passwordMissing = !environment.IsDevelopment() && string.IsNullOrWhiteSpace(config["Seed:AdminPassword"]);
+        var passwordMissing = !environment.IsDevelopment() && string.IsNullOrWhiteSpace(Settings.Read(config, "Seed:AdminPassword"));
         if (passwordMissing && !await db.Languages.AnyAsync(ct))
         {
             logger.LogWarning(

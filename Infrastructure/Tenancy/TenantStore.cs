@@ -1,4 +1,5 @@
 using Enhance.Api.Data;
+using Enhance.Api.Infrastructure.Configuration;
 using Enhance.Api.Domain;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,7 +28,7 @@ public sealed class TenantStore
 
     public async Task<Tenant?> GetDefaultAsync(CancellationToken ct = default)
     {
-        var slug = _config["Tenancy:DefaultSlug"] ?? "enhance";
+        var slug = Settings.Read(_config, "Tenancy:DefaultSlug") ?? "enhance";
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         return await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.IsActive && t.Slug == slug, ct)

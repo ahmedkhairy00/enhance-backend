@@ -169,7 +169,12 @@ builder.Services.AddScoped<IEmailSender>(sp =>
 // to take the site down.
 var corsSection = config.GetSection("Cors:AllowedOrigins");
 var corsCandidates = (corsSection.Get<string[]>() ?? Array.Empty<string>())
-    .Concat((corsSection.Value ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries));
+    .Concat((corsSection.Value ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+    // The flattened spellings a panel can produce: Cors_AllowedOrigins_0, Cors_AllowedOrigins_1, and so on.
+    .Concat(Enumerable.Range(0, 10)
+        .Select(i => config[$"Cors_AllowedOrigins_{i}"])
+        .Where(v => !string.IsNullOrWhiteSpace(v))
+        .Select(v => v!));
 var origins = new List<string>();
 var rejectedOrigins = new List<string>();
 foreach (var raw in corsCandidates)

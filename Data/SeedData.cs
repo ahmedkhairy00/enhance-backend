@@ -1,5 +1,6 @@
 using Enhance.Api.Domain;
 using Enhance.Api.Infrastructure.Media;
+using Enhance.Api.Infrastructure.Configuration;
 using Enhance.Api.Infrastructure.Tenancy;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -26,7 +27,7 @@ public static class SeedData
                 await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
         }
 
-        var defaultSlug = config["Tenancy:DefaultSlug"] ?? "enhance";
+        var defaultSlug = Settings.Read(config, "Tenancy:DefaultSlug") ?? "enhance";
         // Strictly by slug, never "the first workspace that happens to exist". On a database that also holds the demo
         // workspaces, that fallback would seed the owner's content into a demo company.
         var tenant = await tenants.FindAsync(defaultSlug, ct);
@@ -67,7 +68,7 @@ public static class SeedData
 
         // Before the "already seeded" exit, so a database seeded before this role existed picks it up on the
         // next start instead of losing the operator's view for good.
-        await EnsurePlatformOwnerAsync(users, config["Seed:AdminEmail"] ?? "admin@enhance.local", logger);
+        await EnsurePlatformOwnerAsync(users, Settings.Read(config, "Seed:AdminEmail") ?? "admin@enhance.local", logger);
 
         // The marker is the owner's own site content, not the language list. A demo workspace may have created the five
         // languages already, and that must not be read as "this workspace is seeded".
@@ -92,14 +93,14 @@ public static class SeedData
 
         var admin = new AppUser
         {
-            UserName = config["Seed:AdminEmail"] ?? "admin@enhance.local",
-            Email = config["Seed:AdminEmail"] ?? "admin@enhance.local",
+            UserName = Settings.Read(config, "Seed:AdminEmail") ?? "admin@enhance.local",
+            Email = Settings.Read(config, "Seed:AdminEmail") ?? "admin@enhance.local",
             FullName = config["Seed:AdminFullName"] ?? "Admin",
             EmailConfirmed = true
         };
         // The password is never a literal and never defaulted. Outside development seeding refuses to create an
         // admin without one; inside development it mints a one-off random password and says so once in the log.
-        var adminPassword = config["Seed:AdminPassword"];
+        var adminPassword = Settings.Read(config, "Seed:AdminPassword");
         if (string.IsNullOrWhiteSpace(adminPassword))
         {
             if (!isDevelopment)
