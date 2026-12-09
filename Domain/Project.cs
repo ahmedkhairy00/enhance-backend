@@ -14,6 +14,9 @@ public class Project : ITenantEntity, ISoftDeletable
     public ProjectStatus Status { get; set; } = ProjectStatus.Selling;
     public bool IsPublished { get; set; } = true;
     public bool IsFeatured { get; set; }
+    // Where the project sits. Optional: the map falls back to the district centre when it is empty.
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 

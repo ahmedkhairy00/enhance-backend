@@ -262,9 +262,9 @@ public static class SeedData
 
         db.SitePages.AddRange(home, offering);
 
-        var projectAurora = new Project { Slug = "aurora-residences", Name = "Aurora Residences", Description = "Ninety apartments and duplexes around a central garden in New Cairo, delivered in phases.", City = "New Cairo", District = "Fifth Settlement", Developer = "Aurora Development", CompletionDate = new DateOnly(2027, 6, 1), Status = ProjectStatus.Selling, IsFeatured = true };
-        var projectMarina = new Project { Slug = "marina-heights", Name = "Marina Heights", Description = "Sea-facing chalets and penthouses on the North Coast with a private beach and marina.", City = "North Coast", District = "Sidi Heneish", Developer = "Marina Group", CompletionDate = new DateOnly(2026, 8, 1), Status = ProjectStatus.Selling, IsFeatured = true };
-        var projectGrove = new Project { Slug = "the-grove", Name = "The Grove", Description = "Twenty-eight standalone villas on a gated site in Sheikh Zayed, completed and handed over.", City = "Sheikh Zayed", District = "Zayed 2000", Developer = "Grove Estates", CompletionDate = new DateOnly(2025, 11, 1), Status = ProjectStatus.Completed };
+        var projectAurora = new Project { Slug = "aurora-residences", Name = "Aurora Residences", Description = "Ninety apartments and duplexes around a central garden in New Cairo, delivered in phases.", City = "New Cairo", District = "Fifth Settlement", Developer = "Aurora Development", CompletionDate = new DateOnly(2027, 6, 1), Status = ProjectStatus.Selling, IsFeatured = true, Latitude = 30.0285, Longitude = 31.4720 };
+        var projectMarina = new Project { Slug = "marina-heights", Name = "Marina Heights", Description = "Sea-facing chalets and penthouses on the North Coast with a private beach and marina.", City = "North Coast", District = "Sidi Heneish", Developer = "Marina Group", CompletionDate = new DateOnly(2026, 8, 1), Status = ProjectStatus.Selling, IsFeatured = true, Latitude = 31.0980, Longitude = 27.6520 };
+        var projectGrove = new Project { Slug = "the-grove", Name = "The Grove", Description = "Twenty-eight standalone villas on a gated site in Sheikh Zayed, completed and handed over.", City = "Sheikh Zayed", District = "Zayed 2000", Developer = "Grove Estates", CompletionDate = new DateOnly(2025, 11, 1), Status = ProjectStatus.Completed, Latitude = 30.0110, Longitude = 30.9430 };
         // Each development has one owner, and enquiries on its units go to them before the unit's own advisor.
         // The Grove is deliberately left without an owner so the fallback can be seen working.
         projectAurora.OwnerId = manager.Id;
@@ -558,13 +558,39 @@ public static class SeedData
             ProjectId = project?.Id,
             AgentId = agent.Id,
             IsFeatured = featured,
-            IsPublished = true
+            IsPublished = true,
+            Latitude = CityCentre(city, title, 0),
+            Longitude = CityCentre(city, title, 1)
         };
         var features = new[] { "Private pool", "Smart home", "Landscaped garden", "24/7 security", "Covered parking", "Gym access" };
         var offset = Math.Abs(title.GetHashCode()) % 3;
         for (var i = 0; i < 4; i++)
             property.Features.Add(new PropertyFeature { Label = features[(i + offset) % features.Length], SortOrder = i });
         return property;
+    }
+
+    /// <summary>
+    /// A demo listing has no surveyed address, so it sits a few hundred metres from its district centre. The
+    /// offset is derived from the title, which keeps it stable between runs and inside the right district.
+    /// </summary>
+    private static double? CityCentre(string city, string title, int axis)
+    {
+        var centre = city.Trim().ToLowerInvariant() switch
+        {
+            "new cairo" => (30.0285, 31.4720),
+            "north coast" => (31.0980, 27.6520),
+            "sheikh zayed" => (30.0110, 30.9430),
+            "6th of october" => (29.9697, 30.9445),
+            "cairo" => (30.0444, 31.2357),
+            "giza" => (30.0131, 31.2089),
+            "alexandria" => (31.2001, 29.9187),
+            "ain sokhna" => (29.6000, 32.3300),
+            "new capital" => (30.0100, 31.7500),
+            _ => (0d, 0d)
+        };
+        if (centre.Item1 == 0) return null;
+        var seed = Math.Abs(title.GetHashCode() % 40) / 1000.0 + 0.004;
+        return axis == 0 ? Math.Round(centre.Item1 + seed, 5) : Math.Round(centre.Item2 - seed / 2, 5);
     }
 
     private static (string Title, string Description) PropertyArabic(int index) => index switch
