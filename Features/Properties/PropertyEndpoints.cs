@@ -207,6 +207,15 @@ public static class PropertyEndpoints
             if (request.Features is not null)
             {
                 await db.PropertyFeatures.Where(f => f.PropertyId == property.Id).ExecuteDeleteAsync(ct);
+                // Those rows are gone in the database, but the copies the query loaded are still tracked: clearing the
+                // navigation would mark them deleted, and the next save would try to delete rows that no longer exist.
+                foreach (var tracked in db.ChangeTracker.Entries<PropertyFeature>()
+                             .Where(e => e.Entity.PropertyId == property.Id).ToList())
+                {
+                    tracked.State = EntityState.Detached;
+                }
+
+
                 property.Features.Clear();
 
                 var order = 0;
