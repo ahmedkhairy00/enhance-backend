@@ -46,6 +46,18 @@ slug cannot be reached from that host, because a request is resolved by its host
 Each demo workspace is created once. Where one already exists the seeder logs that and moves on, so a restart costs
 nothing and creates no duplicate.
 
+### The revision passes that run inside the seed
+
+Three passes run at the end of the seed, each behind its own switch, each idempotent, and each rewriting a field only
+when the stored text is still exactly what an earlier seed wrote. Anything a person has typed is left alone and
+counted in the log.
+
+| Switch | Default | What it does |
+| --- | --- | --- |
+| `Seed__LandingCopy` | on | Rewrites the platform's landing and "what we offer" pages to the current copy, in five languages, on a database seeded before that copy existed. |
+| `Seed__CatalogueRename` | on | Moves the seeded catalogue off the real developers' compound names it used to carry onto the invented ones the seed writes now. |
+| `Seed__BackfillTranslations` | **off** | `report` counts the menu and second-page rows a workspace is missing in Arabic, Spanish, French and German and writes nothing; `true` writes them. |
+
 ### Finding and removing the demo workspaces
 
 The marker is the slug prefix. Every demo workspace's slug starts with `demo-`, and every demo user's address ends in
@@ -102,6 +114,19 @@ Why the numbers look like that:
   streams them through a temp file rather than into memory, because the Free plan gives the site 256 MB of RAM and a
   200 MB video in memory would be the end of it.
 - **Swagger off.** The API docs would otherwise be public in production.
+
+## The PDF, and the QuestPDF licence
+
+Contracts are printed to PDF on the server by QuestPDF, in-process, so the host needs no external program. The
+licence is set in exactly one line, in `Infrastructure/Pdf/ContractPdfWriter.cs`:
+
+    QuestPDF.Settings.License = LicenseType.Community;
+
+QuestPDF's Community licence is free for a company whose annual revenue is under one million US dollars. Above that
+it requires a paid licence, and the change is that one line. It is deliberately not an appsettings key: it is a
+company-wide fact about the business, not a per-environment setting, and a key that could be set to the wrong value on
+one host is worse than a line in the code where the renderer is. The three IBM Plex Sans Arabic weights the Arabic
+contracts need are embedded in the assembly under `Assets/fonts`, so a host does not need them installed.
 
 ## Publishing with Web Deploy
 

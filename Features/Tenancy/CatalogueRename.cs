@@ -100,7 +100,7 @@ public static class CatalogueRename
             {
                 var value = Replace(row.Value, out var changed);
                 if (!changed) continue;
-                row.Value = value!;
+                row.Value = value ?? row.Value;
                 rewritten++;
             }
         }
