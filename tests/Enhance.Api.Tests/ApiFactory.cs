@@ -47,6 +47,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public string BetaAdminToken { get; private set; } = string.Empty;
     public string ManagerToken { get; private set; } = string.Empty;
     public string SalesToken { get; private set; } = string.Empty;
+    public string EditorToken { get; private set; } = string.Empty;
     public string CustomerToken { get; private set; } = string.Empty;
 
     public Guid AlphaTenantId { get; private set; }
@@ -96,6 +97,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         AlphaAdminToken = OperatorToken;
         ManagerToken = await CreateMemberAsync(client, "manager@alpha.local", "Manager");
         SalesToken = await CreateMemberAsync(client, "sales@alpha.local", "Sales");
+        EditorToken = await CreateMemberAsync(client, "editor@alpha.local", "Editor");
         CustomerToken = await CreateMemberAsync(client, "customer@alpha.local", "Customer");
 
         // The suite creates accounts as it goes. Growth allows 15 in a workspace, so both workspaces are moved to the
@@ -249,6 +251,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Set("Cors__AllowedOrigins__0", "http://localhost:4200");
         Set("Billing__TrialDays", "14");
         Set("Billing__TrialPlanCode", "growth");
+        // Every request in the suite arrives from one address, so the per-address public limits (30 enquiries a
+        // minute, 20 signups an hour) would be spent by the suite itself rather than by anything under test. They
+        // stay in the application; the harness lifts them so a test measures its own subject.
+        Set("RateLimiting__LeadsPerMinute", "100000");
+        Set("RateLimiting__PublicPerMinute", "100000");
+        Set("RateLimiting__SignupPerHour", "100000");
         Set("ASPNETCORE_ENVIRONMENT", "Testing");
     }
 

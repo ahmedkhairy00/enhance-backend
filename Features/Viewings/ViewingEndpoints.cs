@@ -186,8 +186,11 @@ public static class ViewingEndpoints
         })
         .WithName("SetViewingStatus");
 
-        admin.MapPut("/{id:guid}/owner", async (Guid id, ViewingOwnerRequest request, AppDbContext db, CancellationToken ct) =>
+        admin.MapPut("/{id:guid}/owner", async (Guid id, ViewingOwnerRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
+            // Handing an appointment to a person is the manager's move, the same rule the enquiry board uses. If an
+            // advisor could do it they could take somebody else's appointment, or push theirs onto a colleague.
+            if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can reassign an appointment.");
             var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Lead)
                 .FirstOrDefaultAsync(v => v.Id == id, ct);
             if (viewing is null) return ApiResults.NotFound("That viewing is not on the calendar.");

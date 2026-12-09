@@ -20,6 +20,19 @@ public sealed record UploadSessionDto(Guid Id, string FileName, string ContentTy
 
 public static class ChunkedUploadEndpoints
 {
+    /// <summary>
+    /// An upload session belongs to the person who opened it. Its parts are a file they have not finished sending,
+    /// so another member of the workspace has no business reading it, writing into it, finishing it or throwing it
+    /// away. A manager may, because they can already see the workspace's media. The answer is the same 404 an
+    /// unknown id gets, so the route does not tell a stranger that somebody else's session exists.
+    /// </summary>
+    private static bool MayUse(ClaimsPrincipal principal, UploadSession session)
+    {
+        if (principal.IsInRole("Admin") || principal.IsInRole("Manager")) return true;
+        var me = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
+        return session.UserId is { } owner && owner == me;
+    }
+
     private const int DefaultChunkSize = 10 * 1024 * 1024;
     private const int MaxChunkSize = 64 * 1024 * 1024;
 
@@ -94,19 +107,20 @@ public static class ChunkedUploadEndpoints
         .WithName("StartUpload");
 
         // 2. Ask where to resume: which parts the server already holds.
-        uploads.MapGet("/{id:guid}", async (Guid id, AppDbContext db, IOptions<MediaOptions> options, CancellationToken ct) =>
+        uploads.MapGet("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, IOptions<MediaOptions> options, CancellationToken ct) =>
         {
             var session = await db.UploadSessions.FirstOrDefaultAsync(s => s.Id == id, ct);
-            return session is null ? ApiResults.NotFound("Upload session not found.") : Results.Ok(ToDto(session, options.Value));
+            if (session is null || !MayUse(principal, session)) return ApiResults.NotFound("Upload session not found.");
+            return Results.Ok(ToDto(session, options.Value));
         })
         .WithName("GetUploadSession");
 
         // 3. One part at a time, raw bytes in the body. Re-sending a part overwrites it, so a retry is safe.
         uploads.MapPut("/{id:guid}/parts/{index:int}", async (Guid id, int index, HttpContext http, AppDbContext db,
-            IOptions<MediaOptions> options, CancellationToken ct) =>
+            ClaimsPrincipal principal, IOptions<MediaOptions> options, CancellationToken ct) =>
         {
             var session = await db.UploadSessions.FirstOrDefaultAsync(s => s.Id == id, ct);
-            if (session is null) return ApiResults.NotFound("Upload session not found.");
+            if (session is null || !MayUse(principal, session)) return ApiResults.NotFound("Upload session not found.");
             if (session.Status != UploadSessionStatus.Open) return ApiResults.Conflict($"This session is {session.Status}.");
             if (index < 0 || index >= session.TotalChunks) return ApiResults.BadRequest($"Part {index} is outside 0..{session.TotalChunks - 1}.");
 
@@ -126,10 +140,10 @@ public static class ChunkedUploadEndpoints
 
         // 4. Reassemble, verify the checksum, then validate the real file type before it is accepted.
         uploads.MapPost("/{id:guid}/complete", async (Guid id, AppDbContext db, ITenantContext tenant, MediaService mediaService,
-            IStorageService storage, IOptions<MediaOptions> options, CancellationToken ct) =>
+            IStorageService storage, IOptions<MediaOptions> options, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var session = await db.UploadSessions.FirstOrDefaultAsync(s => s.Id == id, ct);
-            if (session is null) return ApiResults.NotFound("Upload session not found.");
+            if (session is null || !MayUse(principal, session)) return ApiResults.NotFound("Upload session not found.");
             if (session.Status != UploadSessionStatus.Open) return ApiResults.Conflict($"This session is {session.Status}.");
 
             var directory = SessionDirectory(options.Value, session.TenantId, session.Id);
@@ -195,10 +209,10 @@ public static class ChunkedUploadEndpoints
         })
         .WithName("CompleteUpload");
 
-        uploads.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, IOptions<MediaOptions> options, CancellationToken ct) =>
+        uploads.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, IOptions<MediaOptions> options, CancellationToken ct) =>
         {
             var session = await db.UploadSessions.FirstOrDefaultAsync(s => s.Id == id, ct);
-            if (session is null) return ApiResults.NotFound("Upload session not found.");
+            if (session is null || !MayUse(principal, session)) return ApiResults.NotFound("Upload session not found.");
 
             var directory = SessionDirectory(options.Value, session.TenantId, session.Id);
             try { if (Directory.Exists(directory)) Directory.Delete(directory, true); } catch (IOException) { }

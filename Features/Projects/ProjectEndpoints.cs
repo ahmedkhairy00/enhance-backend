@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
+using Enhance.Api.Domain.Validation;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Advertising;
 using Enhance.Api.Features.Media;
@@ -141,9 +142,16 @@ public static class ProjectEndpoints
             var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id, ct);
             if (project is null) return ApiResults.NotFound("Project not found.");
 
-            project.Name = request.Name.Trim();
+            // The same fields the create route asks for, so a partial body is a 400 rather than a null dereference.
+            var errors = new FieldErrors()
+                .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
+                .Length("city", request.City, RuleSet.NameMin, RuleSet.NameMax)
+                .Custom("description", request.Description is { Length: > 4000 }, "description must be at most 4000 characters.");
+            if (errors.Any) return errors.Problem();
+
+            project.Name = request.Name!.Trim();
             project.Description = request.Description;
-            project.City = request.City.Trim();
+            project.City = request.City!.Trim();
             project.District = request.District?.Trim() ?? string.Empty;
             project.Latitude = request.Latitude;
             project.Longitude = request.Longitude;
