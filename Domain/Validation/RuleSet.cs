@@ -30,6 +30,19 @@ public static class RuleSet
 
     public static readonly string[] Languages = ["en", "ar", "es", "de", "fr"];
     public static readonly string[] Roles = ["Admin", "Manager", "Sales", "Editor", "Customer"];
+
+    /// <summary>
+    /// Roles in the one order the application means them in: Admin, Manager, Sales, Editor, Customer, then any
+    /// role outside that list. A person can hold several, and every payload that lists them uses this order, so
+    /// the first entry is always the one that decides their permissions and no reader has to guess.
+    /// </summary>
+    public static IReadOnlyList<string> Ordered(IEnumerable<string> roles) =>
+        roles
+            .Where(role => !string.IsNullOrWhiteSpace(role))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(role => Array.FindIndex(Roles, known => string.Equals(known, role, StringComparison.OrdinalIgnoreCase)) is var index && index >= 0 ? index : int.MaxValue)
+            .ThenBy(role => role, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     // Derived from the domain enums, never retyped, so the API's accepted values cannot drift from what it stores.
     public static readonly string[] LeadStatuses = CamelCaseNames<LeadStatus>();
     public static readonly string[] CampaignAudiences = CamelCaseNames<AudienceKind>();

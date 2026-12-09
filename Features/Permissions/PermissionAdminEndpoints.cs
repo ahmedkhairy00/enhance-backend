@@ -359,13 +359,9 @@ public static class PermissionAdminEndpoints
 
     /// <summary>
     /// Every role the person holds, in the order the resolver applies them, so the first entry is the role that
-    /// won. A role outside the known list keeps its place after the known ones, so nothing is dropped.
+    /// won. One definition, in RuleSet, shared with the auth payloads so the two can never disagree.
     /// </summary>
-    private static IReadOnlyList<string> OrderedRoles(IReadOnlyList<string> roles) =>
-        roles
-            .OrderBy(r => Array.FindIndex(RuleSet.Roles, known => string.Equals(known, r, StringComparison.OrdinalIgnoreCase)) is var i && i >= 0 ? i : int.MaxValue)
-            .ThenBy(r => r, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+    private static IReadOnlyList<string> OrderedRoles(IReadOnlyList<string> roles) => RuleSet.Ordered(roles);
 
     private static async Task<List<CatalogueRoleDto>> RoleCountsAsync(AppDbContext db, CancellationToken ct)
     {
