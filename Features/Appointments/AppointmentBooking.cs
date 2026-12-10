@@ -58,6 +58,18 @@ public static class AppointmentBooking
                              && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > start);
     }
 
+    /// <summary>
+    /// True when this person already has an appointment starting at that moment. Handing an existing appointment to
+    /// somebody asks this and not the unit question: the appointment already holds its own slot on its unit, so what
+    /// can refuse the hand-over is the person's own diary - the one appointment per person per time the database
+    /// itself refuses, which would otherwise reach the desk as a server error.
+    /// </summary>
+    public static Task<bool> IsPersonBookedAtAsync(AppDbContext db, Guid ownerId, DateTimeOffset startsAt,
+        Guid? ignoreId, CancellationToken ct) =>
+        db.Viewings.AsNoTracking().AnyAsync(v =>
+            v.OwnerId == ownerId && v.StartsAt == startsAt && (ignoreId == null || v.Id != ignoreId)
+            && (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed), ct);
+
     /// <summary>The next few openings, so a refusal can offer something to click instead of only saying no.</summary>
     public static async Task<IReadOnlyList<DateTimeOffset>> NextFreeAsync(AppDbContext db, Guid propertyId,
         Guid? ownerId, DateTimeOffset after, ViewingSchedule schedule, Guid? ignoreId, CancellationToken ct)
