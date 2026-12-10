@@ -1,4 +1,8 @@
 using System.Net;
+using Enhance.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -106,5 +110,36 @@ public sealed class DeveloperRecordTests
             (await api.DeleteAsync($"/api/admin/developers/{id}", _factory.OperatorToken)).StatusCode);
         var list = await (await api.GetAsync("/api/admin/developers", _factory.OperatorToken)).BodyAsync();
         Assert.DoesNotContain(id.ToString(), list.GetRawText());
+    }
+
+    [Fact]
+    public async Task The_startup_step_turns_a_typed_name_into_one_record_and_a_second_run_changes_nothing()
+    {
+        using var api = new Api(_factory);
+        var name = $"Typed Only {Guid.NewGuid():N}";
+
+        // A project saved with the free-text field alone, the way the console wrote them before this change.
+        var created = await api.PostAsync("/api/admin/projects", new
+        {
+            name = $"Typed Project {Guid.NewGuid():N}", city = "Cairo", district = "New Cairo",
+            isPublished = false, isFeatured = false, developer = name
+        }, _factory.OperatorToken);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var projectId = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        await DeveloperBackfill.ApplyAsync(db, NullLogger.Instance);
+
+        var record = await db.Developers.IgnoreQueryFilters().FirstAsync(d => d.Name == name);
+        var project = await db.Projects.IgnoreQueryFilters().FirstAsync(p => p.Id == projectId);
+        Assert.Equal(record.Id, project.DeveloperId);
+        // The text someone typed is not rewritten.
+        Assert.Equal(name, project.Developer);
+
+        var before = await db.Developers.IgnoreQueryFilters().CountAsync();
+        await DeveloperBackfill.ApplyAsync(db, NullLogger.Instance);
+        Assert.Equal(before, await db.Developers.IgnoreQueryFilters().CountAsync());
     }
 }
