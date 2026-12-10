@@ -23,7 +23,12 @@ public enum RecipientStatus { Pending = 0, Sent = 1, Failed = 2, Skipped = 3 }
 /// is what a brokerage means by "the brokers" or "the sales team".</summary>
 public enum AudienceKind { Users = 0, Leads = 1, Everyone = 2, Custom = 3, Role = 4, Vip = 5 }
 
-public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10, Team = 11 }
+/// <summary>
+/// The layout a block on a page draws. <c>Showcase</c> is a full-bleed picture with its words on it, and
+/// <c>Pinned</c> is a building held still while lines scroll past it: the two layouts the platform's own page
+/// draws. A page with no layout for a kind shows that block's words plainly rather than dropping it.
+/// </summary>
+public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10, Team = 11, Showcase = 12, Pinned = 13 }
 
 /// <summary>A sale transfers the unit; a rent hands it over for a term.</summary>
 /// <summary>

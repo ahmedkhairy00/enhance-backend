@@ -46,7 +46,11 @@ public static class PlatformPageEndpoints
         ["projects"] = SectionKind.Projects,
         ["richtext"] = SectionKind.RichText,
         ["gallery"] = SectionKind.Gallery,
-        ["team"] = SectionKind.Team
+        ["team"] = SectionKind.Team,
+        // The two layouts the platform's own page draws: a full-bleed picture with its words on it, and a building
+        // held still while lines scroll past it. They are kinds like any other, so the console can create one.
+        ["showcase"] = SectionKind.Showcase,
+        ["pinned"] = SectionKind.Pinned
     };
 
     /// <summary>
@@ -707,6 +711,8 @@ public static class PlatformPageEndpoints
         SectionKind.RichText => "richtext",
         SectionKind.Gallery => "gallery",
         SectionKind.Team => "team",
+        SectionKind.Showcase => "showcase",
+        SectionKind.Pinned => "pinned",
         _ => "richtext"
     };
 }

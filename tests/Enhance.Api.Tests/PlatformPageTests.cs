@@ -380,6 +380,61 @@ public sealed class PlatformPageTests
         Assert.Equal(before, after);
     }
 
+    /// <summary>
+    /// The two layouts the platform's own page draws are kinds the write accepts, so a block can be created with
+    /// either and survive a save. In every other way they are ordinary blocks: they start off and empty, they take
+    /// words like any block, and the console removes them the same way.
+    /// </summary>
+    [Fact]
+    public async Task A_showcase_block_and_a_pinned_block_are_kinds_the_write_accepts()
+    {
+        using var api = new Api(_factory);
+        var keys = new List<string>();
+        try
+        {
+            var showcase = await AddAsync(api, new { kind = "showcase", afterKey = "day" });
+            keys.Add(showcase.GetProperty("key").GetString()!);
+            Assert.Equal("showcase", showcase.GetProperty("kind").GetString());
+            Assert.Equal("showcase", showcase.GetProperty("key").GetString());
+
+            var pinned = await AddAsync(api, new { kind = "pinned", afterKey = "day" });
+            keys.Add(pinned.GetProperty("key").GetString()!);
+            Assert.Equal("pinned", pinned.GetProperty("kind").GetString());
+            Assert.Equal("pinned", pinned.GetProperty("key").GetString());
+
+            // Both start off and empty, like every other block the console adds.
+            var console = (await ConsoleAsync(api)).GetProperty("sections").EnumerateArray().ToList();
+            foreach (var key in keys)
+            {
+                var row = console.Single(s => s.GetProperty("key").GetString() == key);
+                Assert.False(row.GetProperty("isVisible").GetBoolean());
+                Assert.Equal(string.Empty,
+                    row.GetProperty("translations").GetProperty("en").GetProperty("title").GetString());
+            }
+
+            // Words on both, switched on, saved: each comes back with the kind it was created with.
+            var sections = await SectionsAsync(api);
+            Fields(Section(sections, "showcase"), "en")["title"] = "A picture and a line";
+            Fields(Section(sections, "pinned"), "en")["title"] = "The building, held still";
+            Section(sections, "showcase")["isVisible"] = true;
+            Section(sections, "pinned")["isVisible"] = true;
+            var save = await SaveAsync(api, sections);
+            Assert.True(save.IsSuccessStatusCode, await save.TextAsync());
+
+            var page = (await PublicAsync(api)).GetProperty("sections").EnumerateArray().ToList();
+            var showcaseRow = page.Single(s => s.GetProperty("key").GetString() == "showcase");
+            Assert.Equal("showcase", showcaseRow.GetProperty("kind").GetString());
+            Assert.Equal("A picture and a line", showcaseRow.GetProperty("text").GetProperty("title").GetString());
+            var pinnedRow = page.Single(s => s.GetProperty("key").GetString() == "pinned");
+            Assert.Equal("pinned", pinnedRow.GetProperty("kind").GetString());
+            Assert.Equal("The building, held still", pinnedRow.GetProperty("text").GetProperty("title").GetString());
+        }
+        finally
+        {
+            foreach (var key in keys) Assert.True((await RemoveAsync(api, key)).IsSuccessStatusCode);
+        }
+    }
+
     [Fact]
     public async Task A_removed_block_takes_its_words_and_its_items_with_it()
     {
@@ -459,7 +514,10 @@ public sealed class PlatformPageTests
         Assert.Contains("hero", kinds);
         Assert.Contains("richtext", kinds);
         Assert.Contains("gallery", kinds);
-        Assert.Equal(12, kinds.Count);
+        // The two layouts the platform's own page draws, so a block can be created with either.
+        Assert.Contains("showcase", kinds);
+        Assert.Contains("pinned", kinds);
+        Assert.Equal(14, kinds.Count);
     }
 
     [Fact]
