@@ -14,8 +14,12 @@ public sealed record LoginRequest(string Email, string Password);
 
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
-/// <summary>The number a reset code would go to. Written by the person themselves, and empty is a real answer.</summary>
-public sealed record ChangePhoneRequest(string? Phone);
+/// <summary>
+/// The number a reset code would go to. Written by the person themselves, and empty is a real answer.
+/// <c>Country</c> is the country the person picked, as a two letter code: it is what makes a number typed in local
+/// form storable, and it is never inferred from the digits when it is absent.
+/// </summary>
+public sealed record ChangePhoneRequest(string? Phone, string? Country = null);
 
 /// <summary>
 /// The workspace the signed in person is inside. <c>Slug</c> is what the address and the links use, <c>Name</c> is
@@ -149,17 +153,20 @@ public static class AuthEndpoints
                 return Results.Ok(new { phoneNumber = (string?)null });
             }
 
-            var normalized = PhoneNumbers.Normalize(request.Phone);
-            if (normalized is null)
-                return new FieldErrors()
-                    .Custom("phone", true,
-                        "phone must be an international number with the country code, for example +20 100 000 0000.")
-                    .Problem();
+            // The client's number is read here, not trusted: what is stored is the international form, and a number
+            // that is the wrong length for its own country is refused rather than saved. A number the gateway cannot
+            // dial is worse than no number at all, because the account believes it can be reached.
+            var parsed = PhoneNumbers.Parse(request.Phone, request.Country);
+            if (!parsed.Ok)
+            {
+                var field = parsed.Problem == PhoneProblem.UnknownCountry ? "country" : "phone";
+                return new FieldErrors().Custom(field, true, parsed.Message(field)).Problem();
+            }
 
-            var saved = await users.SetPhoneNumberAsync(user, normalized);
+            var saved = await users.SetPhoneNumberAsync(user, parsed.Number);
             if (!saved.Succeeded)
                 return ApiResults.BadRequest(string.Join(" ", saved.Errors.Select(e => e.Description)));
-            return Results.Ok(new { phoneNumber = normalized });
+            return Results.Ok(new { phoneNumber = parsed.Number });
         })
         .WithName("ChangePhone")
         .RequireAuthorization();
