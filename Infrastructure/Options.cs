@@ -95,3 +95,31 @@ public sealed class SmtpOptions
     public string UserName { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
 }
+
+/// <summary>
+/// The SMS side of a password reset: the code that goes to the number on the account.
+///
+/// <see cref="Provider"/> is the whole switch. "None", the default, means the deployment has no gateway, and a reset
+/// then completes on the email link alone: the route logs that and carries on rather than failing the reset, because
+/// a second factor nobody configured must not become a wall in front of the only door. "File" writes the message to
+/// a folder, which is what the test suite uses so no test ever needs the network. "TextBee" is the real one.
+/// </summary>
+public sealed class SmsOptions
+{
+    public string Provider { get; set; } = "None";
+    public string OutboxPath { get; set; } = "outbox/sms";
+    public TextBeeOptions TextBee { get; set; } = new();
+}
+
+/// <summary>
+/// TextBee, the open-source Android gateway: one HTTPS call per message, authenticated with the account's API key,
+/// and the message leaves from the SIM of the phone registered to that account.
+/// </summary>
+public sealed class TextBeeOptions
+{
+    public string Endpoint { get; set; } = "https://api.textbee.dev/api/v1/gateway/send-sms";
+    public string ApiKey { get; set; } = string.Empty;
+
+    /// <summary>The phone to send from when the account has several. Empty means the account's default device.</summary>
+    public string DeviceId { get; set; } = string.Empty;
+}

@@ -93,6 +93,7 @@ builder.Services.Configure<JwtOptions>(config.GetSection("Jwt"));
 builder.Services.Configure<StorageOptions>(config.GetSection("Storage"));
 builder.Services.Configure<MediaOptions>(config.GetSection("Media"));
 builder.Services.Configure<EmailOptions>(config.GetSection("Email"));
+builder.Services.Configure<SmsOptions>(config.GetSection("Sms"));
 // The panel has been seen writing Email__Smtp__Port as Email_Smtp_Port. A flattened name is a different key at the
 // root of the configuration, so section binding never sees it: the mail settings look set in the panel while the
 // sender quietly runs on its defaults. Overlay the flattened spelling of every mail key, without touching a default.
@@ -109,6 +110,17 @@ builder.Services.PostConfigure<EmailOptions>(options =>
     options.Smtp.UseStartTls = Settings.ReadOverrideBool(config, "Email:Smtp:UseStartTls") ?? options.Smtp.UseStartTls;
     options.Smtp.UserName = Settings.ReadOverride(config, "Email:Smtp:UserName") ?? options.Smtp.UserName;
     options.Smtp.Password = Settings.ReadOverride(config, "Email:Smtp:Password") ?? options.Smtp.Password;
+});
+
+// The same flattened-spelling fallback the mail keys get, for the same reason: a key the panel wrote as
+// Sms_TextBee_ApiKey is invisible to section binding, and the gateway would look configured while sending nothing.
+builder.Services.PostConfigure<SmsOptions>(options =>
+{
+    options.Provider = Settings.ReadOverride(config, "Sms:Provider") ?? options.Provider;
+    options.OutboxPath = Settings.ReadOverride(config, "Sms:OutboxPath") ?? options.OutboxPath;
+    options.TextBee.Endpoint = Settings.ReadOverride(config, "Sms:TextBee:Endpoint") ?? options.TextBee.Endpoint;
+    options.TextBee.ApiKey = Settings.ReadOverride(config, "Sms:TextBee:ApiKey") ?? options.TextBee.ApiKey;
+    options.TextBee.DeviceId = Settings.ReadOverride(config, "Sms:TextBee:DeviceId") ?? options.TextBee.DeviceId;
 });
 
 var jwt = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
@@ -144,6 +156,7 @@ builder.Services.AddAuthorization(options =>
 });
 
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<PasswordResetService>();
 builder.Services.AddScoped<Enhance.Api.Features.Tenancy.WorkspaceFactory>();
 builder.Services.AddScoped<Enhance.Api.Infrastructure.Subscriptions.EntitlementService>();
 builder.Services.AddScoped<LanguageCatalog>();
@@ -219,6 +232,19 @@ builder.Services.AddScoped<IEmailSender>(sp =>
         : ActivatorUtilities.CreateInstance<FileEmailSender>(sp);
 });
 
+// One SMS sender behind one interface, chosen by configuration and nothing else. "None" is the default and it is a
+// real answer: the reset then completes on the email link alone, and the route says so in the log rather than
+// promising a code that has nowhere to go.
+builder.Services.AddScoped<Enhance.Api.Infrastructure.Sms.ISmsSender>(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<SmsOptions>>().Value;
+    if (options.Provider.Equals("TextBee", StringComparison.OrdinalIgnoreCase))
+        return ActivatorUtilities.CreateInstance<Enhance.Api.Infrastructure.Sms.TextBeeSmsSender>(sp);
+    return options.Provider.Equals("File", StringComparison.OrdinalIgnoreCase)
+        ? ActivatorUtilities.CreateInstance<Enhance.Api.Infrastructure.Sms.FileSmsSender>(sp)
+        : ActivatorUtilities.CreateInstance<Enhance.Api.Infrastructure.Sms.NoSmsSender>(sp);
+});
+
 // The panel writes App Settings one origin at a time (Cors__AllowedOrigins__0, __1). A single un-indexed
 // Cors__AllowedOrigins holding a comma-separated list is the mistake everybody makes once, and plain binding drops it
 // on the floor without a word, because the section then has children as well as a value. Read both forms, and drop a
@@ -263,6 +289,10 @@ var leadsPerMinute = config.GetValue("RateLimiting:LeadsPerMinute", 30);
 // The booking form is the other anonymous write on the public site, and it puts a real appointment on a real
 // person's calendar. It starts at the enquiry form's limit and can be tuned on its own.
 var viewingsPerMinute = config.GetValue("RateLimiting:ViewingsPerMinute", leadsPerMinute);
+// Asking for a reset link is a write to somebody else's inbox, and guessing at a six digit code is a few million
+// requests. Both are ceilings on one address, low by default because nothing legitimate needs more.
+var passwordPerHour = config.GetValue("RateLimiting:PasswordPerHour", 5);
+var passwordCodePerHour = config.GetValue("RateLimiting:PasswordCodePerHour", 10);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -290,6 +320,10 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = leadsPerMinute, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy("viewings", http => RateLimitPartition.GetFixedWindowLimiter("viewings:" + Address(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = viewingsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("password", http => RateLimitPartition.GetFixedWindowLimiter("password:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = passwordPerHour, Window = TimeSpan.FromHours(1) }));
+    options.AddPolicy("passwordCode", http => RateLimitPartition.GetFixedWindowLimiter("passwordcode:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = passwordCodePerHour, Window = TimeSpan.FromHours(1) }));
 });
 builder.Services.AddEndpointsApiExplorer();
 var swaggerEnabled = config.GetValue("Swagger:Enabled", true);
@@ -427,6 +461,7 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 }));
 
 api.MapAuthEndpoints();
+api.MapPasswordResetEndpoints();
 api.MapSignupEndpoints();
 api.MapTenantBulkEndpoints();
 api.MapPropertyEndpoints();

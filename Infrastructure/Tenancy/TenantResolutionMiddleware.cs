@@ -25,7 +25,12 @@ public sealed class TenantResolutionMiddleware
         // Signing in is how a person finds their workspace, so it cannot require one up front. The login handler
         // resolves the workspace from the account and sets it on the context before it reads anything else, so
         // this route is unbound only for the instant before the email has been read.
-        "/api/auth/login"
+        "/api/auth/login",
+        // Getting back in is the same shape as getting in: an email link cannot name a workspace, so the three reset
+        // routes start with none. Each one takes the workspace from the token's own row before it reads anything.
+        "/api/auth/password/request",
+        "/api/auth/password/reset",
+        "/api/auth/password/code"
     };
 
     private readonly RequestDelegate _next;

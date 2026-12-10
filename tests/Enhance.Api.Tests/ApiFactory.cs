@@ -38,6 +38,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>Where the file sender writes the messages a test expects to be sent. Empty SMTP means an .eml here.</summary>
     public string OutboxPath => Path.Combine(_root, "outbox");
 
+    /// <summary>Where the file SMS sender writes the code messages, so a test can read the code back.</summary>
+    public string SmsOutboxPath => Path.Combine(_root, "sms");
+
     /// <summary>The seeded owner's workspace: full catalogue, every role, the operator's own account.</summary>
     /// <summary>The key the provider callbacks carry in the suite. A real workspace sets its own or leaves it empty.</summary>
     public const string EmailEventsKey = "test-events-key";
@@ -266,6 +269,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Set("RateLimiting__ViewingsPerMinute", "100000");
         Set("RateLimiting__PublicPerMinute", "100000");
         Set("RateLimiting__SignupPerHour", "100000");
+        Set("RateLimiting__PasswordPerHour", "100000");
+        Set("RateLimiting__PasswordCodePerHour", "100000");
+        // The code step is exercised through a file outbox, never a real gateway: the suite makes no network call.
+        Set("Sms__Provider", "File");
+        Set("Sms__OutboxPath", Path.Combine(_root, "sms"));
         Set("ASPNETCORE_ENVIRONMENT", "Testing");
     }
 

@@ -35,6 +35,11 @@ public static class RouteManifest
 {
     public static readonly Route[] All =
     {
+        new("POST", "/api/auth/password/request", Auth.Anonymous, "/api/auth/password/request"),
+        new("GET", "/api/auth/password/reset/{token}", Auth.Anonymous, "/api/auth/password/reset/abcdefghijklmnop"),
+        new("POST", "/api/auth/password/code", Auth.Anonymous, "/api/auth/password/code"),
+        new("POST", "/api/auth/password/reset", Auth.Anonymous, "/api/auth/password/reset"),
+        new("PATCH", "/api/auth/phone", Auth.SignedIn, "/api/auth/phone"),
         new("GET", "/api/admin/appointments/", Auth.Staff, "/api/admin/appointments"),
         new("POST", "/api/admin/appointments/", Auth.Staff, "/api/admin/appointments"),
         new("PATCH", "/api/admin/appointments/{id:guid}/time", Auth.Staff, "/api/admin/appointments/11111111-2222-3333-4444-555555555555/time"),
