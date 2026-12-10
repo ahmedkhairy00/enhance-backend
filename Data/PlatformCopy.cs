@@ -298,9 +298,13 @@ public static class PlatformCopy
     };
 
     /// <summary>
-    /// The page as the seeder builds it: eight sections with their items, and every word from the table above. The
+    /// The page as the seeder builds it: nine sections with their items, and every word from the table above. The
     /// seeder and the pass that adds the page to a database built before it existed both call this, so the two cannot
     /// disagree about what the page is or say different words.
+    ///
+    /// Two of the nine start hidden, because neither has anything true to show yet: the desk screenshot until a
+    /// picture is put in it, and the price until there is an offer to name. A block that says nothing is worse than a
+    /// block that is not there, and the operator turns each one on in the console when it is filled.
     /// </summary>
     public static SitePage BuildPage(Action<string, string, string, string, string> translate)
     {
@@ -309,9 +313,10 @@ public static class PlatformCopy
         Section(page, "holds", SectionKind.Offering, "", "", null, null, null, null);
         Section(page, "who", SectionKind.RichText, "", "", null, "", null, null);
         Section(page, "day", SectionKind.Stats, "", "", null, null, null, null);
-        Section(page, "evidence", SectionKind.RichText, "", "", null, "", null, null);
+        Section(page, "evidence", SectionKind.RichText, "", "", null, "", null, null, hidden: true);
         Section(page, "gate-gets", SectionKind.RichText, "", "", null, "", null, null);
         Section(page, "gate-nots", SectionKind.RichText, "", "", null, "", null, null);
+        Section(page, "price", SectionKind.RichText, "", "", null, "", null, null, hidden: true);
         Section(page, "close", SectionKind.Cta, "", "", null, "", "", "/signup");
 
         foreach (var key in new[] { "holds", "who", "day", "gate-gets", "gate-nots" })
@@ -327,7 +332,7 @@ public static class PlatformCopy
     }
 
     private static void Section(SitePage page, string key, SectionKind kind, string? eyebrow, string title,
-        string? subtitle, string? body, string? actionLabel, string? actionUrl)
+        string? subtitle, string? body, string? actionLabel, string? actionUrl, bool hidden = false)
     {
         page.Sections.Add(new SiteSection
         {
@@ -335,6 +340,7 @@ public static class PlatformCopy
             Key = key,
             SortOrder = page.Sections.Count,
             Kind = kind,
+            IsPublished = !hidden,
             Eyebrow = eyebrow,
             Title = title,
             Subtitle = subtitle,
