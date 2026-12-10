@@ -81,16 +81,12 @@ public static class SeedPipeline
             await Features.Tenancy.LandingCopyRevision.RunAsync(db, logger, ct);
         }
 
-        // The platform's own front page, for a database that was seeded before the page existed: the seeder returns
-        // early once a workspace has site settings, so without this pass the page would only ever exist on a database
-        // built from scratch. It creates the page when it is absent and never edits one that is there.
-        var platformPage = Settings.Read(config, Features.Tenancy.PlatformPageEnsure.ConfigKey);
-        if (!string.Equals(platformPage?.Trim(), "false", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(platformPage?.Trim(), "0", StringComparison.OrdinalIgnoreCase))
-        {
-            await Features.Tenancy.PlatformPageEnsure.RunAsync(db,
-                scope.ServiceProvider.GetRequiredService<Enhance.Api.Infrastructure.Tenancy.ITenantContext>(), config, logger, ct);
-        }
+        // The platform's own front page is part of the product, not demonstration content, so it is not behind a seed
+        // switch: a deployment that turns seeding off is exactly the one that would otherwise serve a front door with
+        // nothing behind it. The pass creates the page, with every block the copy table names, when it is absent and
+        // touches nothing when it is there. See PlatformPageEnsure for why it never refreshes a page that exists.
+        await Features.Tenancy.PlatformPageEnsure.RunAsync(db,
+            scope.ServiceProvider.GetRequiredService<Enhance.Api.Infrastructure.Tenancy.ITenantContext>(), config, logger, ct);
 
         // The catalogue carried real developers' compound names. This moves a database seeded before the rename onto
         // invented ones, and only where the stored text is still the seed's own. See CatalogueRename.
