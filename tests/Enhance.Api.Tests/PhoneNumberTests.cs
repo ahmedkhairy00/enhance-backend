@@ -51,6 +51,31 @@ public sealed class PhoneNumberTests
         if (expected != PhoneProblem.None) Assert.Null(parsed.Number);
     }
 
+    [Theory]
+    [InlineData("01000000000", null, "no_country_code")]
+    [InlineData("call me", null, "not_a_number")]
+    [InlineData("+1234567", null, "bad_length")]
+    [InlineData("+2010000000", "EG", "wrong_length")]
+    [InlineData("+971501234567", "EG", "wrong_country")]
+    [InlineData("+201000000000", "ZZ", "unknown_country")]
+    public void Each_rule_has_a_stable_name_a_screen_can_match_on(string typed, string? country, string code)
+    {
+        Assert.Equal(code, PhoneNumbers.Parse(typed, country).Code);
+    }
+
+    [Fact]
+    public void The_parameters_are_values_and_never_our_words()
+    {
+        var wrongCountry = PhoneNumbers.Parse("+971501234567", "EG").Params;
+        Assert.Equal("EG", wrongCountry["country"]);
+        Assert.Equal("+20", wrongCountry["dialCode"]);
+        // No English in the parameters: the screen has its own name for every country.
+        Assert.DoesNotContain(wrongCountry.Values, value => value is string text && text.Contains("Egypt"));
+
+        var unknown = PhoneNumbers.Parse("+201000000000", "ZZ").Params;
+        Assert.Equal("ZZ", unknown["country"]);
+    }
+
     [Fact]
     public void The_country_is_never_read_out_of_the_digits()
     {
