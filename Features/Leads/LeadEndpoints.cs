@@ -3,6 +3,7 @@ using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
+using Enhance.Api.Features.Permissions;
 using Enhance.Api.Features.Teams;
 using Enhance.Api.Infrastructure.Leads;
 using Microsoft.EntityFrameworkCore;
@@ -120,7 +121,10 @@ public static class LeadEndpoints
         .AllowAnonymous()
         .RequireRateLimiting("leads");
 
-        var admin = app.MapGroup("/admin/leads").WithTags("Admin: Leads").RequireAuthorization("Staff");
+        // An editor writes the site, not a customer's enquiry. The switch is what the console's navigation reads, so
+        // the block is hidden for a role that holds nothing here rather than opening on an empty board.
+        var admin = app.MapGroup("/admin/leads").WithTags("Admin: Leads").RequireAuthorization("Staff")
+            .RequireComponent(ComponentRegistry.AdminLeads);
 
         admin.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct, string? status = null, int page = 1, int pageSize = 25) =>
         {

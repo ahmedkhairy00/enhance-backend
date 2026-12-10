@@ -49,6 +49,8 @@ public static class ComponentRegistry
 
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
     public const string AdminContracts = "admin.contracts";
+    /// <summary>The enquiry board: the enquiries themselves and the routing board work is handed out from.</summary>
+    public const string AdminLeads = "admin.leads";
 
     /// <summary>
     /// The scheduled report emails: the sales, KPI and project numbers that arrive on the 1st and the 16th and at
@@ -124,6 +126,9 @@ public static class ComponentRegistry
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
+        new(AdminLeads, "Enquiries", "Admin", "admin",
+            "The enquiry board and the routing board work is handed out from. A content role writes the site, not a customer's details.",
+            AdvisorRoles),
         new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", AdvisorRoles),
         new(AdminTeams, "Teams", "Admin", "admin",
             "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ["Admin"]),
