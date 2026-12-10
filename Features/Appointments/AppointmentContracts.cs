@@ -11,7 +11,11 @@ public sealed record AppointmentDayDto(string Date, IReadOnlyList<ViewingDto> Ap
 /// <summary>
 /// A whole calendar screen in one answer: the range, whose appointments it covers, the people on it and the days.
 /// <c>BrokerId</c> is the scope that was actually applied, so a screen that asked for one person and was given the
-/// team can tell the difference; null means everyone, including appointments nobody owns yet.
+/// team can tell the difference; null means everyone that caller can see, including work nobody owns yet.
+///
+/// <c>CanSeeEveryone</c> means the caller's answer is wider than their own book, which is what the team grid, the
+/// chips and the colleague list are for. Since teams it is the team and not the company: a manager holding the team
+/// calendar reads their team, and only the admin reads every team.
 /// </summary>
 public sealed record AppointmentCalendarDto(string TimeZone, DateTimeOffset From, DateTimeOffset To,
     Guid ViewerId, bool CanSeeEveryone, Guid? BrokerId, int Unassigned, int Total,

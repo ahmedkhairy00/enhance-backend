@@ -3,7 +3,7 @@ using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
-using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Teams;
 using Enhance.Api.Features.Viewings;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,8 +17,9 @@ internal sealed record AppointmentPerson(Guid Id, string Name, string? AvatarUrl
 /// belongs to. One request answers the whole screen, so the grid, the broker chips and the day list cannot disagree
 /// about what is inside the range.
 ///
-/// Who may see whose book is not decided here. It is the component permission, read through
-/// <see cref="AppointmentScope"/>, which the viewings list and the sales desk ask as well.
+/// Who may see whose book is not decided here. <see cref="TeamScope"/> answers it from the caller's team, and the
+/// component permission narrows that answer inside the team; the viewings list and the sales desk ask the same two
+/// questions, so the three screens cannot disagree about who is on a manager's desk.
 /// </summary>
 public static class AppointmentEndpoints
 {
@@ -51,7 +52,21 @@ public static class AppointmentEndpoints
 
             var range = db.Viewings.AsNoTracking().Where(v => v.StartsAt >= start && v.StartsAt < end);
             IQueryable<Viewing> query = range.Include(v => v.Property).Include(v => v.Owner);
-            if (target is { } owner) query = query.Where(v => v.OwnerId == owner);
+            if (target is { } owner)
+            {
+                query = query.Where(v => v.OwnerId == owner);
+            }
+            else if (!access.SeesAll)
+            {
+                // The team's desk is the team's people plus the work nobody owns yet on the units the team works.
+                // Another team's appointments are not in this workspace's answer at all.
+                var people = access.VisibleUserIds;
+                var units = access.ManagedMemberIds;
+                query = query.Where(v =>
+                    (v.OwnerId != null && people.Contains(v.OwnerId.Value))
+                    || (v.OwnerId == null && v.Property != null && v.Property.AgentId != null &&
+                        units.Contains(v.Property.AgentId.Value)));
+            }
 
             var rows = await query.OrderBy(v => v.StartsAt).ToListAsync(ct);
 
@@ -60,13 +75,19 @@ public static class AppointmentEndpoints
             // is given those numbers: who else is busy is part of what the switch buys.
             Dictionary<Guid, int> byOwner;
             int unassigned;
-            if (access.SeesEveryone)
+            if (access.SeesMoreThanSelf)
             {
-                byOwner = await range.Where(v => v.OwnerId != null)
+                var people = access.VisibleUserIds;
+                var units = access.ManagedMemberIds;
+                var desk = access.SeesAll
+                    ? range
+                    : range.Where(v => v.OwnerId != null && people.Contains(v.OwnerId.Value));
+                byOwner = await desk.Where(v => v.OwnerId != null)
                     .GroupBy(v => v.OwnerId!.Value)
                     .Select(group => new { OwnerId = group.Key, Count = group.Count() })
                     .ToDictionaryAsync(row => row.OwnerId, row => row.Count, ct);
-                unassigned = await range.CountAsync(v => v.OwnerId == null, ct);
+                unassigned = await range.CountAsync(v => v.OwnerId == null && (access.SeesAll ||
+                    (v.Property != null && v.Property.AgentId != null && units.Contains(v.Property.AgentId.Value))), ct);
             }
             else
             {
@@ -93,7 +114,7 @@ public static class AppointmentEndpoints
             }
 
             return Results.Ok(new AppointmentCalendarDto(
-                schedule.TimeZoneId, start, end, access.ViewerId, access.SeesEveryone, target,
+                schedule.TimeZoneId, start, end, access.ViewerId, access.SeesMoreThanSelf, target,
                 unassigned, rows.Count, brokers,
                 AppointmentCalendar.Group(rows, first, days, schedule.Zone)));
         })
@@ -108,7 +129,7 @@ public static class AppointmentEndpoints
     /// person on their own roster, because the list of colleagues and their counts is part of what the switch buys.
     /// </summary>
     private static async Task<List<AppointmentPerson>> RosterAsync(AppDbContext db, IReadOnlyList<Guid> owners,
-        AppointmentAccess access, CancellationToken ct)
+        TeamAccess access, CancellationToken ct)
     {
         var staff = await (
             from userRole in db.UserRoles
@@ -128,7 +149,7 @@ public static class AppointmentEndpoints
         }
 
         return staff
-            .Where(person => access.SeesEveryone || person.Id == access.ViewerId)
+            .Where(person => access.CoversPerson(person.Id))
             .GroupBy(person => person.Id)
             .Select(group => group.OrderBy(person => RoleOrder(person.Role)).First())
             .OrderBy(person => RoleOrder(person.Role))

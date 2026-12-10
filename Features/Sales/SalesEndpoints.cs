@@ -34,7 +34,7 @@ public static class SalesEndpoints
             // Opening a colleague's desk reads their diary, so it asks the same switch the team calendar asks.
             var access = await AppointmentScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
-            if (target != me && !access.SeesEveryone)
+            if (target != me && !access.CoversPerson(target))
                 return ApiResults.Forbidden("Only someone holding the team calendar can open another advisor's desk.");
 
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == target, ct);
@@ -70,9 +70,13 @@ public static class SalesEndpoints
             var openCustomers = await db.Leads.AsNoTracking()
                 .CountAsync(l => l.OwnerId == target && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam, ct);
             var overdue = customers.Count(l => l.NextStepDueAt is not null && l.NextStepDueAt <= now);
-            var unassigned = access.SeesEveryone
+            // Work nobody owns yet is counted for the people who may pick it up: an admin everywhere, a manager on
+            // the units their team works. It is the number that tells them there is something waiting.
+            var unassigned = access.SeesMoreThanSelf
                 ? await db.Viewings.AsNoTracking().CountAsync(v => v.OwnerId == null
-                    && (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed), ct)
+                    && (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
+                    && (access.SeesAll || (v.Property != null && v.Property.AgentId != null &&
+                        access.ManagedMemberIds.Contains(v.Property.AgentId.Value))), ct)
                 : 0;
 
             return Results.Ok(new SalesWorkspaceDto(

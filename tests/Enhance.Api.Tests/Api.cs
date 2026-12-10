@@ -11,8 +11,23 @@ namespace Enhance.Api.Tests;
 public sealed class Api : IDisposable
 {
     private readonly HttpClient _client;
+    private readonly ApiFactory _factory;
 
-    public Api(ApiFactory factory) => _client = factory.Client();
+    /// <summary>
+    /// Teams this test made. A team is what switches scoping on for a whole workspace, so a test that leaves one
+    /// behind would change every later test's answer: disposal removes them, and the workspace is back to one team.
+    /// </summary>
+    private readonly List<(Guid Id, string Token, string Slug)> _teams = new();
+
+    public Api(ApiFactory factory)
+    {
+        _factory = factory;
+        _client = factory.Client();
+    }
+
+    /// <summary>Remember a team so it is removed when the test ends, whatever the test did with it.</summary>
+    public void TrackTeam(Guid id, string? token = null, string? slug = null) =>
+        _teams.Add((id, token ?? _factory.OperatorToken, slug ?? ApiFactory.AlphaSlug));
 
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null,
         string? token = null, string? slug = null, string? tenantHeader = null)
@@ -58,7 +73,28 @@ public sealed class Api : IDisposable
         return await _client.SendAsync(request);
     }
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        // Best effort and synchronous: a failed cleanup must not fail a test that already passed, and the next
+        // test's own assertions are what report a leftover team.
+        foreach (var (id, token, slug) in _teams)
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/admin/teams/{id}");
+                request.Headers.Host = $"{slug}.runasp.net";
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                // The test server answers asynchronously only, so the synchronous Send is not available here.
+                _client.SendAsync(request).GetAwaiter().GetResult().Dispose();
+            }
+            catch (Exception)
+            {
+                // the workspace is torn down with the suite anyway
+            }
+        }
+
+        _client.Dispose();
+    }
 }
 
 public static class Json

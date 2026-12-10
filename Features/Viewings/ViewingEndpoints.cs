@@ -168,7 +168,20 @@ public static class ViewingEndpoints
             // not a way around the calendar.
             var access = await AppointmentScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
-            if (!access.SeesEveryone || mine == true) query = query.Where(v => v.OwnerId == access.ViewerId);
+            if (mine == true)
+            {
+                query = query.Where(v => v.OwnerId == access.ViewerId);
+            }
+            else if (!access.SeesAll)
+            {
+                // The team's list is the team's people plus the work nobody owns yet on the units the team works.
+                var people = access.VisibleUserIds;
+                var units = access.ManagedMemberIds;
+                query = query.Where(v =>
+                    (v.OwnerId != null && people.Contains(v.OwnerId.Value))
+                    || (v.OwnerId == null && v.Property != null && v.Property.AgentId != null &&
+                        units.Contains(v.Property.AgentId.Value)));
+            }
 
             if (from is not null) query = query.Where(v => v.StartsAt >= from);
             if (to is not null) query = query.Where(v => v.StartsAt < to);
@@ -189,7 +202,8 @@ public static class ViewingEndpoints
 
             var access = await AppointmentScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
-            if (viewing.OwnerId != access.ViewerId && !access.SeesEveryone)
+            if (!access.CoversOwner(viewing.OwnerId) &&
+                !(viewing.OwnerId is null && access.CoversUnassigned(viewing.Property?.AgentId)))
                 return ApiResults.Forbidden("That appointment belongs to another advisor.");
 
             if (!Enum.TryParse<ViewingStatus>(request.Status, true, out var next))
@@ -219,9 +233,11 @@ public static class ViewingEndpoints
             var access = await AppointmentScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
             var claiming = viewing.OwnerId is null && request.OwnerId == access.ViewerId;
-            if (!access.SeesEveryone && !claiming)
+            if (!access.SeesMoreThanSelf && !claiming)
                 return ApiResults.Forbidden(
                     "Only someone holding the team calendar can move an appointment that belongs to somebody.");
+            if (!access.CoversPerson(request.OwnerId))
+                return ApiResults.Forbidden("That person is not on your team.");
 
             var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
             if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
