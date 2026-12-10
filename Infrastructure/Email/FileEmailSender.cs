@@ -29,6 +29,12 @@ public sealed class FileEmailSender : IEmailSender
         {
             mime.Headers.Add("List-Unsubscribe", $"<{message.UnsubscribeUrl}>");
         }
+        // Gmail and Yahoo treat a bulk unsubscribe link as trustworthy only when it can be done in one click, which is
+        // the header below. A campaign email without it is one of the reasons a first send lands in spam.
+        if (_options.OneClickUnsubscribe && !string.IsNullOrWhiteSpace(message.UnsubscribeUrl))
+            mime.Headers.Add("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        foreach (var header in message.Headers ?? new Dictionary<string, string>())
+            mime.Headers[header.Key] = header.Value;
 
         var body = new BodyBuilder
         {

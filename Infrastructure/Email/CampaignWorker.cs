@@ -102,6 +102,11 @@ public sealed class CampaignWorker : BackgroundService
         // so a thousand recipients no longer mean a thousand renders of the same blocks.
         var composed = await CampaignComposer.ComposeBodyAsync(db, storage, options, campaign, ct);
 
+        // A provider throttles, and worse, blocks an account that hands it a thousand messages at once. The pause below
+        // spreads the list over time; zero means no pause, which is what the file outbox wants.
+        var pause = options.MaxPerMinute > 0 ? TimeSpan.FromSeconds(60.0 / options.MaxPerMinute) : TimeSpan.Zero;
+        var lastSend = DateTimeOffset.MinValue;
+
         // Send in batches until nothing is pending. One batch used to be the whole job, which silently left
         // every recipient past the five hundredth marked Pending forever while the campaign said Sent.
         while (true)
@@ -118,10 +123,17 @@ public sealed class CampaignWorker : BackgroundService
                 if (ct.IsCancellationRequested) break;
                 var unsubscribeUrl = $"{options.PublicApiUrl.TrimEnd('/')}/api/public/unsubscribe?token={recipient.UnsubscribeToken}";
                 var html = CampaignComposer.Wrap(brand, campaign.Subject, campaign.Preheader, composed, unsubscribeUrl);
+                if (pause > TimeSpan.Zero && lastSend != DateTimeOffset.MinValue)
+                {
+                    var wait = pause - (DateTimeOffset.UtcNow - lastSend);
+                    if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
+                }
+
                 try
                 {
                     await sender.SendAsync(new EmailMessage(recipient.Email, recipient.Name, campaign.Subject, html,
                         composed.Text, unsubscribeUrl), ct);
+                    lastSend = DateTimeOffset.UtcNow;
                     recipient.Status = RecipientStatus.Sent;
                     recipient.SentAt = DateTimeOffset.UtcNow;
                     recipient.Error = null;

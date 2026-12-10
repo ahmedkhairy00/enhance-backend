@@ -109,6 +109,7 @@ public static class RouteManifest
         new("GET", "/api/content/team", Auth.Anonymous, "/api/content/team"),
         new("GET", "/api/health", Auth.Anonymous, "/api/health"),
         new("POST", "/api/leads", Auth.Anonymous, "/api/leads"),
+        new("POST", "/api/public/email/events", Auth.Anonymous, "/api/public/email/events"),
         new("GET", "/api/match", Auth.Anonymous, "/api/match"),
         new("GET", "/api/meta/validation", Auth.Anonymous, "/api/meta/validation"),
         new("GET", "/api/permissions/me", Auth.Anonymous, "/api/permissions/me"),

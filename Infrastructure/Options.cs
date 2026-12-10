@@ -52,7 +52,39 @@ public sealed class EmailOptions
     public string FromAddress { get; set; } = "no-reply@enhance.local";
     public string PublicWebUrl { get; set; } = "http://localhost:4200";
     public string PublicApiUrl { get; set; } = "http://localhost:5080";
+
+    /// <summary>Where a reply goes. Empty means the From address, which is a mailbox nobody reads.</summary>
+    public string ReplyTo { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The header Gmail and Yahoo look for before they trust a bulk unsubscribe link. On unless a sender's provider
+    /// handles it itself.
+    /// </summary>
+    public bool OneClickUnsubscribe { get; set; } = true;
+
+    /// <summary>
+    /// Messages per minute the worker is allowed to hand a sender. Zero means no limit, which is right for the file
+    /// outbox and wrong for a real provider: a sudden thousand is what gets an account throttled or blocked.
+    /// </summary>
+    public int MaxPerMinute { get; set; }
+
+    /// <summary>The key a provider's bounce and complaint callbacks must carry. Empty turns the callback off.</summary>
+    public string EventsKey { get; set; } = string.Empty;
+
     public SmtpOptions Smtp { get; set; } = new();
+    public ApiSenderOptions Api { get; set; } = new();
+}
+
+/// <summary>
+/// A provider's HTTPS send API: an endpoint, a key, and the From address that provider has verified. Left blank by
+/// default, because an unconfigured workspace must never be able to reach the network by accident.
+/// </summary>
+public sealed class ApiSenderOptions
+{
+    public string Endpoint { get; set; } = string.Empty;
+    public string ApiKey { get; set; } = string.Empty;
+    public string ProviderName { get; set; } = string.Empty;
+    public string FromAddress { get; set; } = string.Empty;
 }
 
 public sealed class SmtpOptions

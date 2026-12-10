@@ -43,6 +43,15 @@ public sealed class Api : IDisposable
     public Task<HttpResponseMessage> DeleteAsync(string path, string? token = null, string? slug = null) =>
         SendAsync(HttpMethod.Delete, path, null, token, slug);
 
+    /// <summary>A POST that also carries one named header, which is how a provider's callback is gated.</summary>
+    public async Task<HttpResponseMessage> PostWithHeaderAsync(string path, object? body, string name, string value)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        request.Headers.Add(name, value);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        return await _client.SendAsync(request);
+    }
+
     public void Dispose() => _client.Dispose();
 }
 
