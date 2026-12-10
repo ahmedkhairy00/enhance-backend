@@ -1,0 +1,369 @@
+using System.Net;
+using System.Text.Json;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Enhance.Api.Tests;
+
+/// <summary>
+/// Step two of teams: the boundary itself, asked over HTTP the way the screens ask it. A manager reads their own
+/// team and no other, a broker reads their own book, an admin reads everything, and a workspace that has no team yet
+/// answers exactly as it did before teams existed - one team, which is what the product was.
+///
+/// The tests run in a workspace of their own, made here by signup. A team is what switches scoping on for a whole
+/// workspace, so a team made in a shared one would change every other test's answer for as long as it exists; a
+/// workspace nobody else touches can have the boundary switched on and off freely. Its people are made once for this
+/// class, because a workspace has a user limit and every test here needs the same colleagues.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class TeamScopeTests
+{
+    private sealed record Fixture(string Slug, string Token, Guid TenantId, Guid PropertyId,
+        Guid ManagerA, string ManagerAToken, Guid ManagerB, string ManagerBToken,
+        Guid BrokerA, string BrokerAToken, Guid BrokerB, Guid BrokerNowhere);
+
+    private static Fixture? _fixture;
+
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    private readonly ApiFactory _factory;
+
+    public TeamScopeTests(ApiFactory factory) => _factory = factory;
+
+    private async Task<Fixture> FixtureAsync(Api api)
+    {
+        if (_fixture is { } ready) return ready;
+        await Gate.WaitAsync();
+        try
+        {
+            if (_fixture is { } again) return again;
+
+            var company = $"Team Scope {Guid.NewGuid():N}"[..24];
+            var ownerEmail = $"owner-{Guid.NewGuid():N}@scope.local";
+            var signup = await api.PostAsync("/api/auth/signup",
+                new { companyName = company, fullName = "Scope Owner", email = ownerEmail, password = ApiFactory.MemberPassword });
+            Assert.True(signup.IsSuccessStatusCode, await signup.TextAsync());
+            var slug = (await signup.BodyAsync()).GetProperty("tenantSlug").GetString()!;
+
+            var login = await (await api.PostAsync("/api/auth/login",
+                new { email = ownerEmail, password = ApiFactory.MemberPassword }, null, slug)).BodyAsync();
+            var token = login.GetProperty("token").GetString()!;
+            var me = await (await api.GetAsync("/api/auth/me", token, slug)).BodyAsync();
+            var tenantId = me.GetProperty("tenant").GetProperty("id").GetGuid();
+
+            var property = await api.PostAsync("/api/admin/properties", new
+            {
+                title = "Scope Villa", description = "A villa in the scope workspace", type = "villa",
+                status = "available", price = 1_000_000m, currency = "EGP", bedrooms = 3, bathrooms = 2,
+                areaSqm = 200.0, city = "Cairo", district = "New Cairo", isPublished = true, isFeatured = false,
+                features = new[] { "Garden" }
+            }, token, slug);
+            Assert.True(property.IsSuccessStatusCode, await property.TextAsync());
+            var propertyId = (await property.BodyAsync()).GetProperty("id").GetGuid();
+
+            var managerA = await PersonAsync(api, slug, token, "Manager", "manager-a");
+            var managerB = await PersonAsync(api, slug, token, "Manager", "manager-b");
+            var brokerA = await PersonAsync(api, slug, token, "Sales", "broker-a");
+            var brokerB = await PersonAsync(api, slug, token, "Sales", "broker-b");
+            var nowhere = await PersonAsync(api, slug, token, "Sales", "broker-none");
+
+            _fixture = new Fixture(slug, token, tenantId, propertyId,
+                managerA.Id, managerA.Token, managerB.Id, managerB.Token, brokerA.Id, brokerA.Token, brokerB.Id,
+                nowhere.Id);
+            return _fixture;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    private async Task<(Guid Id, string Token, string FullName)> PersonAsync(Api api, string slug, string adminToken,
+        string role, string tag)
+    {
+        var email = $"{tag}@{Guid.NewGuid().ToString("N")[..8]}.scope.local";
+        var fullName = $"Scope {tag}";
+        var created = await api.PostAsync("/api/admin/users",
+            new { email, fullName, password = ApiFactory.MemberPassword, role }, adminToken, slug);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        var login = await (await api.PostAsync("/api/auth/login",
+            new { email, password = ApiFactory.MemberPassword }, null, slug)).BodyAsync();
+        return (id, login.GetProperty("token").GetString()!, fullName);
+    }
+
+    private async Task<Guid> TeamAsync(Api api, Fixture workspace, string name, Guid managerId)
+    {
+        var response = await api.PostAsync("/api/admin/teams", new { name, managerUserId = managerId },
+            workspace.Token, workspace.Slug);
+        Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
+        var id = (await response.BodyAsync()).GetProperty("id").GetGuid();
+        // A team switches scoping on for the whole workspace, so a test must not leave one behind.
+        api.TrackTeam(id, workspace.Token, workspace.Slug);
+        return id;
+    }
+
+    private async Task MoveAsync(Api api, Fixture workspace, Guid userId, Guid? teamId)
+    {
+        var response = await api.PutAsync($"/api/admin/users/{userId}/team", new { teamId }, workspace.Token,
+            workspace.Slug);
+        Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
+    }
+
+    private async Task<List<Guid>> TeamIdsAsync(Api api, Fixture workspace)
+    {
+        var response = await api.GetAsync("/api/admin/teams", workspace.Token, workspace.Slug);
+        Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
+        return (await response.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+    }
+
+    /// <summary>An appointment three days out, written straight to the database so the test does not race a slot.</summary>
+    private async Task<Guid> SeedAppointmentAsync(Fixture workspace, Guid? ownerId, string name)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var viewing = new Viewing
+        {
+            TenantId = workspace.TenantId,
+            PropertyId = workspace.PropertyId,
+            Name = name,
+            Email = $"scope-{Guid.NewGuid():N}@example.com",
+            StartsAt = DateTimeOffset.UtcNow.AddDays(3),
+            DurationMinutes = 60,
+            Status = ViewingStatus.Requested,
+            OwnerId = ownerId
+        };
+        db.Viewings.Add(viewing);
+        await db.SaveChangesAsync();
+        return viewing.Id;
+    }
+
+    private static string Range()
+    {
+        var from = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-3)).ToString("yyyy-MM-dd");
+        var to = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10)).ToString("yyyy-MM-dd");
+        return $"/api/admin/appointments?from={from}&to={to}";
+    }
+
+    private static List<Guid> Appointments(JsonElement body) =>
+        body.GetProperty("days").EnumerateArray()
+            .SelectMany(day => day.GetProperty("appointments").EnumerateArray())
+            .Select(appointment => appointment.GetProperty("id").GetGuid())
+            .ToList();
+
+    [Fact]
+    public async Task The_first_team_is_what_switches_scoping_on_and_removing_it_switches_it_back_off()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        // A workspace with no teams is one team. This is also where a team leaked by an earlier test would show up:
+        // everything below reads differently the moment one exists.
+        Assert.Empty(await TeamIdsAsync(api, workspace));
+
+        var brokerAsAppointment = await SeedAppointmentAsync(workspace, workspace.BrokerA, "A visitor");
+        var brokerBsAppointment = await SeedAppointmentAsync(workspace, workspace.BrokerB, "B visitor");
+        var unteamedAppointment = await SeedAppointmentAsync(workspace, workspace.BrokerNowhere, "Nobody's visitor");
+
+        // Before any team exists the manager reads the whole workspace, exactly as before teams were added.
+        var before = await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        var beforeBody = await before.BodyAsync();
+        Assert.True(beforeBody.GetProperty("canSeeEveryone").GetBoolean());
+        Assert.Contains(brokerBsAppointment, Appointments(beforeBody));
+
+        var teamA = await TeamAsync(api, workspace, "Agency A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Agency B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        // A team exists now, so the boundary is on: the same manager reads their own team and nothing else. The
+        // wider view they still hold is their team, which is why the flag stays true and the rows are the proof.
+        var after = await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        var body = await after.BodyAsync();
+
+        var ids = Appointments(body);
+        Assert.Contains(brokerAsAppointment, ids);
+        Assert.DoesNotContain(brokerBsAppointment, ids);
+        // A broker on no team belongs to no manager's desk either.
+        Assert.DoesNotContain(unteamedAppointment, ids);
+
+        // The roster is the team, so the other team's broker is not even named.
+        var brokers = body.GetProperty("brokers").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(workspace.BrokerA, brokers);
+        Assert.Contains(workspace.ManagerA, brokers);
+        Assert.DoesNotContain(workspace.BrokerB, brokers);
+        Assert.DoesNotContain(workspace.BrokerNowhere, brokers);
+
+        // Asking for the other team's broker by id is refused rather than answered empty.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync($"{Range()}&brokerId={workspace.BrokerB}", workspace.ManagerAToken, workspace.Slug))
+                .StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync($"{Range()}&brokerId={workspace.BrokerA}", workspace.ManagerAToken, workspace.Slug))
+                .StatusCode);
+
+        // The admin is never scoped by a team.
+        var admin = await api.GetAsync(Range(), workspace.Token, workspace.Slug);
+        var adminBody = await admin.BodyAsync();
+        Assert.True(adminBody.GetProperty("canSeeEveryone").GetBoolean());
+        Assert.Contains(brokerBsAppointment, Appointments(adminBody));
+
+        // Remove the teams and the workspace is one team again, which is the same answer as before they existed.
+        foreach (var id in new[] { teamA, teamB })
+            Assert.Equal(HttpStatusCode.NoContent,
+                (await api.DeleteAsync($"/api/admin/teams/{id}", workspace.Token, workspace.Slug)).StatusCode);
+
+        var restored = await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug);
+        var restoredBody = await restored.BodyAsync();
+        Assert.True(restoredBody.GetProperty("canSeeEveryone").GetBoolean());
+        Assert.Contains(brokerBsAppointment, Appointments(restoredBody));
+    }
+
+    [Fact]
+    public async Task A_manager_with_no_team_reads_only_their_own_book_while_teams_exist()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var team = await TeamAsync(api, workspace, "Somebody else's team", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerB, team);
+
+        var ownAppointment = await SeedAppointmentAsync(workspace, workspace.ManagerA, "Mine");
+        var theirAppointment = await SeedAppointmentAsync(workspace, workspace.BrokerB, "Theirs");
+
+        var response = await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.BodyAsync();
+
+        // Holding the privilege is not the same as having a team: with no team, the manager's own book is the answer.
+        Assert.False(body.GetProperty("canSeeEveryone").GetBoolean());
+        var ids = Appointments(body);
+        Assert.Contains(ownAppointment, ids);
+        Assert.DoesNotContain(theirAppointment, ids);
+    }
+
+    [Fact]
+    public async Task The_privilege_is_switched_off_for_managers_and_their_team_shuts_with_it()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var team = await TeamAsync(api, workspace, "Shut team", workspace.ManagerA);
+        await MoveAsync(api, workspace, workspace.BrokerA, team);
+        var brokersAppointment = await SeedAppointmentAsync(workspace, workspace.BrokerA, "Team visitor");
+
+        var open = await (await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug)).BodyAsync();
+        Assert.Contains(brokersAppointment, Appointments(open));
+
+        // The team is the ceiling, not the grant. Turned off, a manager reads their own book, so a workspace that
+        // withdraws the team calendar from managers still gets the answer it got before teams existed.
+        var off = await api.PutAsync("/api/admin/permissions/role/Manager/admin.appointments.all",
+            new { isVisible = false }, workspace.Token, workspace.Slug);
+        Assert.True(off.IsSuccessStatusCode, await off.TextAsync());
+        try
+        {
+            var shut = await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug);
+            Assert.Equal(HttpStatusCode.OK, shut.StatusCode);
+            var shutBody = await shut.BodyAsync();
+            Assert.False(shutBody.GetProperty("canSeeEveryone").GetBoolean());
+            Assert.DoesNotContain(brokersAppointment, Appointments(shutBody));
+
+            // The team's list answers the same way, so a screen cannot be the way around the switch.
+            var list = await api.GetAsync("/api/admin/viewings", workspace.ManagerAToken, workspace.Slug);
+            var listed = (await list.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+            Assert.DoesNotContain(brokersAppointment, listed);
+        }
+        finally
+        {
+            // Removing the row hands the role back its default, which is on for a manager.
+            var back = await api.DeleteAsync("/api/admin/permissions/role/Manager/admin.appointments.all",
+                workspace.Token, workspace.Slug);
+            Assert.True(back.IsSuccessStatusCode, await back.TextAsync());
+        }
+
+        var reopened = await (await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug)).BodyAsync();
+        Assert.Contains(brokersAppointment, Appointments(reopened));
+    }
+
+    [Fact]
+    public async Task The_viewings_list_and_the_sales_desk_answer_the_same_boundary_as_the_calendar()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Desk A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Desk B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        var brokerAsViewing = await SeedAppointmentAsync(workspace, workspace.BrokerA, "A visitor");
+        var brokerBsViewing = await SeedAppointmentAsync(workspace, workspace.BrokerB, "B visitor");
+
+        // The list is the same answer as the calendar: the team's rows, and no other team's.
+        var list = await api.GetAsync("/api/admin/viewings", workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var listed = (await list.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(brokerAsViewing, listed);
+        Assert.DoesNotContain(brokerBsViewing, listed);
+
+        // An id from before the boundary moved is not enough to reach across it.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PatchAsync($"/api/admin/viewings/{brokerBsViewing}/status", new { status = "confirmed" },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+
+        // And the desk a manager may open is the same set of people.
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync($"/api/sales/workspace?ownerId={workspace.BrokerA}", workspace.ManagerAToken,
+                workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync($"/api/sales/workspace?ownerId={workspace.BrokerB}", workspace.ManagerAToken,
+                workspace.Slug)).StatusCode);
+
+        // The admin reads both teams' rows, because a team never narrows the admin.
+        var adminList = await api.GetAsync("/api/admin/viewings", workspace.Token, workspace.Slug);
+        var adminIds = (await adminList.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(brokerAsViewing, adminIds);
+        Assert.Contains(brokerBsViewing, adminIds);
+    }
+
+    [Fact]
+    public async Task Moving_a_person_between_teams_moves_what_their_manager_sees_on_the_next_request()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Move A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Move B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+
+        var appointment = await SeedAppointmentAsync(workspace, workspace.BrokerA, "Moving visitor");
+
+        var withA = await (await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug)).BodyAsync();
+        Assert.Contains(appointment, Appointments(withA));
+        var withB = await (await api.GetAsync(Range(), workspace.ManagerBToken, workspace.Slug)).BodyAsync();
+        Assert.DoesNotContain(appointment, Appointments(withB));
+
+        // The move is one column on the person: the next request from each manager already reads the new team.
+        await MoveAsync(api, workspace, workspace.BrokerA, teamB);
+
+        var afterA = await (await api.GetAsync(Range(), workspace.ManagerAToken, workspace.Slug)).BodyAsync();
+        Assert.DoesNotContain(appointment, Appointments(afterA));
+        var afterB = await (await api.GetAsync(Range(), workspace.ManagerBToken, workspace.Slug)).BodyAsync();
+        Assert.Contains(appointment, Appointments(afterB));
+
+        // The book travelled with the person, and so did the desk the old manager could open.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync($"/api/sales/workspace?ownerId={workspace.BrokerA}", workspace.ManagerAToken,
+                workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync($"/api/sales/workspace?ownerId={workspace.BrokerA}", workspace.ManagerBToken,
+                workspace.Slug)).StatusCode);
+    }
+}

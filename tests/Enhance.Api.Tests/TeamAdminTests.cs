@@ -37,7 +37,10 @@ public sealed class TeamAdminTests
         var response = await api.PostAsync("/api/admin/teams", Body(name, manager), _factory.OperatorToken,
             ApiFactory.AlphaSlug);
         Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
-        return await response.BodyAsync();
+        var team = await response.BodyAsync();
+        // Teams are scoping now, so one left behind would change every later test in the suite.
+        api.TrackTeam(team.GetProperty("id").GetGuid());
+        return team;
     }
 
     private async Task<JsonElement> ReadTeamAsync(Api api, Guid id)
@@ -135,8 +138,10 @@ public sealed class TeamAdminTests
                 ApiFactory.AlphaSlug)).StatusCode);
 
         // A second manager can take a team of their own, and a missing name is refused.
-        Assert.True((await api.PostAsync("/api/admin/teams", Body($"West {tag}", secondManager), _factory.OperatorToken,
-            ApiFactory.AlphaSlug)).IsSuccessStatusCode);
+        var west = await api.PostAsync("/api/admin/teams", Body($"West {tag}", secondManager), _factory.OperatorToken,
+            ApiFactory.AlphaSlug);
+        Assert.True(west.IsSuccessStatusCode, await west.TextAsync());
+        api.TrackTeam((await west.BodyAsync()).GetProperty("id").GetGuid());
         Assert.Equal(HttpStatusCode.BadRequest,
             (await api.PostAsync("/api/admin/teams", Body("   "), _factory.OperatorToken, ApiFactory.AlphaSlug)).StatusCode);
     }
