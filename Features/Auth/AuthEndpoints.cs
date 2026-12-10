@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Enhance.Api.Common;
+using Enhance.Api.Infrastructure.Sms;
 using Enhance.Api.Infrastructure.Tenancy;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
@@ -13,6 +14,9 @@ public sealed record LoginRequest(string Email, string Password);
 
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
+/// <summary>The number a reset code would go to. Written by the person themselves, and empty is a real answer.</summary>
+public sealed record ChangePhoneRequest(string? Phone);
+
 /// <summary>
 /// The workspace the signed in person is inside. <c>Slug</c> is what the address and the links use, <c>Name</c> is
 /// what a screen shows, <c>Id</c> is what a request or a report keys on. Nothing else: a session payload is not
@@ -21,7 +25,12 @@ public sealed record ChangePasswordRequest(string CurrentPassword, string NewPas
 public sealed record TenantRefDto(Guid Id, string Name, string Slug);
 
 public sealed record UserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive, string[] Roles,
-    DateTimeOffset CreatedAt, TenantRefDto? Tenant, string[] RoleLabels);
+    DateTimeOffset CreatedAt, TenantRefDto? Tenant, string[] RoleLabels,
+    /// <summary>
+    /// The mobile number on the account, in international form, or null. The account screen shows it and the password
+    /// reset sends its code here; a person with none still resets with the emailed link alone.
+    /// </summary>
+    string? PhoneNumber = null);
 
 public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, UserDto User);
 
@@ -83,7 +92,7 @@ public static class AuthEndpoints
             return Results.Ok(new LoginResponse(token, expiresAt,
                 new UserDto(user.Id, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive,
                     RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct),
-                    Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)))));
+                    Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)), PhoneNumbers.Normalize(user.PhoneNumber))));
         })
         .WithName("Login")
         .AllowAnonymous()
@@ -98,7 +107,7 @@ public static class AuthEndpoints
             var roles = await users.GetRolesAsync(user);
             return Results.Ok(new UserDto(user.Id, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive,
                 RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct),
-                Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles))));
+                Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)), PhoneNumbers.Normalize(user.PhoneNumber)));
         })
         .WithName("Me")
         .RequireAuthorization();
@@ -120,6 +129,39 @@ public static class AuthEndpoints
             return Results.NoContent();
         })
         .WithName("ChangePassword")
+        .RequireAuthorization();
+
+        // The mobile number a reset code would go to. The person sets it themselves, because they are the one who knows
+        // it, and it is never verified by a code here: the emailed link stays the primary way in, so a wrong number can
+        // never lock anybody out. It is stored in international form because that is the only form a gateway can dial.
+        group.MapPatch("/phone", async (ChangePhoneRequest request, ClaimsPrincipal principal, UserManager<AppUser> users) =>
+        {
+            var id = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!Guid.TryParse(id, out var userId)) return ApiResults.Unauthorized();
+            var user = await users.FindByIdAsync(userId.ToString());
+            if (user is null) return ApiResults.Unauthorized();
+
+            if (string.IsNullOrWhiteSpace(request.Phone))
+            {
+                var cleared = await users.SetPhoneNumberAsync(user, null);
+                if (!cleared.Succeeded)
+                    return ApiResults.BadRequest(string.Join(" ", cleared.Errors.Select(e => e.Description)));
+                return Results.Ok(new { phoneNumber = (string?)null });
+            }
+
+            var normalized = PhoneNumbers.Normalize(request.Phone);
+            if (normalized is null)
+                return new FieldErrors()
+                    .Custom("phone", true,
+                        "phone must be an international number with the country code, for example +20 100 000 0000.")
+                    .Problem();
+
+            var saved = await users.SetPhoneNumberAsync(user, normalized);
+            if (!saved.Succeeded)
+                return ApiResults.BadRequest(string.Join(" ", saved.Errors.Select(e => e.Description)));
+            return Results.Ok(new { phoneNumber = normalized });
+        })
+        .WithName("ChangePhone")
         .RequireAuthorization();
 
         return app;

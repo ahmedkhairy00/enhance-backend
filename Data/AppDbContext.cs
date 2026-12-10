@@ -47,6 +47,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<ComponentPermission> ComponentPermissions => Set<ComponentPermission>();
     public DbSet<UploadSession> UploadSessions => Set<UploadSession>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
 
     public override int SaveChanges()
     {
@@ -415,6 +416,17 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasIndex(x => new { x.ComponentKey, x.RoleName, x.UserId });
         });
 
+        b.Entity<PasswordResetToken>(e =>
+        {
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Language).HasMaxLength(8);
+            e.Property(x => x.Phone).HasMaxLength(24);
+            e.Property(x => x.CodeHash).HasMaxLength(64);
+            // The link is looked up by its hash and nothing else, so that index is what every request reads.
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.UserId, x.CreatedAt });
+        });
+
         b.Entity<UploadSession>(e =>
         {
             e.Property(x => x.FileName).HasMaxLength(300);
@@ -446,6 +458,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<Subscription>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<ComponentPermission>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<UploadSession>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<PasswordResetToken>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Viewing>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Contract>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<ContractTemplate>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);

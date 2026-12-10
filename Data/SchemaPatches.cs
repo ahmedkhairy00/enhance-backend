@@ -111,6 +111,55 @@ BEGIN
 END
 """;
 
+    // The reset rows: one per attempt to get back into an account. Both scripts are idempotent, and the columns are
+    // exactly what the entity in Domain/PasswordReset.cs declares, so a migration generated later describes this.
+    private const string PasswordResetSqlite = """
+CREATE TABLE IF NOT EXISTS "PasswordResetTokens" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_PasswordResetTokens" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "UserId" TEXT NOT NULL,
+    "TokenHash" TEXT NOT NULL,
+    "CreatedAt" TEXT NOT NULL,
+    "ExpiresAt" TEXT NOT NULL,
+    "UsedAt" TEXT NULL,
+    "SupersededAt" TEXT NULL,
+    "Language" TEXT NULL,
+    "CodeHash" TEXT NULL,
+    "CodeExpiresAt" TEXT NULL,
+    "CodeSentAt" TEXT NULL,
+    "CodeSends" INTEGER NOT NULL DEFAULT 0,
+    "CodeAttempts" INTEGER NOT NULL DEFAULT 0,
+    "Phone" TEXT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_PasswordResetTokens_TokenHash" ON "PasswordResetTokens" ("TokenHash");
+CREATE INDEX IF NOT EXISTS "IX_PasswordResetTokens_UserId_CreatedAt" ON "PasswordResetTokens" ("UserId", "CreatedAt");
+""";
+
+    private const string PasswordResetSqlServer = """
+IF OBJECT_ID(N'[PasswordResetTokens]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [PasswordResetTokens] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_PasswordResetTokens] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [UserId] uniqueidentifier NOT NULL,
+        [TokenHash] nvarchar(64) NOT NULL,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [ExpiresAt] datetimeoffset NOT NULL,
+        [UsedAt] datetimeoffset NULL,
+        [SupersededAt] datetimeoffset NULL,
+        [Language] nvarchar(8) NULL,
+        [CodeHash] nvarchar(64) NULL,
+        [CodeExpiresAt] datetimeoffset NULL,
+        [CodeSentAt] datetimeoffset NULL,
+        [CodeSends] int NOT NULL CONSTRAINT [DF_PasswordResetTokens_CodeSends] DEFAULT 0,
+        [CodeAttempts] int NOT NULL CONSTRAINT [DF_PasswordResetTokens_CodeAttempts] DEFAULT 0,
+        [Phone] nvarchar(24) NULL
+    );
+    CREATE UNIQUE INDEX [IX_PasswordResetTokens_TokenHash] ON [PasswordResetTokens] ([TokenHash]);
+    CREATE INDEX [IX_PasswordResetTokens_UserId_CreatedAt] ON [PasswordResetTokens] ([UserId], [CreatedAt]);
+END
+""";
+
     // Whole tables that a database created before them does not have. Both scripts are idempotent.
     // Teams: the record, its one manager, and nothing on the person beyond the TeamId column above.
     private const string TeamsSqlite = """
@@ -475,6 +524,7 @@ END
             await db.Database.ExecuteSqlRawAsync(ContractsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(TeamsSqlite, ct);
+            await db.Database.ExecuteSqlRawAsync(PasswordResetSqlite, ct);
         }
         else if (sqlServer)
         {
@@ -482,6 +532,7 @@ END
             await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(TeamsSqlServer, ct);
+            await db.Database.ExecuteSqlRawAsync(PasswordResetSqlServer, ct);
         }
 
         await EnsureContractTemplateTypeAsync(db, sqlite, logger, ct);
