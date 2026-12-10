@@ -4,6 +4,7 @@ using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
 using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Teams;
 using Enhance.Api.Infrastructure.Pdf;
 using Microsoft.EntityFrameworkCore;
 
@@ -51,10 +52,24 @@ public static class ContractEndpoints
                 .Include(c => c.Documents)
                 .AsQueryable();
 
-            if (!IsManager(principal) || mine == true)
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+
+            if (mine == true)
             {
                 if (!TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
                 query = query.Where(c => c.OwnerId == me);
+            }
+            else if (!access.SeesAll)
+            {
+                // The team's contracts are the team's people plus the paper nobody has picked up yet on the units
+                // the team works. Another team's contracts are not in this answer at all.
+                var people = access.VisibleUserIds;
+                var units = access.ManagedMemberIds;
+                query = query.Where(c =>
+                    (c.OwnerId != null && people.Contains(c.OwnerId.Value))
+                    || (c.OwnerId == null && c.Property != null && c.Property.AgentId != null &&
+                        units.Contains(c.Property.AgentId.Value)));
             }
 
             if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ContractStatus>(status, true, out var wanted))
@@ -95,6 +110,9 @@ public static class ContractEndpoints
 
             TryGetUserId(principal, out var me);
 
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+
             var ownerId = request.OwnerId;
             if (ownerId is { } wanted)
             {
@@ -103,6 +121,9 @@ public static class ContractEndpoints
                     return ApiResults.Forbidden("Only an admin or a manager can give a contract to another person.");
                 if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == wanted && u.IsActive, ct))
                     return new FieldErrors().Custom("ownerId", true, "ownerId must be an active person in this workspace.").Problem();
+                // And it is inside the team: a manager does not open a contract on another team's desk.
+                if (!access.CoversPerson(wanted))
+                    return ApiResults.Forbidden("That person is not on your team.");
             }
             else if (!IsManager(principal))
             {
@@ -137,25 +158,29 @@ public static class ContractEndpoints
             if (contract is null) return ApiResults.Conflict("Another contract took that number at the same moment. Try again.");
 
             contract = await LoadAsync(db, contract.Id, ct);
-            return Results.Created($"/api/admin/contracts/{contract!.Id}", ToDetail(contract, principal));
+            return Results.Created($"/api/admin/contracts/{contract!.Id}", ToDetail(contract, access, principal));
         })
         .WithName("CreateContract");
 
         contracts.MapGet("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
-            return Results.Ok(ToDetail(contract, principal));
+            if (!MayRead(access, contract)) return NotYours();
+            return Results.Ok(ToDetail(contract, access, principal));
         })
         .WithName("GetContract");
 
         contracts.MapPut("/{id:guid}", async (Guid id, ContractUpsertRequest request, AppDbContext db,
             ClaimsPrincipal principal, CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
+            if (!MayRead(access, contract)) return NotYours();
 
             var errors = Validate(request);
             if (errors.Any) return errors.Problem();
@@ -180,6 +205,8 @@ public static class ContractEndpoints
             {
                 if (request.OwnerId is { } wanted && !await db.Users.AsNoTracking().AnyAsync(u => u.Id == wanted && u.IsActive, ct))
                     return new FieldErrors().Custom("ownerId", true, "ownerId must be an active person in this workspace.").Problem();
+                if (request.OwnerId is { } target && !access.CoversPerson(target))
+                    return ApiResults.Forbidden("That person is not on your team.");
                 ownerId = request.OwnerId;
             }
 
@@ -191,16 +218,18 @@ public static class ContractEndpoints
             await db.SaveChangesAsync(ct);
 
             contract = await LoadAsync(db, id, ct);
-            return Results.Ok(ToDetail(contract!, principal));
+            return Results.Ok(ToDetail(contract!, access, principal));
         })
         .WithName("UpdateContract");
 
         contracts.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct,
             string? reason = null) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
+            if (!MayRead(access, contract)) return NotYours();
 
             TryGetUserId(principal, out var me);
             contract.MarkDeleted(me, reason?.Trim());
@@ -213,9 +242,11 @@ public static class ContractEndpoints
         contracts.MapPatch("/{id:guid}/status", async (Guid id, ContractStatusRequest request, AppDbContext db,
             ClaimsPrincipal principal, CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
+            if (!MayRead(access, contract)) return NotYours();
 
             if (!Enum.TryParse<ContractStatus>(request.Status, true, out var next))
                 return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
@@ -229,7 +260,7 @@ public static class ContractEndpoints
             await db.SaveChangesAsync(ct);
 
             contract = await LoadAsync(db, id, ct);
-            return Results.Ok(ToDetail(contract!, principal));
+            return Results.Ok(ToDetail(contract!, access, principal));
         })
         .WithName("SetContractStatus");
 
@@ -238,18 +269,24 @@ public static class ContractEndpoints
         {
             if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can move a contract to another person.");
 
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
+            if (!MayRead(access, contract)) return NotYours();
 
             var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId && u.IsActive, ct);
             if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+            // Handing paper out is inside the team: a manager cannot pass a contract to another team's desk.
+            if (!access.CoversPerson(owner.Id))
+                return ApiResults.Forbidden("That person is not on your team.");
 
             contract.OwnerId = owner.Id;
             contract.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
 
             contract = await LoadAsync(db, id, ct);
-            return Results.Ok(ToDetail(contract!, principal));
+            return Results.Ok(ToDetail(contract!, access, principal));
         })
         .RequireAuthorization("Manager")
         .WithName("AssignContract");
@@ -356,9 +393,11 @@ public static class ContractEndpoints
         contracts.MapGet("/{id:guid}/documents", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
             CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
+            if (!MayRead(access, contract)) return NotYours();
 
             return Results.Ok(contract.Documents
                 .OrderByDescending(d => d.CreatedAt)
@@ -370,9 +409,11 @@ public static class ContractEndpoints
         contracts.MapPost("/{id:guid}/documents", async (Guid id, ContractDocumentRequest request, AppDbContext db,
             ClaimsPrincipal principal, LanguageCatalog languages, CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
+            if (!MayRead(access, contract)) return NotYours();
 
             var (language, isRtl) = await languages.ResolveAsync(request.Language, null, ct);
             var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
@@ -387,9 +428,11 @@ public static class ContractEndpoints
             LanguageCatalog languages, ContractPdfWriter pdf, IConfiguration config, CancellationToken ct,
             string? lang = null) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var contract = await LoadAsync(db, id, ct);
             if (contract is null) return ApiResults.NotFound("That contract is not in this workspace.");
-            if (!MayRead(principal, contract)) return NotYours();
+            if (!MayRead(access, contract)) return NotYours();
 
             var (language, isRtl) = await languages.ResolveAsync(lang, null, ct);
             var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
@@ -404,10 +447,12 @@ public static class ContractEndpoints
         contracts.MapGet("/documents/{documentId:guid}", async (Guid documentId, AppDbContext db,
             ClaimsPrincipal principal, CancellationToken ct) =>
         {
-            var document = await db.ContractDocuments.AsNoTracking().Include(d => d.Contract)
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var document = await db.ContractDocuments.AsNoTracking().Include(d => d.Contract).ThenInclude(c => c!.Property)
                 .FirstOrDefaultAsync(d => d.Id == documentId, ct);
             if (document?.Contract is null) return ApiResults.NotFound("That document is not in this workspace.");
-            if (!MayRead(principal, document.Contract)) return NotYours();
+            if (!MayRead(access, document.Contract)) return NotYours();
 
             return Results.Ok(ToDocument(document, document.Contract.ReferenceNumber, null));
         })
@@ -416,10 +461,12 @@ public static class ContractEndpoints
         contracts.MapGet("/documents/{documentId:guid}/pdf", async (Guid documentId, AppDbContext db,
             ClaimsPrincipal principal, ContractPdfWriter pdf, CancellationToken ct) =>
         {
-            var document = await db.ContractDocuments.AsNoTracking().Include(d => d.Contract)
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var document = await db.ContractDocuments.AsNoTracking().Include(d => d.Contract).ThenInclude(c => c!.Property)
                 .FirstOrDefaultAsync(d => d.Id == documentId, ct);
             if (document?.Contract is null) return ApiResults.NotFound("That document is not in this workspace.");
-            if (!MayRead(principal, document.Contract)) return NotYours();
+            if (!MayRead(access, document.Contract)) return NotYours();
 
             var bytes = pdf.Build(document, await WorkspaceNameAsync(db, ct));
             return Results.File(bytes, "application/pdf",
@@ -471,14 +518,14 @@ public static class ContractEndpoints
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out id);
 
     /// <summary>
-    /// The object rule, in one place: an admin and a manager work every contract in their workspace, and anybody else
-    /// works the ones that are theirs. An unassigned contract belongs to whoever can assign it, so it is not theirs.
+    /// The object rule, in one place: a contract belongs to the person who sells it, and to the team that person is on.
+    /// A manager reads their team's contracts and the ones nobody owns yet on the units their team works; a broker
+    /// reads their own; the admin reads the workspace. It is the same rule the calendar, the viewings list and the
+    /// enquiry board ask, from the same resolver, so a contract cannot be hidden in a list and still open by its id.
     /// </summary>
-    internal static bool MayRead(ClaimsPrincipal principal, Contract contract)
-    {
-        if (IsManager(principal)) return true;
-        return TryGetUserId(principal, out var me) && contract.OwnerId == me;
-    }
+    internal static bool MayRead(TeamAccess access, Contract contract) =>
+        access.CoversOwner(contract.OwnerId) ||
+        (contract.OwnerId is null && access.CoversUnassigned(contract.Property?.AgentId));
 
     /// <summary>
     /// A refusal that does not confirm the row exists. The id is real and in this workspace, but the caller is not
@@ -640,7 +687,7 @@ public static class ContractEndpoints
         c.BuyerName, c.TotalAmount, c.Currency, c.IssueDate, c.StartDate, c.EndDate,
         c.OwnerId, c.Owner?.FullName, c.CreatedBy?.FullName, c.Version, c.Documents.Count, c.UpdatedAt);
 
-    private static ContractDetailDto ToDetail(Contract c, ClaimsPrincipal principal) => new(
+    private static ContractDetailDto ToDetail(Contract c, TeamAccess access, ClaimsPrincipal principal) => new(
         c.Id, c.ReferenceNumber, c.Type.ToString().ToLowerInvariant(), c.Status.ToString().ToLowerInvariant(),
         c.PropertyId, c.Property?.Title ?? string.Empty, c.Property?.Slug, c.Property?.Project?.Name,
         c.LeadId, c.Lead?.Name,
@@ -649,7 +696,7 @@ public static class ContractEndpoints
         c.TotalAmount, c.Currency, c.DepositAmount, c.InstallmentCount, c.InstallmentAmount, c.PaymentTerms,
         c.IssueDate, c.StartDate, c.EndDate,
         c.OwnerId, c.Owner?.FullName, c.CreatedBy?.FullName, c.Version, c.CreatedAt, c.UpdatedAt,
-        MayWrite(principal) && MayRead(principal, c), IsManager(principal),
+        MayWrite(principal) && MayRead(access, c), IsManager(principal),
         c.Documents.OrderByDescending(d => d.CreatedAt).Select(d => ToDocument(d, c.ReferenceNumber, null)).ToList());
 
     private static ContractDocumentDto ToDocument(ContractDocument d, string reference, string? createdByName) => new(
