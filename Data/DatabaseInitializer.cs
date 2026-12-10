@@ -48,6 +48,10 @@ public static class DatabaseInitializer
         // Plans and anything else the app needs to work at all, before any demo content.
         await Step("reference data", () => ReferenceData.EnsureAsync(db, logger, ct));
 
+        // The developer names projects already carry become records, so the developer filter and picker have
+        // something to point at. Idempotent: a project that already has one is left alone.
+        await Step("developer records", () => DeveloperBackfill.ApplyAsync(db, logger, ct));
+
         // The seed itself does not run here. Migrations and the reference data have to be in place before the first
         // request; a catalogue of demo content does not, and on a small host it is heavy enough to outlast the hosting
         // module's startup limit and take the whole site down. SeedRunner runs it once the API is serving, and a seed

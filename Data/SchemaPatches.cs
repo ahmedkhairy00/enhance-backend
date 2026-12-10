@@ -31,6 +31,11 @@ public static class SchemaPatches
         ("Leads", "VipSince", "TEXT", "datetimeoffset"),
         // The same mark on a unit and on a project, so the campaign picker has a "best of" to start from.
         ("Properties", "IsVip", "INTEGER", "bit"),
+        // The market category of a unit (apartment, land, administrative office...). Null on every unit that
+        // existed before it, which is a real answer rather than a missing one.
+        ("Properties", "Category", "TEXT", "nvarchar(40)"),
+        // The developer as a record. The Projects.Developer text column stays where it is; this is the link.
+        ("Projects", "DeveloperId", "TEXT", "uniqueidentifier"),
         ("Projects", "IsVip", "INTEGER", "bit"),
         ("AspNetUsers", "DeletedAt", "TEXT", "datetimeoffset"),
         ("AspNetUsers", "DeletedByUserId", "TEXT", "uniqueidentifier"),
@@ -46,6 +51,51 @@ public static class SchemaPatches
         ("Tenants", "DeletedAt", "TEXT", "datetimeoffset"),
         ("Tenants", "DeletedByUserId", "TEXT", "uniqueidentifier")
     };
+
+    // The developer records a project attaches to. A table of its own because two projects under one company have to
+    // point at one row, which is what makes a developer filter mean something.
+    private const string DevelopersSqlite = """
+CREATE TABLE IF NOT EXISTS "Developers" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_Developers" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "Slug" TEXT NOT NULL,
+    "Name" TEXT NOT NULL,
+    "Description" TEXT NULL,
+    "Website" TEXT NULL,
+    "LogoUrl" TEXT NULL,
+    "CreatedAt" TEXT NOT NULL,
+    "UpdatedAt" TEXT NOT NULL,
+    "DeletedAt" TEXT NULL,
+    "DeletedByUserId" TEXT NULL,
+    "DeletedReason" TEXT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Developers_TenantId_Slug" ON "Developers" ("TenantId", "Slug");
+CREATE INDEX IF NOT EXISTS "IX_Projects_TenantId_DeveloperId" ON "Projects" ("TenantId", "DeveloperId");
+CREATE INDEX IF NOT EXISTS "IX_Properties_TenantId_Category" ON "Properties" ("TenantId", "Category");
+""";
+
+    private const string DevelopersSqlServer = """
+IF OBJECT_ID(N'[Developers]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [Developers] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_Developers] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [Slug] nvarchar(160) NOT NULL,
+        [Name] nvarchar(160) NOT NULL,
+        [Description] nvarchar(2000) NULL,
+        [Website] nvarchar(300) NULL,
+        [LogoUrl] nvarchar(600) NULL,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [UpdatedAt] datetimeoffset NOT NULL,
+        [DeletedAt] datetimeoffset NULL,
+        [DeletedByUserId] uniqueidentifier NULL,
+        [DeletedReason] nvarchar(300) NULL
+    );
+    CREATE UNIQUE INDEX [IX_Developers_TenantId_Slug] ON [Developers] ([TenantId], [Slug]);
+    CREATE INDEX [IX_Projects_TenantId_DeveloperId] ON [Projects] ([TenantId], [DeveloperId]);
+    CREATE INDEX [IX_Properties_TenantId_Category] ON [Properties] ([TenantId], [Category]);
+END
+""";
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.
     private const string ViewingsSqlite = """
@@ -305,11 +355,13 @@ END
         {
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(ContractsSqlite, ct);
+            await db.Database.ExecuteSqlRawAsync(DevelopersSqlite, ct);
         }
         else if (sqlServer)
         {
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
+            await db.Database.ExecuteSqlRawAsync(DevelopersSqlServer, ct);
         }
 
         // One advisor cannot hold two live appointments in the same slot. The index is the guarantee; the booking

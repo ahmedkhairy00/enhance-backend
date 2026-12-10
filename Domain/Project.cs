@@ -10,6 +10,14 @@ public class Project : ITenantEntity, ISoftDeletable
     public string City { get; set; } = string.Empty;
     public string District { get; set; } = string.Empty;
     public string? Developer { get; set; }
+
+    /// <summary>
+    /// The developer as a record. <see cref="Developer"/> above is the free text projects carried before there was a
+    /// record; it is kept so nothing that reads it breaks, and a project saved with a record fills it with the record's
+    /// name so an older reader still shows a name.
+    /// </summary>
+    public Guid? DeveloperId { get; set; }
+    public Developer? DeveloperCompany { get; set; }
     public DateOnly? CompletionDate { get; set; }
     public ProjectStatus Status { get; set; } = ProjectStatus.Selling;
     public bool IsPublished { get; set; } = true;

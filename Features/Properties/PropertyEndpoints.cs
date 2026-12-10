@@ -17,7 +17,8 @@ public static class PropertyEndpoints
 
         group.MapGet("/", async (AppDbContext db, IStorageService storage, LanguageCatalog languages, HttpContext http,
             string? q, string? type, string? status, string? city, decimal? minPrice, decimal? maxPrice, int? beds,
-            CancellationToken ct, bool? featured, string? sort, int page = 1, int pageSize = 12, string? lang = null) =>
+            CancellationToken ct, bool? featured, string? sort, int page = 1, int pageSize = 12, string? lang = null,
+            string? category = null) =>
         {
             var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
@@ -37,6 +38,15 @@ public static class PropertyEndpoints
                 query = query.Where(p => p.Type == parsedType);
             if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ListingStatus>(status, true, out var parsedStatus))
                 query = query.Where(p => p.Status == parsedStatus);
+            // An unknown category is a 400 rather than a filter that silently matches nothing: a saved search with a
+            // typo in it should say so.
+            if (!string.IsNullOrWhiteSpace(category))
+            {
+                var normalizedCategory = PropertyCategories.Normalize(category);
+                if (normalizedCategory is null)
+                    return ApiResults.BadRequest($"category must be one of {PropertyCategories.Joined}.");
+                query = query.Where(p => p.Category == normalizedCategory);
+            }
             if (!string.IsNullOrWhiteSpace(city))
                 query = query.Where(p => p.City == city);
             if (minPrice.HasValue) query = query.Where(p => p.Price >= minPrice.Value);
@@ -83,16 +93,28 @@ public static class PropertyEndpoints
         .WithName("GetProperty")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Admin")
-            .RequireComponent("admin.properties");
+        // Admin and Manager may knock; the component decides whether this particular Manager may come in. The Admin
+        // holds admin.listings without a row saying so, so the Admin path is exactly what it was.
+        var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Manager")
+            .RequireComponent("admin.properties")
+            .RequireComponent(ComponentRegistry.AdminListings);
 
-        admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1, int pageSize = 20) =>
+        admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1,
+            int pageSize = 20, string? category = null) =>
         {
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
-            var query = db.Properties.AsNoTracking()
+            IQueryable<Property> query = db.Properties.AsNoTracking()
                 .Include(p => p.Media).ThenInclude(m => m.Variants)
-                .Include(p => p.Project)
-                .OrderByDescending(p => p.CreatedAt);
+                .Include(p => p.Project);
+            // An unknown category is a 400 here too, so a typo in a filter says so instead of listing everything.
+            if (!string.IsNullOrWhiteSpace(category))
+            {
+                var normalizedCategory = PropertyCategories.Normalize(category);
+                if (normalizedCategory is null)
+                    return ApiResults.BadRequest($"category must be one of {PropertyCategories.Joined}.");
+                query = query.Where(p => p.Category == normalizedCategory);
+            }
+            query = query.OrderByDescending(p => p.CreatedAt);
             var total = await query.CountAsync(ct);
             var items = await query.Skip(skip).Take(size).ToListAsync(ct);
             var loc = Localizer.Empty;
@@ -133,6 +155,7 @@ public static class PropertyEndpoints
                 Title = request.Title.Trim(),
                 Description = request.Description,
                 Type = Enum.TryParse<PropertyType>(request.Type, true, out var type) ? type : PropertyType.Apartment,
+                Category = PropertyCategories.Normalize(request.Category),
                 Status = Enum.TryParse<ListingStatus>(request.Status, true, out var status) ? status : ListingStatus.Draft,
                 Price = request.Price,
                 Currency = string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency,
@@ -187,6 +210,7 @@ public static class PropertyEndpoints
             property.Title = request.Title.Trim();
             property.Description = request.Description;
             if (Enum.TryParse<PropertyType>(request.Type, true, out var type)) property.Type = type;
+            property.Category = PropertyCategories.Normalize(request.Category);
             if (Enum.TryParse<ListingStatus>(request.Status, true, out var status)) property.Status = status;
             property.Price = request.Price;
             property.Currency = string.IsNullOrWhiteSpace(request.Currency) ? property.Currency : request.Currency;
@@ -290,6 +314,10 @@ public static class PropertyEndpoints
         if (request.AreaSqm <= 0) return ApiResults.BadRequest("Area must be greater than zero.");
         if (string.IsNullOrWhiteSpace(request.City)) return ApiResults.BadRequest("City is required.");
         if (string.IsNullOrWhiteSpace(request.District)) return ApiResults.BadRequest("District is required.");
+        // Empty is allowed: every unit that predates the field has no category. A value that is not one of them is a
+        // refusal that names the list, so a form can show the caller what it may send.
+        if (!string.IsNullOrWhiteSpace(request.Category) && PropertyCategories.Normalize(request.Category) is null)
+            return ApiResults.BadRequest($"category must be one of {PropertyCategories.Joined}.");
         return null;
     }
 
@@ -315,7 +343,7 @@ public static class PropertyEndpoints
             property.Project is null ? null : loc.T("project", property.Project.Id.ToString(), "name", property.Project.Name),
             property.Project?.Slug,
             property.AgentId, property.Agent?.FullName,
-            features, media, property.CreatedAt, property.UpdatedAt, property.IsVip);
+            features, media, property.CreatedAt, property.UpdatedAt, property.IsVip, property.Category);
     }
 
     private static PropertyAdminSummaryDto ToAdminSummary(Property p, Localizer loc, IStorageService storage)
@@ -336,7 +364,8 @@ public static class PropertyEndpoints
             p.Media.Count,
             p.ProjectId,
             p.IsPublished,
-            p.IsVip);
+            p.IsVip,
+            p.Category);
     }
 
     private static PropertySummaryDto ToSummary(Property p, Localizer loc, IStorageService storage)
@@ -354,7 +383,8 @@ public static class PropertyEndpoints
             cover is null ? null : storage.PublicUrl(cover.StorageKey),
             cover?.Lqip,
             p.Project is null ? null : loc.T("project", p.Project.Id.ToString(), "name", p.Project.Name),
-            p.Media.Count);
+            p.Media.Count,
+            p.Category);
     }
 
     private static Guid? Actor(ClaimsPrincipal user) =>
