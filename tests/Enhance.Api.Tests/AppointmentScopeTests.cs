@@ -22,7 +22,7 @@ public sealed class AppointmentScopeTests
     public AppointmentScopeTests(ApiFactory factory) => _factory = factory;
 
     /// <summary>An appointment three days out, written straight to the database so the test does not race a slot.</summary>
-    private async Task<Guid> SeedAppointmentAsync(Guid ownerId)
+    private async Task<Guid> SeedAppointmentAsync(Guid? ownerId)
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -191,6 +191,47 @@ public sealed class AppointmentScopeTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("62", await response.TextAsync());
+    }
+
+    [Fact]
+    public async Task Reassigning_somebody_elses_appointment_asks_the_team_privilege_and_claiming_an_unowned_one_does_not()
+    {
+        using var api = new Api(_factory);
+        var manager = await MeAsync(api, _factory.ManagerToken);
+        var somebody = await MeAsync(api, _factory.OperatorToken);
+        var somebodysAppointment = await SeedAppointmentAsync(somebody);
+        var unowned = await SeedAppointmentAsync(null);
+
+        var withdrawn = await api.PutAsync($"/api/admin/permissions/role/Manager/{Component}", new { isVisible = false },
+            _factory.OperatorToken);
+        Assert.True(withdrawn.IsSuccessStatusCode, await withdrawn.TextAsync());
+        try
+        {
+            // An id seen before the access was withdrawn is not enough to make somebody else's appointment yours.
+            var take = await api.PutAsync($"/api/admin/viewings/{somebodysAppointment}/owner", new { ownerId = manager },
+                _factory.ManagerToken, ApiFactory.AlphaSlug);
+            Assert.Equal(HttpStatusCode.Forbidden, take.StatusCode);
+
+            var list = await api.GetAsync("/api/admin/viewings", _factory.ManagerToken, ApiFactory.AlphaSlug);
+            var listed = (await list.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+            Assert.DoesNotContain(somebodysAppointment, listed);
+
+            // Picking up work nobody owns is not the privilege: the appointment becomes theirs and shows up for them.
+            var claim = await api.PutAsync($"/api/admin/viewings/{unowned}/owner", new { ownerId = manager },
+                _factory.ManagerToken, ApiFactory.AlphaSlug);
+            Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
+            Assert.Equal(manager, (await claim.BodyAsync()).GetProperty("ownerId").GetGuid());
+        }
+        finally
+        {
+            await api.DeleteAsync($"/api/admin/permissions/role/Manager/{Component}", _factory.OperatorToken);
+        }
+
+        // Holding the switch again, the same manager hands the same appointment on, which is what the desk does.
+        var handOn = await api.PutAsync($"/api/admin/viewings/{somebodysAppointment}/owner", new { ownerId = manager },
+            _factory.ManagerToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, handOn.StatusCode);
+        Assert.Equal(manager, (await handOn.BodyAsync()).GetProperty("ownerId").GetGuid());
     }
 
     private static bool State(System.Text.Json.JsonElement permissions, string key) =>

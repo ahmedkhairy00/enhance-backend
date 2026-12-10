@@ -189,12 +189,21 @@ public static class ViewingEndpoints
 
         admin.MapPut("/{id:guid}/owner", async (Guid id, ViewingOwnerRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
-            // Handing an appointment to a person is the manager's move, the same rule the enquiry board uses. If an
-            // advisor could do it they could take somebody else's appointment, or push theirs onto a colleague.
-            if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can reassign an appointment.");
             var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Lead)
                 .FirstOrDefaultAsync(v => v.Id == id, ct);
             if (viewing is null) return ApiResults.NotFound("That viewing is not on the calendar.");
+
+            // Handing an appointment to somebody asks the same switch the calendar and the list ask. Without it the
+            // list hides a colleague's appointment, so this route must not be the way to take one: an id a person
+            // saw before their access was withdrawn would otherwise still be enough to make the appointment theirs.
+            // Claiming an appointment nobody owns for yourself is not that - it is picking up unassigned work - and
+            // it stays open to anyone who reaches this route.
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var claiming = viewing.OwnerId is null && request.OwnerId == access.ViewerId;
+            if (!access.SeesEveryone && !claiming)
+                return ApiResults.Forbidden(
+                    "Only someone holding the team calendar can move an appointment that belongs to somebody.");
 
             var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
             if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
@@ -215,9 +224,6 @@ public static class ViewingEndpoints
 
         return app;
     }
-
-    internal static bool IsManager(ClaimsPrincipal principal) =>
-        principal.IsInRole("Admin") || principal.IsInRole("Manager");
 
     internal static bool TryGetUserId(ClaimsPrincipal principal, out Guid id) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out id);
