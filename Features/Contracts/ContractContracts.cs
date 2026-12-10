@@ -61,10 +61,18 @@ public sealed record ContractLineDto(string Direction, IReadOnlyList<ContractLin
 /// <summary>A piece of a line: <c>IsValue</c> says this is a value the render dropped in, not the workspace's words.</summary>
 public sealed record ContractLinePartDto(string Text, bool IsValue);
 
-public sealed record ContractTemplateDto(string LanguageCode, string Direction, string Body,
+public sealed record ContractTemplateDto(string Type, string LanguageCode, string Direction, string Body,
     DateTimeOffset? UpdatedAt, string? UpdatedByName, IReadOnlyList<string> UnknownPlaceholders);
 
-public sealed record ContractTemplateRequest(string? LanguageCode, string? Body);
+/// <summary>
+/// One row of the wording shelf: which contract type, in which language, how long the body is and when it was last
+/// saved. A length of zero is a type that still has no wording, which the screen has to show rather than let somebody
+/// print a blank paper.
+/// </summary>
+public sealed record ContractTemplateRowDto(string Type, string LanguageCode, int Length, DateTimeOffset? UpdatedAt,
+    string? UpdatedByName);
+
+public sealed record ContractTemplateRequest(string? Type, string? LanguageCode, string? Body);
 
 public sealed record ContractPlaceholderDto(string Key, string Label, string Sample);
 

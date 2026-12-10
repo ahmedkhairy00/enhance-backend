@@ -35,10 +35,10 @@ public sealed class ContractTests
         "شروط السداد: {{paymentTerms}}.";
 
     private static object Payload(Guid propertyId, string? reference = null, decimal total = 2_500_000m,
-        string buyer = "Sara Hassan") => new
+        string buyer = "Sara Hassan", string type = "sale") => new
     {
         propertyId,
-        type = "sale",
+        type,
         status = "draft",
         referenceNumber = reference,
         leadId = (Guid?)null,
@@ -63,12 +63,20 @@ public sealed class ContractTests
     };
 
     /// <summary>Both languages written the way a workspace writes them: its own words, our placeholders.</summary>
-    private async Task EnsureTemplateAsync(Api api)
+    private async Task EnsureTemplateAsync(Api api, string type = "sale")
     {
-        var en = await api.PutAsync("/api/admin/contracts/template", new { languageCode = "en", body = EnglishBody }, _factory.OperatorToken);
+        var en = await api.PutAsync("/api/admin/contracts/template", new { type, languageCode = "en", body = EnglishBody }, _factory.OperatorToken);
         Assert.True(en.IsSuccessStatusCode, await en.TextAsync());
-        var ar = await api.PutAsync("/api/admin/contracts/template", new { languageCode = "ar", body = ArabicBody }, _factory.OperatorToken);
+        var ar = await api.PutAsync("/api/admin/contracts/template", new { type, languageCode = "ar", body = ArabicBody }, _factory.OperatorToken);
         Assert.True(ar.IsSuccessStatusCode, await ar.TextAsync());
+    }
+
+    /// <summary>One body written for one type and language, the way the wording screen writes it.</summary>
+    private async Task WriteBodyAsync(Api api, string type, string language, string body)
+    {
+        var saved = await api.PutAsync("/api/admin/contracts/template",
+            new { type, languageCode = language, body }, _factory.OperatorToken);
+        Assert.True(saved.IsSuccessStatusCode, await saved.TextAsync());
     }
 
     private async Task<Guid> CreateAsync(Api api, string token, object? payload = null)
@@ -458,6 +466,108 @@ public sealed class ContractTests
     }
 
     // ---------------------------------------------------------------- the permission component
+
+    [Fact]
+    public async Task Each_contract_type_keeps_its_own_wording_in_each_language()
+    {
+        using var api = new Api(_factory);
+        foreach (var type in new[] { "sale", "rent", "commercial" })
+            await WriteBodyAsync(api, type, "en", type.ToUpperInvariant() + " wording for {{reference}}");
+
+        foreach (var type in new[] { "sale", "rent", "commercial" })
+        {
+            var read = await api.GetAsync($"/api/admin/contracts/template?lang=en&type={type}", _factory.OperatorToken);
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            var body = await read.BodyAsync();
+            Assert.Equal(type, body.GetProperty("type").GetString());
+            Assert.Equal(type.ToUpperInvariant() + " wording for {{reference}}", body.GetProperty("body").GetString());
+        }
+
+        // Writing the sale body again leaves the rent and the commercial bodies where they were.
+        await WriteBodyAsync(api, "sale", "en", "SALE, rewritten {{reference}}");
+        var rent = await api.GetAsync("/api/admin/contracts/template?lang=en&type=rent", _factory.OperatorToken);
+        Assert.Contains("RENT wording", (await rent.BodyAsync()).GetProperty("body").GetString());
+
+        // A type the API does not carry is refused rather than quietly read as a sale.
+        var unknown = await api.GetAsync("/api/admin/contracts/template?lang=en&type=lease", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+
+        // The shelf lists every type in both paper languages, including the ones that still have no wording.
+        var shelf = await api.GetAsync("/api/admin/contracts/templates", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, shelf.StatusCode);
+        var rows = (await shelf.BodyAsync()).EnumerateArray().ToList();
+        Assert.Equal(6, rows.Count);
+        var saleEn = rows.Single(r => r.GetProperty("type").GetString() == "sale"
+                                      && r.GetProperty("languageCode").GetString() == "en");
+        Assert.Equal("SALE, rewritten {{reference}}".Length, saleEn.GetProperty("length").GetInt32());
+        foreach (var row in rows)
+            Assert.Contains(row.GetProperty("type").GetString()!, new[] { "sale", "rent", "commercial" });
+    }
+
+    [Fact]
+    public async Task A_contract_prints_the_wording_of_its_own_type()
+    {
+        using var api = new Api(_factory);
+        var resources = await _factory.ResourcesAsync();
+        await WriteBodyAsync(api, "sale", "en", "SALE FORM {{reference}} for {{buyerName}}");
+        await WriteBodyAsync(api, "rent", "en", "RENT FORM {{reference}} for {{buyerName}}");
+        await WriteBodyAsync(api, "commercial", "en", "COMMERCIAL LEASE {{reference}} for {{buyerName}}");
+
+        var cases = new[]
+        {
+            (Type: "sale", Body: "SALE FORM", Title: "Sale contract"),
+            (Type: "rent", Body: "RENT FORM", Title: "Rent contract"),
+            (Type: "commercial", Body: "COMMERCIAL LEASE", Title: "Commercial lease")
+        };
+
+        foreach (var item in cases)
+        {
+            var id = await CreateAsync(api, _factory.OperatorToken, Payload(resources.AlphaPropertyId, type: item.Type));
+            var printed = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.OperatorToken);
+            Assert.Equal(HttpStatusCode.OK, printed.StatusCode);
+            var document = await printed.BodyAsync();
+            Assert.StartsWith(item.Body, document.GetProperty("body").GetString()!);
+            Assert.StartsWith(item.Title, document.GetProperty("title").GetString()!);
+            Assert.DoesNotContain("{{", document.GetProperty("body").GetString()!);
+
+            var pdf = await api.GetAsync($"/api/admin/contracts/{id}/pdf?lang=en", _factory.OperatorToken);
+            Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
+        }
+
+        // The Arabic paper takes the Arabic body of the record's own type, right to left, and its title says so.
+        await WriteBodyAsync(api, "commercial", "ar", "عقد إيجار تجاري رقم {{reference}} بين {{sellerName}} و {{buyerName}}");
+        var commercialId = await CreateAsync(api, _factory.OperatorToken, Payload(resources.AlphaPropertyId, type: "commercial"));
+        var arabic = await api.PostAsync($"/api/admin/contracts/{commercialId}/documents", new { language = "ar" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, arabic.StatusCode);
+        var arabicDocument = await arabic.BodyAsync();
+        Assert.StartsWith("عقد إيجار تجاري رقم", arabicDocument.GetProperty("body").GetString()!);
+        Assert.Equal("rtl", arabicDocument.GetProperty("direction").GetString());
+        Assert.Contains("عقد إيجار تجاري", arabicDocument.GetProperty("title").GetString()!);
+        Assert.DoesNotContain("{{", arabicDocument.GetProperty("body").GetString()!);
+
+        var arabicPdf = await api.GetAsync($"/api/admin/contracts/{commercialId}/pdf?lang=ar", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, arabicPdf.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_type_with_no_wording_is_refused_and_the_refusal_names_it()
+    {
+        using var api = new Api(_factory);
+        var resources = await _factory.ResourcesAsync();
+        await WriteBodyAsync(api, "sale", "en", "SALE FORM {{reference}}");
+
+        // A commercial contract, and this workspace has written no commercial body in French.
+        var id = await CreateAsync(api, _factory.OperatorToken, Payload(resources.AlphaPropertyId, type: "commercial"));
+        var refused = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "fr" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var detail = await refused.TextAsync();
+        Assert.Contains("commercial", detail);
+        Assert.Contains("fr", detail);
+
+        // The PDF refuses the same way instead of producing a blank page.
+        var pdf = await api.GetAsync($"/api/admin/contracts/{id}/pdf?lang=fr", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.Conflict, pdf.StatusCode);
+    }
 
     [Fact]
     public async Task Switching_the_contracts_component_off_is_a_refusal_from_the_api()

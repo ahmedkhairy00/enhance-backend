@@ -53,6 +53,7 @@ public static class RouteManifest
         new("POST", "/api/admin/contracts/", Auth.Advisor, "/api/admin/contracts"),
         new("GET", "/api/admin/contracts/placeholders", Auth.Advisor, "/api/admin/contracts/placeholders"),
         new("GET", "/api/admin/contracts/template", Auth.Advisor, "/api/admin/contracts/template"),
+        new("GET", "/api/admin/contracts/templates", Auth.Advisor, "/api/admin/contracts/templates"),
         new("PUT", "/api/admin/contracts/template", Auth.Manager, "/api/admin/contracts/template"),
         new("GET", "/api/admin/contracts/{id:guid}", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
         new("PUT", "/api/admin/contracts/{id:guid}", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),

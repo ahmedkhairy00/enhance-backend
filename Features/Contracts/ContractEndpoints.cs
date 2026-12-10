@@ -273,20 +273,46 @@ public static class ContractEndpoints
         .WithName("ListContractPlaceholders");
 
         contracts.MapGet("/template", async (AppDbContext db, LanguageCatalog languages, HttpContext http,
-            CancellationToken ct, string? lang = null) =>
+            CancellationToken ct, string? lang = null, string? type = null) =>
         {
             var (language, isRtl) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            if (!TryType(type, out var kind)) return UnknownType(type);
+
             var template = await db.ContractTemplates.AsNoTracking()
-                .FirstOrDefaultAsync(t => t.LanguageCode == language, ct);
+                .FirstOrDefaultAsync(t => t.Type == kind && t.LanguageCode == language, ct);
             var updatedBy = template?.UpdatedByUserId is { } userId
                 ? await db.Users.IgnoreQueryFilters().AsNoTracking().Where(u => u.Id == userId)
                     .Select(u => u.FullName).FirstOrDefaultAsync(ct)
                 : null;
 
-            return Results.Ok(new ContractTemplateDto(language, isRtl ? "rtl" : "ltr", template?.Body ?? string.Empty,
-                template?.UpdatedAt, updatedBy, ContractPlaceholders.Unknown(template?.Body)));
+            return Results.Ok(new ContractTemplateDto(TypeWord(kind), language, isRtl ? "rtl" : "ltr",
+                template?.Body ?? string.Empty, template?.UpdatedAt, updatedBy,
+                ContractPlaceholders.Unknown(template?.Body)));
         })
         .WithName("GetContractTemplate");
+
+        // The shelf: every body this workspace has written, in every paper language, including the ones still empty.
+        // The screen reads it to show which type has no wording yet instead of letting a blank paper reach a buyer.
+        contracts.MapGet("/templates", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var rows = await db.ContractTemplates.AsNoTracking().ToListAsync(ct);
+            var ids = rows.Where(r => r.UpdatedByUserId is not null).Select(r => r.UpdatedByUserId!.Value).Distinct().ToList();
+            var names = await db.Users.IgnoreQueryFilters().AsNoTracking()
+                .Where(u => ids.Contains(u.Id))
+                .Select(u => new { u.Id, u.FullName })
+                .ToListAsync(ct);
+
+            var shelf = new List<ContractTemplateRowDto>();
+            foreach (var kind in new[] { ContractType.Sale, ContractType.Rent, ContractType.Commercial })
+            foreach (var language in PaperLanguages)
+            {
+                var row = rows.FirstOrDefault(r => r.Type == kind && r.LanguageCode == language);
+                var updatedBy = row?.UpdatedByUserId is { } id ? names.FirstOrDefault(n => n.Id == id)?.FullName : null;
+                shelf.Add(new ContractTemplateRowDto(TypeWord(kind), language, row?.Body.Length ?? 0, row?.UpdatedAt, updatedBy));
+            }
+            return Results.Ok(shelf);
+        })
+        .WithName("ListContractTemplates");
 
         contracts.MapPut("/template", async (ContractTemplateRequest request, AppDbContext db, LanguageCatalog languages,
             ClaimsPrincipal principal, CancellationToken ct) =>
@@ -295,6 +321,8 @@ public static class ContractEndpoints
             if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can change the contract body.");
 
             var (language, isRtl) = await languages.ResolveAsync(request.LanguageCode, null, ct);
+            if (!TryType(request.Type, out var kind)) return UnknownType(request.Type);
+
             var body = (request.Body ?? string.Empty).Trim();
             if (body.Length > 40_000) return ApiResults.BadRequest("A contract body must be at most 40,000 characters.");
 
@@ -304,10 +332,11 @@ public static class ContractEndpoints
                     .Custom("body", true, $"These tokens are not in the placeholder list: {string.Join(", ", unknown.Select(u => "{{" + u + "}}"))}.")
                     .Problem();
 
-            var template = await db.ContractTemplates.FirstOrDefaultAsync(t => t.LanguageCode == language, ct);
+            var template = await db.ContractTemplates
+                .FirstOrDefaultAsync(t => t.Type == kind && t.LanguageCode == language, ct);
             if (template is null)
             {
-                template = new ContractTemplate { LanguageCode = language };
+                template = new ContractTemplate { Type = kind, LanguageCode = language };
                 db.ContractTemplates.Add(template);
             }
 
@@ -317,7 +346,7 @@ public static class ContractEndpoints
             template.UpdatedByUserId = me;
             await db.SaveChangesAsync(ct);
 
-            return Results.Ok(new ContractTemplateDto(language, isRtl ? "rtl" : "ltr", template.Body,
+            return Results.Ok(new ContractTemplateDto(TypeWord(kind), language, isRtl ? "rtl" : "ltr", template.Body,
                 template.UpdatedAt, null, ContractPlaceholders.Unknown(template.Body)));
         })
         .WithName("SaveContractTemplate");
@@ -348,7 +377,7 @@ public static class ContractEndpoints
             var (language, isRtl) = await languages.ResolveAsync(request.Language, null, ct);
             var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
             if (document is null)
-                return ApiResults.Conflict($"This workspace has no contract body in {language} yet. An admin writes it on the contract template screen first.");
+                return ApiResults.Conflict($"This workspace has no {TypeWord(contract.Type)} contract body in {language} yet. An admin writes it on the contract wording screen first.");
 
             return Results.Ok(ToDocument(document, contract.ReferenceNumber, null));
         })
@@ -365,7 +394,7 @@ public static class ContractEndpoints
             var (language, isRtl) = await languages.ResolveAsync(lang, null, ct);
             var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
             if (document is null)
-                return ApiResults.Conflict($"This workspace has no contract body in {language} yet. An admin writes it on the contract template screen first.");
+                return ApiResults.Conflict($"This workspace has no {TypeWord(contract.Type)} contract body in {language} yet. An admin writes it on the contract wording screen first.");
 
             var bytes = pdf.Build(document, await WorkspaceNameAsync(db, ct));
             return Results.File(bytes, "application/pdf", $"{SafeFileName(contract.ReferenceNumber)}-{language}.pdf");
@@ -402,6 +431,34 @@ public static class ContractEndpoints
     }
 
     // ---------------------------------------------------------------- rules
+
+    /// <summary>The two languages a paper can be printed in. A contract is a paper somebody signs, not a screen.</summary>
+    internal static readonly string[] PaperLanguages = { "en", "ar" };
+
+    /// <summary>A type the API accepts: sale, rent or commercial, in any casing, and nothing else.</summary>
+    internal static bool TryType(string? value, out ContractType type)
+    {
+        type = ContractType.Sale;
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        return Enum.TryParse(value, true, out type) && Enum.IsDefined(typeof(ContractType), type);
+    }
+
+    /// <summary>The type as the word the messages use, which is also the word the screen and the API speak.</summary>
+    internal static string TypeWord(ContractType type) => type.ToString().ToLowerInvariant();
+
+    private static IResult UnknownType(string? value) => ApiResults.BadRequest(
+        $"Unknown contract type '{value}'. A contract is a sale, a rent or a commercial lease.");
+
+    /// <summary>The paper's own title, in the paper's language: a commercial lease is not called a rent.</summary>
+    internal static string ContractTitle(ContractType type, string reference, bool arabic) => (arabic, type) switch
+    {
+        (true, ContractType.Sale) => $"عقد بيع · {reference}",
+        (true, ContractType.Rent) => $"عقد إيجار · {reference}",
+        (true, _) => $"عقد إيجار تجاري · {reference}",
+        (false, ContractType.Sale) => $"Sale contract · {reference}",
+        (false, ContractType.Rent) => $"Rent contract · {reference}",
+        (false, _) => $"Commercial lease · {reference}"
+    };
 
     internal static bool IsManager(ClaimsPrincipal principal) =>
         principal.IsInRole("Admin") || principal.IsInRole("Manager");
@@ -452,7 +509,7 @@ public static class ContractEndpoints
             .Custom("currency", request.Currency is { Length: > 8 }, "currency must be at most 8 characters.");
 
         if (!string.IsNullOrWhiteSpace(request.Type) && !Enum.TryParse<ContractType>(request.Type, true, out _))
-            errors.Custom("type", true, "type must be sale or rent.");
+            errors.Custom("type", true, "type must be sale, rent or commercial.");
         if (!string.IsNullOrWhiteSpace(request.Status) && !Enum.TryParse<ContractStatus>(request.Status, true, out _))
             errors.Custom("status", true, "status must be draft, issued, signed or cancelled.");
         if (!string.IsNullOrWhiteSpace(request.ReferenceNumber))
@@ -614,8 +671,10 @@ public static class ContractEndpoints
                                       && d.ContractVersion == contract.Version, ct);
         if (existing is not null) return existing;
 
+        // The wording that matches the record: a rent contract prints the rent body, a commercial lease its own, and
+        // a type the workspace has not written yet prints nothing rather than the wrong paper.
         var template = await db.ContractTemplates.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.LanguageCode == language, ct);
+            .FirstOrDefaultAsync(t => t.Type == contract.Type && t.LanguageCode == language, ct);
         if (template is null || string.IsNullOrWhiteSpace(template.Body)) return null;
 
         var workspaceName = await WorkspaceNameAsync(db, ct);
@@ -624,9 +683,8 @@ public static class ContractEndpoints
 
         var values = ContractPlaceholders.Values(contract, language, workspaceName, workspaceAddress);
         var body = ContractPlaceholders.Render(template.Body, values);
-        var title = $"{(contract.Type == ContractType.Sale ? "Sale" : "Rent")} contract · {contract.ReferenceNumber}";
-        if (language.StartsWith("ar", StringComparison.OrdinalIgnoreCase))
-            title = $"عقد {(contract.Type == ContractType.Sale ? "بيع" : "إيجار")} · {contract.ReferenceNumber}";
+        var title = ContractTitle(contract.Type, contract.ReferenceNumber,
+            language.StartsWith("ar", StringComparison.OrdinalIgnoreCase));
 
         TryGetUserId(principal, out var me);
         var document = new ContractDocument

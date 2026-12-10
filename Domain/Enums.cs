@@ -26,7 +26,12 @@ public enum AudienceKind { Users = 0, Leads = 1, Everyone = 2, Custom = 3, Role 
 public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10, Team = 11 }
 
 /// <summary>A sale transfers the unit; a rent hands it over for a term.</summary>
-public enum ContractType { Sale = 1, Rent = 2 }
+/// <summary>
+/// The kinds of contract the product carries. A commercial lease is its own form rather than a rent with different
+/// words: it runs under a different tenancy law, its deposit and its renewal read differently, and the workspace
+/// writes it separately. A shop sold outright is a <see cref="Sale"/>; a shop let for a term is <see cref="Commercial"/>.
+/// </summary>
+public enum ContractType { Sale = 1, Rent = 2, Commercial = 3 }
 
 /// <summary>Draft while it is being written, Issued when it goes to the parties, Signed when they signed, Cancelled when it is void.</summary>
 public enum ContractStatus { Draft = 0, Issued = 1, Signed = 2, Cancelled = 3 }

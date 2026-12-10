@@ -73,15 +73,20 @@ public class Contract : ITenantEntity, ISoftDeletable
 }
 
 /// <summary>
-/// The body of a contract as this workspace writes it, one row per language. The product ships no legal text: a new
-/// workspace starts with an empty body and the placeholder catalogue, and fills it in with its own wording.
+/// The body of a contract as this workspace writes it, one row per contract type and language. The product ships no
+/// legal text: a new workspace starts with an empty body and the placeholder catalogue, and fills it in with its own
+/// wording. A sale, a rent and a commercial lease are three different papers, so a workspace keeps three bodies, and
+/// printing a contract reads the body of the contract's own type.
 /// </summary>
 public class ContractTemplate : ITenantEntity
 {
     public Guid TenantId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
 
-    /// <summary>Which language this body is written in. One body per language per workspace.</summary>
+    /// <summary>Which kind of contract this body is for. One body per type per language per workspace.</summary>
+    public ContractType Type { get; set; } = ContractType.Sale;
+
+    /// <summary>Which language this body is written in.</summary>
     public string LanguageCode { get; set; } = "en";
 
     public string Body { get; set; } = string.Empty;
