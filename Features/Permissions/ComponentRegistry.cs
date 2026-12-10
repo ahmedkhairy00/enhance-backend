@@ -95,6 +95,12 @@ public static class ComponentRegistry
     /// </summary>
     public const string PlatformHero = "platform.hero";
 
+    /// <summary>The platform's own page: every block on it, its words in every language, and the items inside it.</summary>
+    public const string PlatformContent = "platform.content";
+
+    /// <summary>The pictures and videos the platform's own page can use.</summary>
+    public const string PlatformMedia = "platform.media";
+
     /// <summary>The only role that holds the console components without a row saying so.</summary>
     public const string OperatorRole = "PlatformOwner";
 
@@ -148,7 +154,9 @@ public static class ComponentRegistry
         new(PlatformCreate, "Create a workspace", "Platform", PlatformModule, "Start a workspace on a free trial and hand it to its owner."),
         new(PlatformDeactivate, "Switch a workspace off", "Platform", PlatformModule, "Take a workspace offline, or bring it back, without deleting anything."),
         new(PlatformDelete, "Delete a workspace", "Platform", PlatformModule, "Remove a workspace from the platform: its row and everything in it stay, its address stops working and its people cannot sign in. Reversible."),
-        new(PlatformHero, "The front page slider", "Platform", PlatformModule, "The slides on the platform's own front page: the picture, the headline, the line under it and the one way in, in every language the page runs.")
+        new(PlatformHero, "The front page slider", "Platform", PlatformModule, "The slides on the platform's own front page: the picture, the headline, the line under it and the one way in, in every language the page runs."),
+        new(PlatformContent, "The front page", "Platform", PlatformModule, "Every block on the platform's own front page: its words in every language, the picture or video it carries, the order it renders in and whether it is on."),
+        new(PlatformMedia, "Front page media", "Platform", PlatformModule, "The pictures and videos the platform's own front page can use.")
     };
 
     public static bool Exists(string key) => All.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));
