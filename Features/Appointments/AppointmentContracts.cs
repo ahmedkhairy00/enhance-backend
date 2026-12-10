@@ -9,6 +9,9 @@ namespace Enhance.Api.Features.Appointments;
 public sealed record AppointmentBookingRequest(Guid PropertyId, Guid? BrokerId, string Name, string Email,
     string? Phone, DateTimeOffset StartsAt, string? Notes);
 
+/// <summary>A new time for an appointment that already exists. The unit and the person stay where they are.</summary>
+public sealed record AppointmentMoveRequest(DateTimeOffset StartsAt);
+
 /// <summary>One person whose appointments the calendar can show, with how many of them fall inside the range.</summary>
 public sealed record AppointmentBrokerDto(Guid Id, string Name, string? AvatarUrl, string Role, int Count);
 
