@@ -118,65 +118,6 @@ namespace Enhance.Api.Data.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
-            modelBuilder.Entity("Enhance.Api.Domain.AppointmentDecision", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Actor")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<Guid?>("ActorOwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid?>("ActorTenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid?>("ActorUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("AppointmentId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("CompanyTenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("DecidedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("IpAddress")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<string>("Kind")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<string>("Note")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("UserAgent")
-                        .HasMaxLength(400)
-                        .HasColumnType("nvarchar(400)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AppointmentId", "DecidedAt");
-
-                    b.ToTable("AppointmentDecisions");
-                });
-
             modelBuilder.Entity("Enhance.Api.Domain.ComponentPermission", b =>
                 {
                     b.Property<Guid>("Id")
@@ -439,60 +380,6 @@ namespace Enhance.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("ContractTemplates");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.Developer", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<DateTimeOffset?>("DeletedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("DeletedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("DeletedReason")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("Description")
-                        .HasMaxLength(2000)
-                        .HasColumnType("nvarchar(2000)");
-
-                    b.Property<string>("LogoUrl")
-                        .HasMaxLength(600)
-                        .HasColumnType("nvarchar(600)");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(160)
-                        .HasColumnType("nvarchar(160)");
-
-                    b.Property<string>("Slug")
-                        .IsRequired()
-                        .HasMaxLength(160)
-                        .HasColumnType("nvarchar(160)");
-
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("UpdatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Website")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("TenantId", "Slug")
-                        .IsUnique();
-
-                    b.ToTable("Developers");
                 });
 
             modelBuilder.Entity("Enhance.Api.Domain.EmailCampaign", b =>
@@ -956,248 +843,6 @@ namespace Enhance.Api.Data.Migrations
                     b.ToTable("NavItems");
                 });
 
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerAccount", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<DateTimeOffset?>("DeletedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("DeletedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("DeletedReason")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.Property<string>("Email")
-                        .IsRequired()
-                        .HasMaxLength(320)
-                        .HasColumnType("nvarchar(320)");
-
-                    b.Property<string>("FullName")
-                        .IsRequired()
-                        .HasMaxLength(160)
-                        .HasColumnType("nvarchar(160)");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("bit");
-
-                    b.Property<string>("NationalId")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
-
-                    b.Property<string>("Phone")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<DateTimeOffset?>("SubmittedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("VerificationNote")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<DateTimeOffset?>("VerifiedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("VerifiedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Email")
-                        .IsUnique()
-                        .HasFilter("DeletedAt IS NULL");
-
-                    b.HasIndex("Status", "IsActive");
-
-                    b.ToTable("OwnerAccounts");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerDocument", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("ContentType")
-                        .IsRequired()
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
-
-                    b.Property<string>("Kind")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<string>("OriginalFileName")
-                        .IsRequired()
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Reference")
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
-
-                    b.Property<string>("ReviewNote")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<DateTimeOffset?>("ReviewedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("ReviewedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<long>("SizeBytes")
-                        .HasColumnType("bigint");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(400)
-                        .HasColumnType("nvarchar(400)");
-
-                    b.Property<Guid?>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("UploadedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("OwnerAccountId", "Kind");
-
-                    b.ToTable("OwnerDocuments");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerUnit", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Address")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.Property<double>("AreaSqm")
-                        .HasColumnType("float");
-
-                    b.Property<decimal>("AskingPrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
-                    b.Property<int?>("Bathrooms")
-                        .HasColumnType("int");
-
-                    b.Property<int?>("Bedrooms")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Building")
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
-
-                    b.Property<string>("City")
-                        .IsRequired()
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(8)
-                        .HasColumnType("nvarchar(8)");
-
-                    b.Property<string>("DedupKey")
-                        .IsRequired()
-                        .HasMaxLength(400)
-                        .HasColumnType("nvarchar(400)");
-
-                    b.Property<DateTimeOffset?>("DeletedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("DeletedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("DeletedReason")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.Property<string>("District")
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
-
-                    b.Property<int?>("Floor")
-                        .HasColumnType("int");
-
-                    b.Property<string>("IdentitySource")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("PriceChangedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("ProjectName")
-                        .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
-
-                    b.Property<string>("UnitNumber")
-                        .HasMaxLength(60)
-                        .HasColumnType("nvarchar(60)");
-
-                    b.Property<DateTimeOffset>("UpdatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("City");
-
-                    b.HasIndex("DedupKey")
-                        .IsUnique()
-                        .HasFilter("DeletedAt IS NULL");
-
-                    b.HasIndex("OwnerAccountId", "Status");
-
-                    b.ToTable("OwnerUnits");
-                });
-
             modelBuilder.Entity("Enhance.Api.Domain.Plan", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1331,9 +976,6 @@ namespace Enhance.Api.Data.Migrations
                         .HasMaxLength(160)
                         .HasColumnType("nvarchar(160)");
 
-                    b.Property<Guid?>("DeveloperId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<string>("District")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -1383,11 +1025,7 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DeveloperId");
-
                     b.HasIndex("OwnerId");
-
-                    b.HasIndex("TenantId", "DeveloperId");
 
                     b.HasIndex("TenantId", "Slug")
                         .IsUnique();
@@ -1416,10 +1054,6 @@ namespace Enhance.Api.Data.Migrations
 
                     b.Property<int>("Bedrooms")
                         .HasColumnType("int");
-
-                    b.Property<string>("Category")
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
 
                     b.Property<string>("City")
                         .IsRequired()
@@ -1477,9 +1111,6 @@ namespace Enhance.Api.Data.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
-                    b.Property<DateTimeOffset?>("PriceChangedAt")
-                        .HasColumnType("datetimeoffset");
-
                     b.Property<Guid?>("ProjectId")
                         .HasColumnType("uniqueidentifier");
 
@@ -1506,9 +1137,6 @@ namespace Enhance.Api.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
 
-                    b.Property<Guid?>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -1520,11 +1148,7 @@ namespace Enhance.Api.Data.Migrations
 
                     b.HasIndex("ProjectId");
 
-                    b.HasIndex("UnitId");
-
                     b.HasIndex("Status", "IsPublished");
-
-                    b.HasIndex("TenantId", "Category");
 
                     b.HasIndex("TenantId", "Slug")
                         .IsUnique();
@@ -1817,32 +1441,8 @@ namespace Enhance.Api.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
 
-                    b.Property<DateTimeOffset?>("DeletedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("DeletedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
-
-                    b.Property<string>("LicenceAuthority")
-                        .HasMaxLength(160)
-                        .HasColumnType("nvarchar(160)");
-
-                    b.Property<string>("LicenceNumber")
-                        .HasMaxLength(80)
-                        .HasColumnType("nvarchar(80)");
-
-                    b.Property<DateTimeOffset?>("LicenceVerifiedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("LicenceVerifiedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("LicenceVerifiedNote")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1918,347 +1518,6 @@ namespace Enhance.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Translations");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitAppointment", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset?>("ApprovedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("ApprovedByOwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("BrokerUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<decimal>("CommissionPercent")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("decimal(5,2)");
-
-                    b.Property<Guid>("CompanyTenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid>("CreatedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateOnly>("EndDate")
-                        .HasColumnType("date");
-
-                    b.Property<DateTimeOffset?>("EndedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<decimal>("LeadSplitPercent")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("decimal(5,2)");
-
-                    b.Property<string>("Mode")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateOnly>("StartDate")
-                        .HasColumnType("date");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(24)
-                        .HasColumnType("nvarchar(24)");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("BrokerUserId");
-
-                    b.HasIndex("EndDate");
-
-                    b.HasIndex("UnitId")
-                        .IsUnique()
-                        .HasFilter("Mode = 'Exclusive' AND Status = 'Active'");
-
-                    b.HasIndex("CompanyTenantId", "Status");
-
-                    b.HasIndex("UnitId", "Status");
-
-                    b.ToTable("UnitAppointments");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitDiscountOffer", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(8)
-                        .HasColumnType("nvarchar(8)");
-
-                    b.Property<DateTimeOffset>("ExpiresAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<decimal>("Percentage")
-                        .HasPrecision(5, 2)
-                        .HasColumnType("decimal(5,2)");
-
-                    b.Property<decimal>("ReferencePrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<Guid>("UnitEnquiryId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset?>("WithdrawnAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UnitEnquiryId", "Status");
-
-                    b.HasIndex("UnitId", "Status", "ExpiresAt");
-
-                    b.ToTable("UnitDiscountOffers");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitEnquiry", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid?>("AppointmentId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("BuyerEmail")
-                        .HasMaxLength(320)
-                        .HasColumnType("nvarchar(320)");
-
-                    b.Property<string>("BuyerKey")
-                        .IsRequired()
-                        .HasMaxLength(320)
-                        .HasColumnType("nvarchar(320)");
-
-                    b.Property<string>("BuyerName")
-                        .IsRequired()
-                        .HasMaxLength(160)
-                        .HasColumnType("nvarchar(160)");
-
-                    b.Property<string>("BuyerPhone")
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
-
-                    b.Property<Guid>("CompanyTenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<bool>("IsFirstForBuyer")
-                        .HasColumnType("bit");
-
-                    b.Property<Guid>("LeadOwnerTenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("RegisteredAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AppointmentId");
-
-                    b.HasIndex("CompanyTenantId", "RegisteredAt");
-
-                    b.HasIndex("UnitId", "BuyerKey")
-                        .IsUnique()
-                        .HasDatabaseName("IX_UnitEnquiries_UnitId_BuyerKey_First")
-                        .HasFilter("IsFirstForBuyer = 1");
-
-                    b.ToTable("UnitEnquiries");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitPhoto", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("ContentType")
-                        .IsRequired()
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<int?>("Height")
-                        .HasColumnType("int");
-
-                    b.Property<bool>("IsCover")
-                        .HasColumnType("bit");
-
-                    b.Property<string>("Lqip")
-                        .HasMaxLength(4000)
-                        .HasColumnType("nvarchar(4000)");
-
-                    b.Property<string>("OriginalFileName")
-                        .IsRequired()
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<long>("SizeBytes")
-                        .HasColumnType("bigint");
-
-                    b.Property<int>("SortOrder")
-                        .HasColumnType("int");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(400)
-                        .HasColumnType("nvarchar(400)");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<int?>("Width")
-                        .HasColumnType("int");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UnitId", "SortOrder");
-
-                    b.ToTable("UnitPhotos");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitPriceChangeRequest", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset?>("DecidedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("DecidedByOwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("DecisionNote")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<string>("Note")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<decimal>("ProposedPrice")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
-                    b.Property<DateTimeOffset>("RequestedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid>("RequestedByTenantId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("RequestedByUserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("nvarchar(16)");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("RequestedByUserId");
-
-                    b.HasIndex("RequestedByTenantId", "Status");
-
-                    b.HasIndex("UnitId", "Status");
-
-                    b.ToTable("UnitPriceChangeRequests");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitPriceEvent", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Currency")
-                        .IsRequired()
-                        .HasMaxLength(8)
-                        .HasColumnType("nvarchar(8)");
-
-                    b.Property<string>("Note")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<decimal>("Price")
-                        .HasPrecision(18, 2)
-                        .HasColumnType("decimal(18,2)");
-
-                    b.Property<Guid?>("PriceChangeRequestId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTimeOffset>("RecordedAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<Guid?>("RecordedByOwnerAccountId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Source")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .HasColumnType("nvarchar(32)");
-
-                    b.Property<Guid>("UnitId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("UnitId", "RecordedAt");
-
-                    b.ToTable("UnitPriceEvents");
                 });
 
             modelBuilder.Entity("Enhance.Api.Domain.UploadSession", b =>
@@ -2533,17 +1792,6 @@ namespace Enhance.Api.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
-            modelBuilder.Entity("Enhance.Api.Domain.AppointmentDecision", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.UnitAppointment", "Appointment")
-                        .WithMany()
-                        .HasForeignKey("AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Appointment");
-                });
-
             modelBuilder.Entity("Enhance.Api.Domain.Contract", b =>
                 {
                     b.HasOne("Enhance.Api.Domain.AppUser", "CreatedBy")
@@ -2661,28 +1909,6 @@ namespace Enhance.Api.Data.Migrations
                     b.Navigation("MediaAsset");
                 });
 
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerDocument", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.OwnerAccount", "OwnerAccount")
-                        .WithMany()
-                        .HasForeignKey("OwnerAccountId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("OwnerAccount");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerUnit", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.OwnerAccount", "OwnerAccount")
-                        .WithMany("Units")
-                        .HasForeignKey("OwnerAccountId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("OwnerAccount");
-                });
-
             modelBuilder.Entity("Enhance.Api.Domain.PlanFeature", b =>
                 {
                     b.HasOne("Enhance.Api.Domain.Plan", "Plan")
@@ -2696,16 +1922,9 @@ namespace Enhance.Api.Data.Migrations
 
             modelBuilder.Entity("Enhance.Api.Domain.Project", b =>
                 {
-                    b.HasOne("Enhance.Api.Domain.Developer", "DeveloperCompany")
-                        .WithMany("Projects")
-                        .HasForeignKey("DeveloperId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
                     b.HasOne("Enhance.Api.Domain.AppUser", "Owner")
                         .WithMany()
                         .HasForeignKey("OwnerId");
-
-                    b.Navigation("DeveloperCompany");
 
                     b.Navigation("Owner");
                 });
@@ -2721,11 +1940,6 @@ namespace Enhance.Api.Data.Migrations
                         .WithMany("Properties")
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany()
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Agent");
 
@@ -2785,95 +1999,6 @@ namespace Enhance.Api.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Language");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitAppointment", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.AppUser", null)
-                        .WithMany()
-                        .HasForeignKey("BrokerUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Enhance.Api.Domain.Tenant", null)
-                        .WithMany()
-                        .HasForeignKey("CompanyTenantId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany()
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitDiscountOffer", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.UnitEnquiry", null)
-                        .WithMany()
-                        .HasForeignKey("UnitEnquiryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany()
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitEnquiry", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.UnitAppointment", null)
-                        .WithMany()
-                        .HasForeignKey("AppointmentId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany()
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitPhoto", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany()
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitPriceChangeRequest", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.Tenant", null)
-                        .WithMany()
-                        .HasForeignKey("RequestedByTenantId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Enhance.Api.Domain.AppUser", null)
-                        .WithMany()
-                        .HasForeignKey("RequestedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany()
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.UnitPriceEvent", b =>
-                {
-                    b.HasOne("Enhance.Api.Domain.OwnerUnit", null)
-                        .WithMany("PriceEvents")
-                        .HasForeignKey("UnitId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("Enhance.Api.Domain.Viewing", b =>
@@ -2964,11 +2089,6 @@ namespace Enhance.Api.Data.Migrations
                     b.Navigation("Documents");
                 });
 
-            modelBuilder.Entity("Enhance.Api.Domain.Developer", b =>
-                {
-                    b.Navigation("Projects");
-                });
-
             modelBuilder.Entity("Enhance.Api.Domain.EmailCampaign", b =>
                 {
                     b.Navigation("Recipients");
@@ -2977,16 +2097,6 @@ namespace Enhance.Api.Data.Migrations
             modelBuilder.Entity("Enhance.Api.Domain.MediaAsset", b =>
                 {
                     b.Navigation("Variants");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerAccount", b =>
-                {
-                    b.Navigation("Units");
-                });
-
-            modelBuilder.Entity("Enhance.Api.Domain.OwnerUnit", b =>
-                {
-                    b.Navigation("PriceEvents");
                 });
 
             modelBuilder.Entity("Enhance.Api.Domain.Plan", b =>
