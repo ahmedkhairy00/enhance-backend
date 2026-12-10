@@ -164,4 +164,31 @@ public sealed class TenantIsolationTests
         Assert.Contains(ApiFactory.BetaEmail, emails);
         Assert.DoesNotContain(ApiFactory.AdminEmail, emails);
     }
+
+    [Fact]
+    public async Task A_public_request_that_names_no_workspace_is_refused_rather_than_answered_from_a_default()
+    {
+        // No X-Tenant header, and an address that names no workspace either - the way a caller arrives when it
+        // reaches the API through a proxy or an IP. Before the resolver stopped guessing, this answered 200 with the
+        // default workspace's catalogue, so any caller could read a workspace by leaving the header off.
+        using (var client = _factory.Client())
+        {
+            var unnamed = await client.GetAsync("/api/properties");
+            Assert.Equal(HttpStatusCode.NotFound, unnamed.StatusCode);
+            Assert.Contains("No workspace was named", await unnamed.Content.ReadAsStringAsync());
+        }
+
+        using var api = new Api(_factory);
+
+        // The two ways of naming one still work, and they are answered from the workspace that was named.
+        var byHeader = await api.GetAsync("/api/properties", tenantHeader: ApiFactory.AlphaSlug);
+        var byAddress = await api.GetAsync("/api/properties", slug: ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, byHeader.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, byAddress.StatusCode);
+        Assert.NotEmpty((await byAddress.BodyAsync()).GetProperty("items").EnumerateArray());
+
+        // A named workspace that does not exist is refused too, rather than falling back to one that does.
+        var unknown = await api.GetAsync("/api/properties", tenantHeader: "no-such-workspace");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
 }

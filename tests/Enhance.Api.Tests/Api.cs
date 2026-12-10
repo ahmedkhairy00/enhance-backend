@@ -19,7 +19,10 @@ public sealed class Api : IDisposable
     {
         using var request = new HttpRequestMessage(method, path);
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        // A request that names neither an address nor a header names no workspace, and the API refuses those. Every
+        // call that does not say otherwise is made the way a browser makes it, on the workspace's own address.
         if (slug is not null) request.Headers.Host = $"{slug}.runasp.net";
+        else if (tenantHeader is null) request.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
         if (tenantHeader is not null) request.Headers.Add("X-Tenant", tenantHeader);
         if (body is not null) request.Content = JsonContent.Create(body);
         return await _client.SendAsync(request);

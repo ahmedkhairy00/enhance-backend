@@ -83,16 +83,20 @@ public sealed class TenantResolutionMiddleware
             }
         }
 
-        tenant ??= await tenants.GetDefaultAsync(context.RequestAborted);
+        // Nothing named a workspace: no X-Tenant header, and the address names none either - an IP, a bare host name,
+        // or a proxy that forwards its own name. Answering with the deployment's default workspace would let any
+        // caller read whichever workspace that happens to be by simply leaving the header off, so the request stops
+        // here. Naming a workspace is never hidden from a caller: the address and the header are both honoured above,
+        // and a signed-in request carries its workspace in the token.
         if (tenant is null)
         {
-            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
             await context.Response.WriteAsJsonAsync(new
             {
-                type = "https://httpstatuses.io/503",
-                title = "Tenant not configured",
-                detail = "No active tenant exists and Tenancy:DefaultSlug did not match one.",
-                status = 503
+                type = "https://httpstatuses.io/404",
+                title = "Unknown tenant",
+                detail = "No workspace was named. Call the workspace's own address, or send the X-Tenant header with its slug.",
+                status = 404
             });
             return;
         }
