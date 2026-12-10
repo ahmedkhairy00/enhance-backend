@@ -142,13 +142,60 @@ public static class AdminEndpoints
         {
             var user = await users.FindByIdAsync(id.ToString());
             if (user is null) return ApiResults.NotFound("User not found.");
-            if (!request.IsActive && await Features.Tenancy.WorkspaceOwner.IsAsync(db, id, ct))
-                return ApiResults.BadRequest("The workspace owner cannot be deactivated: there is nobody above them in the workspace to switch them back on.");
+
+            if (!request.IsActive)
+            {
+                if (await Features.Tenancy.WorkspaceOwner.IsAsync(db, id, ct))
+                    return ApiResults.BadRequest("The workspace owner cannot be deactivated: there is nobody above them in the workspace to switch them back on.");
+
+                // An enquiry cannot be left on an account nobody can sign in to. Switching a person off is refused
+                // while they hold open work, and the refusal says how many and where to hand them over, so the admin
+                // can finish the job in one action instead of hunting through the board for what they lost.
+                var openLeads = await db.Leads.CountAsync(l =>
+                    l.OwnerId == id && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam, ct);
+                if (openLeads > 0)
+                {
+                    return Results.Problem(
+                        title: "This person still holds open enquiries",
+                        detail: $"{user.FullName} holds {openLeads} open enquir{(openLeads == 1 ? "y" : "ies")}. "
+                                + $"Hand them over first: POST /api/admin/users/{id}/handover moves every one of them by the same rule a new enquiry follows.",
+                        statusCode: StatusCodes.Status409Conflict,
+                        extensions: new Dictionary<string, object?>
+                        {
+                            ["userId"] = id,
+                            ["openLeads"] = openLeads,
+                            ["handoverUrl"] = $"/api/admin/users/{id}/handover"
+                        });
+                }
+            }
+
             user.IsActive = request.IsActive;
             await users.UpdateAsync(user);
             return Results.NoContent();
         })
         .RequireComponent("admin.users");
+
+        // The one action that unblocks a deactivation: every open enquiry this person holds is moved by the routing
+        // rule itself, never by a bulk update, and each move records its reason the way the router records it. It is
+        // here, behind the same door as switching the person off, because it is the same job.
+        admin.MapPost("/users/{id:guid}/handover", async (Guid id, UserManager<AppUser> users, AppDbContext db,
+            Enhance.Api.Infrastructure.Leads.LeadRoutingService routing, CancellationToken ct) =>
+        {
+            var user = await users.FindByIdAsync(id.ToString());
+            if (user is null) return ApiResults.NotFound("User not found.");
+
+            var result = await routing.HandoverAsync(id, ct);
+            return Results.Ok(new
+            {
+                userId = id,
+                name = user.FullName,
+                moved = result.Moved,
+                unassigned = result.Unassigned,
+                leads = result.Leads
+            });
+        })
+        .RequireComponent("admin.users")
+        .WithName("HandoverUserLeads");
 
         admin.MapGet("/tenants", async (AppDbContext db, UserManager<AppUser> users, ClaimsPrincipal user, CancellationToken ct) =>
         {
