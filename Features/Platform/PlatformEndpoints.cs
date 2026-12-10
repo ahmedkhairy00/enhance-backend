@@ -17,7 +17,8 @@ namespace Enhance.Api.Features.Platform;
 public sealed record PlatformWorkspaceDto(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     string Plan, string PlanCode, bool IsTrial, DateTimeOffset? TrialEndsAt,
     int Users, int Properties, int Projects, int Leads, int Campaigns,
-    Guid? AdminId = null, string? AdminName = null, DateTimeOffset? DeletedAt = null, Guid? DeletedByUserId = null);
+    Guid? AdminId = null, string? AdminName = null, DateTimeOffset? DeletedAt = null, Guid? DeletedByUserId = null,
+    string? LicenceNumber = null, string? LicenceAuthority = null, DateTimeOffset? LicenceVerifiedAt = null);
 
 public sealed record PlatformWorkspacePageDto(IReadOnlyList<PlatformWorkspaceDto> Items, int Page, int PageSize,
     int Total, int TotalPages);
@@ -38,6 +39,16 @@ public sealed record SetWorkspaceActiveRequest(bool IsActive);
 
 /// <summary>The one way an Admin changes: the platform names the new Admin and what the old one becomes.</summary>
 public sealed record SetWorkspaceAdminRequest(Guid UserId, string? PreviousRole);
+
+/// <summary>
+/// What an operator records about one company's licence. <paramref name="Verified"/> is the decision; leaving it out
+/// edits the descriptive fields alone, which is why a number cannot change under a live verification that way.
+/// </summary>
+public sealed record SetWorkspaceLicenceRequest(string? LicenceNumber = null, string? LicenceAuthority = null,
+    bool? Verified = null, string? Note = null);
+
+public sealed record WorkspaceLicenceDto(Guid WorkspaceId, string? LicenceNumber, string? LicenceAuthority,
+    DateTimeOffset? LicenceVerifiedAt, Guid? LicenceVerifiedByUserId, string? LicenceVerifiedNote);
 
 /// <summary>
 /// The operator's console: every workspace on the platform, what is inside each one, and the actions that belong to
@@ -279,6 +290,75 @@ public static class PlatformEndpoints
         .WithName("PlatformChangeWorkspacePlan")
         .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
 
+        // The licence a company is trusted on. It is set here and nowhere else, because an owner is being asked to
+        // hand his flat to this company and the appointment rule refuses one the platform has not verified. Two
+        // things are deliberate: a verification carries a note saying what was checked, and a live verification is
+        // never quietly undone. Clearing it needs a reason, and the number or authority under a live verification
+        // cannot be edited at all - the caller has to withdraw the verification first, which is a decision with a
+        // reason attached rather than a typo that silently leaves a company "verified" on a number nobody checked.
+        platform.MapPatch("/workspaces/{id:guid}/licence", async (Guid id, SetWorkspaceLicenceRequest request,
+            AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (tenant is null) return ApiResults.NotFound("Workspace not found.");
+
+            var number = request.LicenceNumber?.Trim();
+            var authority = request.LicenceAuthority?.Trim();
+            var note = request.Note?.Trim();
+
+            if (number is { Length: > 80 }) return ApiResults.BadRequest("licenceNumber must be 80 characters or fewer.");
+            if (authority is { Length: > 160 }) return ApiResults.BadRequest("licenceAuthority must be 160 characters or fewer.");
+            if (note is { Length: > 500 }) return ApiResults.BadRequest("note must be 500 characters or fewer.");
+
+            var wasVerified = tenant.LicenceVerifiedAt is not null;
+
+            if (request.Verified == true)
+            {
+                if (string.IsNullOrWhiteSpace(number) && string.IsNullOrWhiteSpace(tenant.LicenceNumber))
+                    return ApiResults.BadRequest("A verified licence needs a licenceNumber.");
+
+                if (string.IsNullOrWhiteSpace(note))
+                    return ApiResults.BadRequest(
+                        "Say what was checked: note is required when a licence is verified, because the next operator needs to know what this verification rests on.");
+
+                if (number is not null) tenant.LicenceNumber = number;
+                if (authority is not null) tenant.LicenceAuthority = authority;
+                tenant.LicenceVerifiedAt = DateTimeOffset.UtcNow;
+                tenant.LicenceVerifiedByUserId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var by) ? by : null;
+                tenant.LicenceVerifiedNote = note;
+            }
+            else if (request.Verified == false)
+            {
+                // Withdrawing a verification that does not exist is not a change, so it is not an error either.
+                if (wasVerified)
+                {
+                    if (string.IsNullOrWhiteSpace(note))
+                        return ApiResults.BadRequest(
+                            "Clearing a verified licence needs a reason: send note with why it no longer holds. The number stays on the workspace; only the verification is withdrawn.");
+
+                    tenant.LicenceVerifiedAt = null;
+                    tenant.LicenceVerifiedByUserId = null;
+                    tenant.LicenceVerifiedNote = note;
+                }
+            }
+            else
+            {
+                if (wasVerified && ((number is not null && !string.Equals(number, tenant.LicenceNumber, StringComparison.Ordinal)) ||
+                                    (authority is not null && !string.Equals(authority, tenant.LicenceAuthority, StringComparison.Ordinal))))
+                    return ApiResults.Conflict(
+                        "This company's licence is verified. Withdraw the verification with a reason first (verified: false), then change the number or the authority.");
+
+                if (number is not null) tenant.LicenceNumber = number;
+                if (authority is not null) tenant.LicenceAuthority = authority;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new WorkspaceLicenceDto(id, tenant.LicenceNumber, tenant.LicenceAuthority,
+                tenant.LicenceVerifiedAt, tenant.LicenceVerifiedByUserId, tenant.LicenceVerifiedNote));
+        })
+        .WithName("PlatformSetWorkspaceLicence")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformLicence));
+
         return app;
     }
 
@@ -313,7 +393,10 @@ public static class PlatformEndpoints
              where u.TenantId == t.Id && r.Name == Features.Tenancy.WorkspaceOwner.Role && u.DeletedAt == null
              select u.FullName).FirstOrDefault(),
             t.DeletedAt,
-            t.DeletedByUserId));
+            t.DeletedByUserId,
+            t.LicenceNumber,
+            t.LicenceAuthority,
+            t.LicenceVerifiedAt));
 
     /// <summary>
     /// The console route guard: the caller's own rows decide, through the same resolver the permissions screen

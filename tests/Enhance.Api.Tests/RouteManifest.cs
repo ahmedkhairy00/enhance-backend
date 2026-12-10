@@ -156,6 +156,7 @@ public static class RouteManifest
         new("GET", "/api/platform/workspaces", Auth.Platform, "/api/platform/workspaces"),
         new("POST", "/api/platform/workspaces", Auth.Platform, "/api/platform/workspaces"),
         new("PATCH", "/api/platform/workspaces/{id:guid}/active", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/active"),
+        new("PATCH", "/api/platform/workspaces/{id:guid}/licence", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/licence"),
         new("DELETE", "/api/platform/workspaces/{id:guid}", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555"),
         new("POST", "/api/platform/workspaces/{id:guid}/restore", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/restore"),
         new("POST", "/api/auth/change-password", Auth.SignedIn, "/api/auth/change-password"),
