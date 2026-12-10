@@ -190,6 +190,33 @@ public sealed class TeamScopeTests
         return lead.Id;
     }
 
+    /// <summary>A contract written straight to the database, so the test says exactly who owns it and on which unit.</summary>
+    private async Task<Guid> SeedContractAsync(Fixture workspace, Guid? ownerId, Guid propertyId, Guid createdBy,
+        string reference)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var contract = new Contract
+        {
+            TenantId = workspace.TenantId,
+            ReferenceNumber = reference,
+            PropertyId = propertyId,
+            OwnerId = ownerId,
+            CreatedByUserId = createdBy,
+            Type = ContractType.Sale,
+            Status = ContractStatus.Draft,
+            IssueDate = DateOnly.FromDateTime(DateTime.UtcNow),
+            SellerName = "Enhance",
+            BuyerName = "Scope Buyer",
+            TotalAmount = 2_000_000m,
+            Currency = "EGP"
+        };
+        db.Contracts.Add(contract);
+        await db.SaveChangesAsync();
+        return contract.Id;
+    }
+
     private static List<Guid> Leads(JsonElement body) =>
         body.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
 
@@ -537,5 +564,70 @@ public sealed class TeamScopeTests
         var moved = await db.Leads.IgnoreQueryFilters().AsNoTracking().FirstAsync(row => row.Id == lead);
         Assert.Equal(workspace.ManagerA, moved.OwnerId);
         Assert.NotEqual(workspace.BrokerB, moved.OwnerId);
+    }
+    [Fact]
+    public async Task A_manager_reads_their_team_s_contracts_and_no_other_team_s()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Paper A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Paper B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        var unitA = await UnitAsync(api, workspace, workspace.BrokerA, "Paper unit A");
+        var unitB = await UnitAsync(api, workspace, workspace.BrokerB, "Paper unit B");
+        var tag = Guid.NewGuid().ToString("N")[..6];
+
+        var brokerAsContract = await SeedContractAsync(workspace, workspace.BrokerA, unitA, workspace.BrokerA, $"A-{tag}");
+        var waitingContract = await SeedContractAsync(workspace, null, unitA, workspace.ManagerA, $"W-{tag}");
+        var brokerBsContract = await SeedContractAsync(workspace, workspace.BrokerB, unitB, workspace.BrokerB, $"B-{tag}");
+
+        // The list: the team's paper, plus what nobody has picked up on the team's units.
+        var list = await api.GetAsync("/api/admin/contracts", workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var listed = (await list.BodyAsync()).EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(brokerAsContract, listed);
+        Assert.Contains(waitingContract, listed);
+        Assert.DoesNotContain(brokerBsContract, listed);
+
+        // A broker reads their own contract and not the one waiting for an owner.
+        var brokerList = await api.GetAsync("/api/admin/contracts", workspace.BrokerAToken, workspace.Slug);
+        var brokerListed = (await brokerList.BodyAsync()).EnumerateArray()
+            .Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(brokerAsContract, brokerListed);
+        Assert.DoesNotContain(waitingContract, brokerListed);
+        Assert.DoesNotContain(brokerBsContract, brokerListed);
+
+        // The id is not a way around the list: read, status, documents and the pdf all answer as if it were absent.
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.GetAsync($"/api/admin/contracts/{brokerBsContract}", workspace.ManagerAToken, workspace.Slug))
+                .StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.PatchAsync($"/api/admin/contracts/{brokerBsContract}/status", new { status = "issued" },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.GetAsync($"/api/admin/contracts/{brokerBsContract}/documents", workspace.ManagerAToken,
+                workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.GetAsync($"/api/admin/contracts/{brokerBsContract}/pdf", workspace.ManagerAToken,
+                workspace.Slug)).StatusCode);
+
+        // Handing paper out is inside the team, in both directions.
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.PutAsync($"/api/admin/contracts/{brokerBsContract}/owner", new { ownerId = workspace.BrokerA },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PutAsync($"/api/admin/contracts/{brokerAsContract}/owner", new { ownerId = workspace.BrokerB },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+
+        // The admin reads and hands out across both teams.
+        var adminList = (await (await api.GetAsync("/api/admin/contracts", workspace.Token, workspace.Slug)).BodyAsync())
+            .EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(brokerAsContract, adminList);
+        Assert.Contains(brokerBsContract, adminList);
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync($"/api/admin/contracts/{brokerBsContract}", workspace.Token, workspace.Slug)).StatusCode);
     }
 }
