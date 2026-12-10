@@ -9,6 +9,12 @@ namespace Enhance.Api.Infrastructure.Leads;
 /// Decides who works an enquiry and tells that person. The property's own advisor wins, otherwise the
 /// salesperson with the fewest open enquiries, so the load evens out instead of piling on one desk.
 /// </summary>
+/// <summary>One enquiry that moved, and where it landed.</summary>
+public sealed record HandoverRow(Guid LeadId, string LeadName, Guid? OwnerId, string? OwnerName, string Reason);
+
+/// <summary>What a handover did: how many found a new owner, how many went to the unassigned pool, and each one.</summary>
+public sealed record HandoverResult(int Moved, int Unassigned, IReadOnlyList<HandoverRow> Leads);
+
 public sealed class LeadRoutingService
 {
     private readonly AppDbContext _db;
@@ -24,7 +30,12 @@ public sealed class LeadRoutingService
         _assignUnowned = config.GetValue("Routing:AssignToLeastLoadedWhenUnowned", true);
     }
 
-    public async Task<(AppUser? Owner, string Reason)> PickOwnerAsync(Guid? propertyId, Guid? projectId = null, CancellationToken ct = default)
+    /// <summary>
+    /// Who works this enquiry. <paramref name="excludeUserId"/> is the person being emptied: a handover must not hand
+    /// the enquiry back to the person it is being taken from, so every rule below skips them.
+    /// </summary>
+    public async Task<(AppUser? Owner, string Reason)> PickOwnerAsync(Guid? propertyId, Guid? projectId = null,
+        CancellationToken ct = default, Guid? excludeUserId = null)
     {
         // The project's owner comes first: the person who runs that development gets every enquiry on it,
         // whatever advisor happens to be listed on the individual unit.
@@ -43,11 +54,11 @@ public sealed class LeadRoutingService
                 .Where(p => p.Id == resolvedProject)
                 .Select(p => p.Owner)
                 .FirstOrDefaultAsync(ct);
-            if (projectOwner is { IsActive: true } owner)
+            if (projectOwner is { IsActive: true } owner && owner.Id != excludeUserId)
                 return (owner, "Owner of the project");
         }
 
-        if (property?.Agent is { IsActive: true } advisor)
+        if (property?.Agent is { IsActive: true } advisor && advisor.Id != excludeUserId)
             return (advisor, "Advisor on the property");
 
         // Nothing owns it. By default it still goes to the least loaded salesperson, which is the behaviour
@@ -64,8 +75,9 @@ public sealed class LeadRoutingService
             where role.Name == "Sales" || role.Name == "Manager"
             select userRole.UserId).ToListAsync(ct);
 
-        var candidates = sales.Where(u => salesIds.Contains(u.Id)).ToList();
-        if (candidates.Count == 0) candidates = sales;
+        var candidates = sales.Where(u => salesIds.Contains(u.Id) && u.Id != excludeUserId).ToList();
+        if (candidates.Count == 0) candidates = sales.Where(u => u.Id != excludeUserId).ToList();
+        if (candidates.Count == 0) return (null, "No team member available");
 
         var openCounts = await _db.Leads.AsNoTracking()
             .Where(l => l.OwnerId != null && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam)
@@ -82,9 +94,9 @@ public sealed class LeadRoutingService
         return (chosen, load == 0 ? "First in the rotation" : $"Least loaded ({load} open)");
     }
 
-    public async Task<AppUser?> AssignAsync(Lead lead, CancellationToken ct = default)
+    public async Task<AppUser?> AssignAsync(Lead lead, CancellationToken ct = default, Guid? excludeUserId = null)
     {
-        var (owner, reason) = await PickOwnerAsync(lead.PropertyId, lead.ProjectId, ct);
+        var (owner, reason) = await PickOwnerAsync(lead.PropertyId, lead.ProjectId, ct, excludeUserId);
         if (owner is null) return null;
 
         lead.OwnerId = owner.Id;
@@ -93,6 +105,37 @@ public sealed class LeadRoutingService
         lead.NextStep ??= "Call the customer and confirm what they are looking for.";
         lead.NextStepDueAt ??= DateTimeOffset.UtcNow.AddDays(1);
         return owner;
+    }
+
+    /// <summary>
+    /// Every open enquiry one person holds, moved off them by the same rules that route a new one, with the person
+    /// being emptied left out so nothing comes back to them. When nobody else can take an enquiry it goes to the
+    /// unassigned pool the admin already assigns from, which is the point of the whole thing: after this, no enquiry
+    /// sits on an account nobody can sign in as, and none of them is invisible to the board.
+    /// </summary>
+    public async Task<HandoverResult> HandoverAsync(Guid fromUserId, CancellationToken ct = default)
+    {
+        var leads = await _db.Leads
+            .Where(l => l.OwnerId == fromUserId && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam)
+            .OrderBy(l => l.CreatedAt)
+            .ToListAsync(ct);
+
+        var rows = new List<HandoverRow>(leads.Count);
+        foreach (var lead in leads)
+        {
+            var owner = await AssignAsync(lead, ct, fromUserId);
+            if (owner is null)
+            {
+                lead.OwnerId = null;
+                lead.AssignedAt = null;
+                lead.RoutingReason = "Unowned: waiting for the admin to assign";
+            }
+
+            rows.Add(new HandoverRow(lead.Id, lead.Name, lead.OwnerId, owner?.FullName, lead.RoutingReason ?? string.Empty));
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return new HandoverResult(rows.Count(r => r.OwnerId is not null), rows.Count(r => r.OwnerId is null), rows);
     }
 
     /// <summary>The conversation the assistant had, so the advisor opens with context rather than a name.</summary>
