@@ -7,29 +7,24 @@ using Microsoft.EntityFrameworkCore;
 namespace Enhance.Api.Features.Tenancy;
 
 /// <summary>
-/// The pass that puts the platform's own front page into a database that was built before the page existed.
+/// The pass that puts the platform's own front page into a database, so a workspace never comes up without the page
+/// the product's front door is built from.
 ///
-/// The seeder writes the page, but it returns early once the workspace has site settings, so every deployment that
-/// was seeded before this page was written would never have it: /api/content/pages/platform answered 404 there while
-/// it answered with the page on a fresh database. This runs on every start for the platform's own workspace only and
-/// creates the page when it is absent.
+/// It runs on every start, for the platform's own workspace only, and it does not sit behind a seed switch: the page is
+/// part of the product, not demonstration content, and a deployment that switches seeding off is exactly the one that
+/// would otherwise serve a front door with nothing behind it. A fresh database gets the page with every block the copy
+/// table names, the moment a start finds the workspace <c>Tenancy:DefaultSlug</c> points at.
 ///
-/// It never edits a page that is already there. Not one field, not one translation: a page that exists may have words
-/// the owner wrote, and a pass that "refreshes" copy is a pass that one day overwrites a sentence somebody chose. The
-/// words it writes when it does create the page come from <see cref="PlatformCopy"/>, the same table the seeder uses.
+/// It creates the page when it is absent and does nothing else. Not one field, not one translation, not one block of a
+/// page that already exists: a page that exists may have words the owner wrote and blocks the owner removed, and a pass
+/// that "refreshes" it is a pass that one day overwrites a sentence somebody chose or puts back a block they threw away.
+/// A block added to the product after a page exists is added from the console, where the owner can see it happen.
 ///
-/// The one thing it does to a page that exists is add a block that the page is missing, empty and switched off, in the
-/// reading order the copy table gives it. A database seeded before a block existed would otherwise never get it: the
-/// console edits the blocks that are there and never creates one, so the block could not appear at all. It adds only
-/// what is absent, shifts nothing else out of the order the owner set, and never touches a block that is already there.
-///
-/// The switch is <c>Seed:PlatformPage</c>, on unless it is set to <c>false</c>. It is idempotent: the second start
-/// finds the page and writes nothing.
+/// The words it writes when it does create the page come from <see cref="PlatformCopy"/>, the same table the seeder
+/// uses. It is idempotent: the second start finds the page and writes nothing.
 /// </summary>
 public static class PlatformPageEnsure
 {
-    public const string ConfigKey = "Seed:PlatformPage";
-
     /// <summary>True when this run created the page, false when it was already there or there is no workspace yet.</summary>
     public static async Task<bool> RunAsync(AppDbContext db, ITenantContext tenant, IConfiguration config, ILogger logger,
         CancellationToken ct = default)
@@ -66,9 +61,10 @@ public static class PlatformPageEnsure
             .FirstOrDefaultAsync(p => p.Slug == PlatformCopy.PageSlug, ct);
         if (existing is not null)
         {
-            var added = await TopUpAsync(db, existing, platform.Slug, logger, ct);
-            if (added == 0)
-                logger.LogInformation("The platform page is already in {Slug}: nothing written, and its words are left as they are.", platform.Slug);
+            // Left exactly as it is, blocks included: what is on the page is the owner's decision, made in the console.
+            logger.LogInformation(
+                "The platform page is already in {Slug}: nothing written, and its words and blocks are left as they are.",
+                platform.Slug);
             return false;
         }
 
@@ -87,52 +83,5 @@ public static class PlatformPageEnsure
         logger.LogWarning("Created the platform page in the workspace {Slug}: {Sections} sections and {Translations} translations from the copy table. The public site serves this page only where its host label or X-Tenant header resolves to that same slug, so Tenancy:DefaultSlug and the address have to agree.",
             platform.Slug, page.Sections.Count, translations.Count);
         return true;
-    }
-
-    /// <summary>
-    /// Adds the blocks a page is missing, empty and switched off, and nothing else. Returns how many it added.
-    /// A missing block is placed before the first block that reads after it in the copy table, so the page keeps the
-    /// order the owner set for the blocks that were already there.
-    /// </summary>
-    private static async Task<int> TopUpAsync(AppDbContext db, SitePage page, string slug, ILogger logger,
-        CancellationToken ct)
-    {
-        var canonical = PlatformCopy.BuildPage((_, _, _, _, _) => { }).Sections.OrderBy(s => s.SortOrder).ToList();
-        var order = canonical.Select(s => s.Key).ToList();
-        var present = page.Sections.Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var missing = canonical.Where(s => !present.Contains(s.Key)).ToList();
-        if (missing.Count == 0) return 0;
-
-        foreach (var section in missing)
-        {
-            var at = order.IndexOf(section.Key);
-            var before = page.Sections
-                .Where(s => order.IndexOf(s.Key) > at)
-                .OrderBy(s => s.SortOrder)
-                .FirstOrDefault();
-            var sortOrder = before?.SortOrder ?? (page.Sections.Count == 0 ? 0 : page.Sections.Max(s => s.SortOrder) + 1);
-            foreach (var later in page.Sections.Where(s => s.SortOrder >= sortOrder).ToList())
-                later.SortOrder += 1;
-
-            var row = new SiteSection
-            {
-                TenantId = page.TenantId,
-                PageId = page.Id,
-                Key = section.Key,
-                Kind = section.Kind,
-                SortOrder = sortOrder,
-                // Off, and empty: the console is where its words and its picture are put in, and a block that says
-                // nothing should not be on the page until somebody fills it and switches it on.
-                IsPublished = false
-            };
-            page.Sections.Add(row);
-            db.SiteSections.Add(row);
-        }
-
-        await db.SaveChangesAsync(ct);
-        logger.LogWarning(
-            "The platform page in {Slug} was missing {Count} block(s), so they were added empty and switched off: {Blocks}. Nothing that was already on the page was edited.",
-            slug, missing.Count, string.Join(", ", missing.Select(s => s.Key)));
-        return missing.Count;
     }
 }

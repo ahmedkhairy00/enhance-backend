@@ -13,9 +13,11 @@ namespace Enhance.Api.Features.Content;
 /// block with two writers ends up showing whichever one saved last. The slider screen saves through here like every
 /// other block, and the page's public read is what the front renders, so the console and the page cannot disagree.
 ///
-/// The set of blocks is the seeder's: this write edits the blocks that exist and never creates or removes one, so a
-/// saved page cannot lose a block the front expects or gain one nobody designed. Items inside a block are the
-/// operator's: they are added, removed and reordered here, and a removed item takes its translations with it.
+/// What is on the page is the operator's to decide, and it is decided here and nowhere else. An edit changes the
+/// blocks that are already there; adding a block and removing one are two explicit actions on this same request, so
+/// there is still one writer and one document. An edit never creates or drops a block on its own: a page cannot gain
+/// a block nobody asked for, and cannot lose one because a console sent a shorter list. Items inside a block work the
+/// same way: they are added, removed and reordered here, and a removed item takes its translations with it.
 /// </summary>
 public static class PlatformPageEndpoints
 {
@@ -46,6 +48,29 @@ public static class PlatformPageEndpoints
         ["gallery"] = SectionKind.Gallery,
         ["team"] = SectionKind.Team
     };
+
+    /// <summary>
+    /// The blocks a page cannot be without. The hero is the page's first screen and the words the page and its search
+    /// listing are named from, so it is edited or switched off but never removed; everything else is the operator's.
+    /// </summary>
+    private static bool IsLocked(SiteSection section) => section.Kind == SectionKind.Hero;
+
+    /// <summary>
+    /// The key a new block gets when the console does not name one: the kind, then the kind and a number. Keys are how
+    /// a block's translations are found, so they are unique on the page and they never change once a block exists.
+    /// </summary>
+    private static string UniqueKey(string kind, IEnumerable<string> taken)
+    {
+        var root = new string(kind.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        if (root.Length == 0) root = "block";
+        var used = taken.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!used.Contains(root)) return root;
+        for (var n = 2; ; n++)
+        {
+            var candidate = $"{root}-{n}";
+            if (!used.Contains(candidate)) return candidate;
+        }
+    }
 
     public static IEndpointRouteBuilder MapPlatformPageEndpoints(this IEndpointRouteBuilder app)
     {
@@ -86,9 +111,12 @@ public static class PlatformPageEndpoints
             return Results.Ok(new PlatformPageAdminDto(
                 PageSlug,
                 page.UpdatedAt,
-                sections.Select(s => AdminSection(s, rows, active, defaultLanguage)).ToList(),
+                sections.Select(s => AdminSection(s, rows, active, defaultLanguage,
+                    canRemove: sections.Count > 1 && !IsLocked(s))).ToList(),
                 active,
-                defaultLanguage));
+                defaultLanguage,
+                // What the console may add: every kind the page can render, in the order the picker shows them.
+                Kinds.Keys.ToList()));
         })
         .WithName("GetPlatformPageAdmin")
         .RequireAuthorization()
@@ -107,11 +135,15 @@ public static class PlatformPageEndpoints
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
 
             var incoming = request.Sections ?? Array.Empty<PlatformPageSectionInput>();
-            if (incoming.Count == 0)
+            var actions = (request.AddBlock is null ? 0 : 1) + (request.RemoveBlock is null ? 0 : 1);
+            if (actions > 1)
+                return ApiResults.BadRequest("Send one block action per request: addBlock or removeBlock, never both.");
+            if (actions == 0 && incoming.Count == 0)
                 return ApiResults.BadRequest("sections is required: send every block on the page, in the order it renders.");
 
             var sections = page.Sections.ToList();
             var byId = sections.ToDictionary(s => s.Id);
+            var byKey = sections.ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<Guid>();
 
             // Everything is checked before anything is written, so a bad field is refused as a whole request rather
@@ -160,6 +192,62 @@ public static class PlatformPageEndpoints
                 }
             }
 
+            // The two actions that change which blocks exist, checked here with everything else so a request is
+            // refused whole rather than half applied.
+            string? addKind = null;
+            SiteSection? removeRow = null;
+
+            if (request.AddBlock is not null)
+            {
+                var kindName = request.AddBlock.Kind?.Trim().ToLowerInvariant();
+                if (kindName is null || !Kinds.ContainsKey(kindName))
+                    return ApiResults.BadRequest(
+                        $"addBlock.kind is required and must be one of {string.Join(", ", Kinds.Keys)}.");
+                addKind = kindName;
+
+                if (!string.IsNullOrWhiteSpace(request.AddBlock.AfterKey)
+                    && !byKey.ContainsKey(request.AddBlock.AfterKey.Trim()))
+                    return ApiResults.BadRequest(
+                        $"addBlock.afterKey '{request.AddBlock.AfterKey}' is not a block on this page. Leave it out to put the new block first.");
+
+                if (!string.IsNullOrWhiteSpace(request.AddBlock.Key))
+                {
+                    var wanted = request.AddBlock.Key.Trim();
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(wanted, "^[a-z0-9][a-z0-9-]{0,39}$"))
+                        return ApiResults.BadRequest(
+                            "addBlock.key must be lower case letters, digits and dashes, up to 40 characters, starting with a letter or a digit.");
+                    if (byKey.ContainsKey(wanted))
+                        return ApiResults.BadRequest(
+                            $"addBlock.key '{wanted}' is already a block on this page. Leave it out and one is chosen from the kind.");
+                }
+            }
+
+            if (request.RemoveBlock is not null)
+            {
+                if (string.IsNullOrWhiteSpace(request.RemoveBlock.Key)
+                    || !byKey.TryGetValue(request.RemoveBlock.Key.Trim(), out var found))
+                    return ApiResults.BadRequest(
+                        $"removeBlock.key '{request.RemoveBlock.Key}' is not a block on this page.");
+
+                if (request.RemoveBlock.Confirm != true)
+                    return ApiResults.BadRequest(
+                        $"Removing '{found.Key}' deletes the block, its items and every translation of them, and nothing puts them back. Send removeBlock.confirm = true to do it.");
+
+                if (IsLocked(found))
+                    return ApiResults.BadRequest(
+                        "The hero block cannot be removed: it is the page's first screen, and the page and its search listing are named from its title. Edit it, or switch it off.");
+
+                if (page.Sections.Count <= 1)
+                    return ApiResults.BadRequest(
+                        "The last block cannot be removed: a page with no blocks has nothing to show. Add a block first.");
+
+                if (incoming.Any(section => section.Id == found.Id))
+                    return ApiResults.BadRequest(
+                        $"removeBlock.key '{found.Key}' is also in sections: one request cannot edit a block and remove it.");
+
+                removeRow = found;
+            }
+
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
             var order = 0;
@@ -176,11 +264,81 @@ public static class PlatformPageEndpoints
                 await WriteItemsAsync(db, row, section.Items ?? Array.Empty<PlatformPageItemInput>(), defaultLanguage, ct);
             }
 
+            SiteSection? added = null;
+            string? removedKey = null;
+
+            if (addKind is not null)
+            {
+                // Numbered from the page as it stands, so the new block can be placed between any two blocks whatever
+                // order they were left in.
+                var ordered = page.Sections.OrderBy(s => s.SortOrder).ThenBy(s => s.Key, StringComparer.Ordinal).ToList();
+                for (var i = 0; i < ordered.Count; i++) ordered[i].SortOrder = i;
+
+                var position = 0;
+                if (!string.IsNullOrWhiteSpace(request.AddBlock!.AfterKey))
+                    position = ordered.IndexOf(byKey[request.AddBlock.AfterKey!.Trim()]) + 1;
+
+                foreach (var later in ordered.Where(s => s.SortOrder >= position)) later.SortOrder += 1;
+
+                added = new SiteSection
+                {
+                    TenantId = page.TenantId,
+                    PageId = page.Id,
+                    Key = string.IsNullOrWhiteSpace(request.AddBlock.Key)
+                        ? UniqueKey(addKind, ordered.Select(s => s.Key))
+                        : request.AddBlock.Key.Trim().ToLowerInvariant(),
+                    Kind = Kinds[addKind],
+                    SortOrder = position,
+                    // Empty and switched off: the public page does not change until the operator writes this block and
+                    // shows it, which is the same promise every other block on the page keeps.
+                    Title = string.Empty,
+                    IsPublished = false
+                };
+                page.Sections.Add(added);
+                db.SiteSections.Add(added);
+            }
+
+            if (removeRow is not null)
+            {
+                removedKey = removeRow.Key;
+                foreach (var item in removeRow.Items.ToList())
+                {
+                    db.SectionItems.Remove(item);
+                    var itemKey = item.Id.ToString();
+                    var itemWords = await db.Translations
+                        .Where(t => t.Namespace == ItemNamespace && t.EntityKey == itemKey)
+                        .ToListAsync(ct);
+                    db.Translations.RemoveRange(itemWords);
+                }
+
+                var sectionKey = removeRow.Id.ToString();
+                var sectionWords = await db.Translations
+                    .Where(t => t.Namespace == SectionNamespace && t.EntityKey == sectionKey)
+                    .ToListAsync(ct);
+                db.Translations.RemoveRange(sectionWords);
+
+                page.Sections.Remove(removeRow);
+                db.SiteSections.Remove(removeRow);
+
+                var rest = page.Sections.OrderBy(s => s.SortOrder).ToList();
+                for (var i = 0; i < rest.Count; i++) rest[i].SortOrder = i;
+            }
+
             page.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
 
-            return Results.Ok(new { saved = true, sections = order, updatedAt = page.UpdatedAt });
+            return Results.Ok(new
+            {
+                saved = true,
+                sections = order,
+                total = page.Sections.Count,
+                updatedAt = page.UpdatedAt,
+                added = added is null
+                    ? null
+                    : new { id = added.Id, key = added.Key, kind = KindName(added.Kind), sortOrder = added.SortOrder },
+                removed = removedKey
+            });
         })
         .WithName("UpdatePlatformPage")
         .RequireAuthorization()
@@ -461,13 +619,15 @@ public static class PlatformPageEndpoints
         })
     };
 
-    private static object AdminSection(SiteSection s, List<Translation> rows, List<string> active, string defaultLanguage) => new
+    private static object AdminSection(SiteSection s, List<Translation> rows, List<string> active, string defaultLanguage,
+        bool canRemove) => new
     {
         id = s.Id,
         key = s.Key,
         kind = KindName(s.Kind),
         sortOrder = s.SortOrder,
         isVisible = s.IsPublished,
+        canRemove,
         media = Media(s.MediaType, s.ImageUrl, s.VideoUrl, s.PosterUrl),
         translations = Translations(rows, SectionNamespace, s.Id.ToString(), active, defaultLanguage,
             new Dictionary<string, string?>
@@ -564,9 +724,27 @@ public sealed record PlatformPageSectionInput(Guid? Id, string? Key = null, stri
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>>? Translations = null,
     IReadOnlyList<PlatformPageItemInput>? Items = null);
 
-/// <summary>The whole page as the console saves it: every block, in the order it renders.</summary>
-public sealed record PlatformPageRequest(IReadOnlyList<PlatformPageSectionInput>? Sections);
+/// <summary>
+/// A block the console asks the page to gain: of which kind, and where. <c>AfterKey</c> is the block it goes under, and
+/// leaving it out puts the new block first. <c>Key</c> is optional: leave it out and one is chosen from the kind.
+/// </summary>
+public sealed record PlatformPageAddBlock(string? Kind, string? AfterKey = null, string? Key = null);
+
+/// <summary>
+/// A block the console asks the page to lose. <c>Confirm</c> is the second click, and it is required: removing a block
+/// deletes it, its items and every translation of them, and nothing in the console can put them back.
+/// </summary>
+public sealed record PlatformPageRemoveBlock(string? Key, bool? Confirm = null);
+
+/// <summary>
+/// The whole page as the console saves it: every block, in the order it renders. <c>AddBlock</c> and <c>RemoveBlock</c>
+/// are the two actions that change which blocks exist, and one request carries at most one of them.
+/// </summary>
+public sealed record PlatformPageRequest(IReadOnlyList<PlatformPageSectionInput>? Sections,
+    PlatformPageAddBlock? AddBlock = null, PlatformPageRemoveBlock? RemoveBlock = null);
 
 /// <summary>The console's read: every block with every language, plus the languages this page runs.</summary>
 public sealed record PlatformPageAdminDto(string Slug, DateTimeOffset UpdatedAt, IReadOnlyList<object> Sections,
-    IReadOnlyList<string> Languages, string DefaultLanguage);
+    IReadOnlyList<string> Languages, string DefaultLanguage,
+    /// <summary>Every kind of block this page can render, which is what the console offers when adding one.</summary>
+    IReadOnlyList<string> Kinds);

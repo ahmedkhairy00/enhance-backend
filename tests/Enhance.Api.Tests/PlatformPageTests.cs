@@ -187,8 +187,12 @@ public sealed class PlatformPageTests
         Assert.False(sections.Single(s => s.GetProperty("key").GetString() == "evidence").GetProperty("isVisible").GetBoolean());
     }
 
+    /// <summary>
+    /// The pass creates the page and then keeps its hands off it. A block added to the product after a page exists is
+    /// not slipped onto that page by a start: the console is where a block appears, in front of the person deciding.
+    /// </summary>
     [Fact]
-    public async Task A_page_seeded_before_a_block_existed_gets_that_block_added_off_and_empty()
+    public async Task A_page_that_already_exists_is_left_exactly_as_it_is()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -196,29 +200,83 @@ public sealed class PlatformPageTests
         var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("platform-page-test");
 
-        // The page as an older database has it: no price block at all.
-        var page = await db.SitePages.Include(p => p.Sections).FirstAsync(p => p.Slug == "platform");
-        var price = page.Sections.SingleOrDefault(s => s.Key == "price");
-        if (price is not null)
-        {
-            db.SiteSections.Remove(price);
-            await db.SaveChangesAsync();
-        }
+        var before = await SnapshotAsync(db);
 
-        var before = page.Sections.Where(s => s.Key != "price").OrderBy(s => s.SortOrder)
-            .Select(s => (s.Key, s.Title, s.IsPublished)).ToList();
+        Assert.False(await PlatformPageEnsure.RunAsync(db, tenant, config, logger));
+        Assert.Equal(before, await SnapshotAsync(db));
+
+        // And a block that is missing stays missing: no start puts back a block somebody removed.
+        var page = await db.SitePages.Include(p => p.Sections).FirstAsync(p => p.Slug == "platform");
+        var price = page.Sections.Single(s => s.Key == "price");
+        db.SiteSections.Remove(price);
+        await db.SaveChangesAsync();
 
         Assert.False(await PlatformPageEnsure.RunAsync(db, tenant, config, logger));
 
         var after = await db.SitePages.AsNoTracking().Include(p => p.Sections)
             .FirstAsync(p => p.Slug == "platform");
-        var added = after.Sections.Single(s => s.Key == "price");
-        Assert.False(added.IsPublished);
-        Assert.Equal(string.Empty, added.Title);
+        Assert.DoesNotContain(after.Sections, s => s.Key == "price");
 
-        // Nothing that was already on the page was edited, and its order is the order it had.
-        Assert.Equal(before, after.Sections.Where(s => s.Key != "price").OrderBy(s => s.SortOrder)
-            .Select(s => (s.Key, s.Title, s.IsPublished)).ToList());
+        // Put the page back the way the rest of this class expects to find it.
+        db.SiteSections.Add(new Enhance.Api.Domain.SiteSection
+        {
+            TenantId = price.TenantId, PageId = price.PageId, Key = "price", Kind = price.Kind,
+            SortOrder = price.SortOrder, Title = string.Empty, IsPublished = false
+        });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// A fresh database gets the whole page without seeding being on at the host: the pass writes every block the copy
+    /// table names, so a deployment that switched seeding off still has a front door with something behind it.
+    /// </summary>
+    [Fact]
+    public async Task A_workspace_with_no_platform_page_gets_every_block_on_the_first_start()
+    {
+        using var api = new Api(_factory);
+        var slug = await SignupWorkspaceAsync(api);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("platform-page-test");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Tenancy:DefaultSlug"] = slug
+        }).Build();
+
+        Assert.True(await PlatformPageEnsure.RunAsync(db, tenant, config, logger));
+
+        var canonical = PlatformCopy.BuildPage((_, _, _, _, _) => { }).Sections.Select(s => s.Key).ToList();
+        var page = await db.SitePages.AsNoTracking().Include(p => p.Sections)
+            .FirstAsync(p => p.Slug == "platform" && p.TenantId == tenant.TenantId);
+        Assert.Equal(canonical, page.Sections.OrderBy(s => s.SortOrder).Select(s => s.Key).ToList());
+        Assert.Contains("price", page.Sections.Select(s => s.Key));
+
+        // The second start finds the page and writes nothing.
+        Assert.False(await PlatformPageEnsure.RunAsync(db, tenant, config, logger));
+    }
+
+    /// <summary>Everything about the page that a pass could change, so "left alone" is a comparison and not a claim.</summary>
+    private static async Task<List<string>> SnapshotAsync(AppDbContext db) =>
+        (await db.SitePages.AsNoTracking().Include(p => p.Sections).ThenInclude(s => s.Items)
+                .FirstAsync(p => p.Slug == "platform"))
+            .Sections.OrderBy(s => s.SortOrder)
+            .Select(s => $"{s.Key}|{s.Kind}|{s.SortOrder}|{s.IsPublished}|{s.Title}|{s.Body}|{s.Items.Count}")
+            .ToList();
+
+    /// <summary>A workspace of its own, so a page created by a pass cannot disturb the one the other tests read.</summary>
+    private async Task<string> SignupWorkspaceAsync(Api api)
+    {
+        var response = await api.PostAsync("/api/auth/signup", new
+        {
+            companyName = $"Page {Guid.NewGuid():N}",
+            fullName = "Page Owner",
+            email = $"page-{Guid.NewGuid():N}@example.local",
+            password = "Pass-1234"
+        });
+        Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
+        return (await response.BodyAsync()).GetProperty("tenantSlug").GetString()!;
     }
 
     [Fact]
@@ -263,6 +321,196 @@ public sealed class PlatformPageTests
             .Single(s => s.GetProperty("key").GetString() == "gate-gets");
         var item = block.GetProperty("items").EnumerateArray().Single();
         Assert.Equal("A different point", item.GetProperty("text").GetProperty("title").GetString());
+    }
+
+    // ---------------------------------------------------------------- adding and removing blocks
+
+    private async Task<JsonElement> AddAsync(Api api, object addBlock)
+    {
+        var response = await api.PutAsync("/api/platform/page", new { addBlock }, _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
+        return (await response.BodyAsync()).GetProperty("added");
+    }
+
+    private Task<HttpResponseMessage> RemoveAsync(Api api, string key, bool? confirm = true) =>
+        api.PutAsync("/api/platform/page", new { removeBlock = new { key, confirm } }, _factory.OperatorToken,
+            ApiFactory.AlphaSlug);
+
+    private async Task<JsonElement> ConsoleAsync(Api api) =>
+        await (await api.GetAsync("/api/platform/page", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
+
+    [Fact]
+    public async Task A_block_is_added_where_the_console_asks_and_starts_off_and_empty()
+    {
+        using var api = new Api(_factory);
+        var before = (await ConsoleAsync(api)).GetProperty("sections").EnumerateArray()
+            .Select(s => s.GetProperty("key").GetString()!).ToList();
+
+        var added = await AddAsync(api, new { kind = "richtext", afterKey = "who" });
+        try
+        {
+            Assert.Equal("richtext", added.GetProperty("kind").GetString());
+            Assert.Equal("richtext", added.GetProperty("key").GetString());
+            Assert.Equal(before.IndexOf("who") + 1, added.GetProperty("sortOrder").GetInt32());
+
+            var console = await ConsoleAsync(api);
+            var sections = console.GetProperty("sections").EnumerateArray().ToList();
+            var keys = sections.Select(s => s.GetProperty("key").GetString()!).ToList();
+            Assert.Equal(before.IndexOf("who") + 1, keys.IndexOf("richtext"));
+            // Every block that was there is still there, in the order it was in.
+            Assert.Equal(before, keys.Where(k => k != "richtext").ToList());
+
+            var block = sections.Single(s => s.GetProperty("key").GetString() == "richtext");
+            Assert.False(block.GetProperty("isVisible").GetBoolean());
+            Assert.Equal(string.Empty, block.GetProperty("translations").GetProperty("en").GetProperty("title").GetString());
+            Assert.Empty(block.GetProperty("items").EnumerateArray());
+
+            // Nothing appears on the public page until it is written and switched on.
+            var page = await PublicAsync(api);
+            Assert.DoesNotContain(page.GetProperty("sections").EnumerateArray(),
+                s => s.GetProperty("key").GetString() == "richtext");
+        }
+        finally
+        {
+            Assert.True((await RemoveAsync(api, "richtext")).IsSuccessStatusCode);
+        }
+
+        var after = (await ConsoleAsync(api)).GetProperty("sections").EnumerateArray()
+            .Select(s => s.GetProperty("key").GetString()!).ToList();
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task A_removed_block_takes_its_words_and_its_items_with_it()
+    {
+        using var api = new Api(_factory);
+        var added = await AddAsync(api, new { kind = "gallery", afterKey = "day" });
+        var key = added.GetProperty("key").GetString()!;
+        var id = added.GetProperty("id").GetGuid();
+
+        // Give it words in two languages and one item, the way the console would.
+        var sections = await SectionsAsync(api);
+        var block = Section(sections, key);
+        Fields(block, "en")["title"] = "A block to remove";
+        Fields(block, "ar")["title"] = "بلوك للحذف";
+        block["items"] = new List<Dictionary<string, object?>>
+        {
+            new()
+            {
+                ["url"] = "/properties",
+                ["media"] = new Dictionary<string, object?> { ["type"] = null, ["url"] = null, ["posterUrl"] = null },
+                ["translations"] = new Dictionary<string, object?>
+                {
+                    ["en"] = new Dictionary<string, object?> { ["title"] = "One item" }
+                }
+            }
+        };
+        Assert.True((await SaveAsync(api, sections)).IsSuccessStatusCode);
+
+        var removed = await RemoveAsync(api, key);
+        Assert.True(removed.IsSuccessStatusCode, await removed.TextAsync());
+        Assert.Equal(key, (await removed.BodyAsync()).GetProperty("removed").GetString());
+
+        var console = await ConsoleAsync(api);
+        var remaining = console.GetProperty("sections").EnumerateArray().ToList();
+        Assert.DoesNotContain(remaining, s => s.GetProperty("key").GetString() == key);
+        // The page is numbered from zero with no gap where the block was.
+        Assert.Equal(Enumerable.Range(0, remaining.Count), remaining.Select(s => s.GetProperty("sortOrder").GetInt32()));
+
+        // Nothing of it is left in the database: not the block, not its item, not their translations.
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False(await db.SiteSections.AnyAsync(s => s.Id == id));
+        Assert.Empty(await db.Translations.Where(t => t.EntityKey == id.ToString()).ToListAsync());
+    }
+
+    [Fact]
+    public async Task Removing_a_block_needs_the_second_click_and_the_hero_is_never_removable()
+    {
+        using var api = new Api(_factory);
+
+        // Without the confirm nothing happens at all.
+        var unconfirmed = await RemoveAsync(api, "who", confirm: null);
+        Assert.Equal(HttpStatusCode.BadRequest, unconfirmed.StatusCode);
+        Assert.Contains("confirm", (await unconfirmed.TextAsync()).ToLowerInvariant());
+        Assert.Contains("who", (await ConsoleAsync(api)).GetProperty("sections").EnumerateArray()
+            .Select(s => s.GetProperty("key").GetString()));
+
+        // The hero is the page's first screen and the words it is named from, so it is edited or switched off instead.
+        var hero = await RemoveAsync(api, "hero");
+        Assert.Equal(HttpStatusCode.BadRequest, hero.StatusCode);
+        Assert.Contains("hero", (await hero.TextAsync()).ToLowerInvariant());
+        Assert.Contains("hero", (await ConsoleAsync(api)).GetProperty("sections").EnumerateArray()
+            .Select(s => s.GetProperty("key").GetString()));
+
+        // And the console is told which blocks may go, so it can leave that button out rather than fail on it.
+        var sections = (await ConsoleAsync(api)).GetProperty("sections").EnumerateArray().ToList();
+        Assert.False(sections.Single(s => s.GetProperty("key").GetString() == "hero").GetProperty("canRemove").GetBoolean());
+        Assert.True(sections.Single(s => s.GetProperty("key").GetString() == "who").GetProperty("canRemove").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_console_is_told_which_kinds_it_may_add()
+    {
+        using var api = new Api(_factory);
+        var kinds = (await ConsoleAsync(api)).GetProperty("kinds").EnumerateArray().Select(k => k.GetString()).ToList();
+
+        // Every kind the page can render, with the ones the seeded page already uses among them.
+        Assert.Contains("hero", kinds);
+        Assert.Contains("richtext", kinds);
+        Assert.Contains("gallery", kinds);
+        Assert.Equal(12, kinds.Count);
+    }
+
+    [Fact]
+    public async Task A_block_action_is_checked_before_anything_is_written()
+    {
+        using var api = new Api(_factory);
+        var before = await PageShapeAsync(api);
+
+        // One action per request.
+        var both = await api.PutAsync("/api/platform/page", new
+        {
+            addBlock = new { kind = "richtext" },
+            removeBlock = new { key = "who", confirm = true }
+        }, _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
+        Assert.Contains("one block action", (await both.TextAsync()).ToLowerInvariant());
+
+        // A kind the page cannot render, a position that is not a block, a key already taken, a key that is not a key.
+        foreach (var addBlock in new object[]
+                 {
+                     new { kind = "carousel" },
+                     new { kind = "richtext", afterKey = "nowhere" },
+                     new { kind = "richtext", key = "hero" },
+                     new { kind = "richtext", key = "Not A Key" }
+                 })
+        {
+            var refused = await api.PutAsync("/api/platform/page", new { addBlock }, _factory.OperatorToken,
+                ApiFactory.AlphaSlug);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+
+        // A block cannot be edited and removed in the same request.
+        var sections = await SectionsAsync(api);
+        var clash = await api.PutAsync("/api/platform/page", new
+        {
+            sections,
+            removeBlock = new { key = "who", confirm = true }
+        }, _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.BadRequest, clash.StatusCode);
+        Assert.Contains("edit a block and remove it", await clash.TextAsync());
+
+        // None of it wrote anything.
+        Assert.Equal(before, await PageShapeAsync(api));
+    }
+
+    private static async Task<List<string>> PageShapeAsync(Api api)
+    {
+        var page = await (await api.GetAsync("/api/content/platform/page", null, ApiFactory.AlphaSlug)).BodyAsync();
+        return page.GetProperty("sections").EnumerateArray()
+            .Select(s => $"{s.GetProperty("key").GetString()}|{s.GetProperty("sortOrder").GetInt32()}")
+            .ToList();
     }
 
     [Theory]
