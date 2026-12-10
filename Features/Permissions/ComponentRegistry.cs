@@ -80,6 +80,13 @@ public static class ComponentRegistry
     /// </summary>
     public const string PlatformDelete = "platform.delete";
 
+    /// <summary>
+    /// The slides on the platform's own front page. The page is public, so this switch does not decide who reads it:
+    /// it decides who may change the pictures, the words and the one way in on each slide. On for the operator, off
+    /// for a workspace admin until it is granted, like the rest of the console.
+    /// </summary>
+    public const string PlatformHero = "platform.hero";
+
     /// <summary>The only role that holds the console components without a row saying so.</summary>
     public const string OperatorRole = "PlatformOwner";
 
@@ -127,7 +134,8 @@ public static class ComponentRegistry
         new(PlatformWorkspaces, "Workspace list", "Platform", PlatformModule, "Every workspace on the platform, what is inside each one, and the totals across all of them."),
         new(PlatformCreate, "Create a workspace", "Platform", PlatformModule, "Start a workspace on a free trial and hand it to its owner."),
         new(PlatformDeactivate, "Switch a workspace off", "Platform", PlatformModule, "Take a workspace offline, or bring it back, without deleting anything."),
-        new(PlatformDelete, "Delete a workspace", "Platform", PlatformModule, "Remove a workspace from the platform: its row and everything in it stay, its address stops working and its people cannot sign in. Reversible.")
+        new(PlatformDelete, "Delete a workspace", "Platform", PlatformModule, "Remove a workspace from the platform: its row and everything in it stay, its address stops working and its people cannot sign in. Reversible."),
+        new(PlatformHero, "The front page slider", "Platform", PlatformModule, "The slides on the platform's own front page: the picture, the headline, the line under it and the one way in, in every language the page runs.")
     };
 
     public static bool Exists(string key) => All.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));

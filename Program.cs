@@ -443,6 +443,7 @@ api.MapContentEndpoints();
 api.MapAdminContentEndpoints();
 api.MapAdminEndpoints();
 api.MapHeroEndpoints();
+api.MapPlatformHeroEndpoints();
 api.MapCampaignEndpoints();
 api.MapUnsubscribeEndpoints();
 api.MapEmailEventEndpoints();
