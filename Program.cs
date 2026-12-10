@@ -137,6 +137,9 @@ builder.Services.AddAuthorization(options =>
     // The operator's own account. Everything a workspace admin can do, plus the view across workspaces.
     options.AddPolicy("PlatformOwner", p => p.RequireRole("PlatformOwner"));
     options.AddPolicy("Manager", p => p.RequireRole("Admin", "Manager"));
+    // The deal side: a contract carries both parties' names, identifiers and addresses, and the money, so it is read
+    // by the people who work it. An Editor writes the site and has no business in a signed sale.
+    options.AddPolicy("Advisor", p => p.RequireRole("Admin", "Manager", "Sales"));
 });
 
 builder.Services.AddScoped<TokenService>();

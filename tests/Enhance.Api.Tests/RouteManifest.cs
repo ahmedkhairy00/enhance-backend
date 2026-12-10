@@ -12,6 +12,9 @@ public enum Auth
     /// <summary>The Staff policy: Admin, Manager, Sales and Editor inside their own workspace.</summary>
     Staff,
 
+    /// <summary>The Advisor policy: Admin, Manager and Sales, the people who work a deal.</summary>
+    Advisor,
+
     /// <summary>The Manager policy.</summary>
     Manager,
 
@@ -46,21 +49,21 @@ public static class RouteManifest
         new("PUT", "/api/admin/campaigns/{id:guid}", Auth.Manager, "/api/admin/campaigns/11111111-2222-3333-4444-555555555555"),
         new("POST", "/api/admin/campaigns/{id:guid}/test", Auth.Manager, "/api/admin/campaigns/11111111-2222-3333-4444-555555555555/test"),
         new("GET", "/api/admin/deleted", Auth.Admin, "/api/admin/deleted"),
-        new("GET", "/api/admin/contracts/", Auth.Staff, "/api/admin/contracts"),
-        new("POST", "/api/admin/contracts/", Auth.Staff, "/api/admin/contracts"),
-        new("GET", "/api/admin/contracts/placeholders", Auth.Staff, "/api/admin/contracts/placeholders"),
-        new("GET", "/api/admin/contracts/template", Auth.Staff, "/api/admin/contracts/template"),
-        new("PUT", "/api/admin/contracts/template", Auth.Staff, "/api/admin/contracts/template"),
-        new("GET", "/api/admin/contracts/{id:guid}", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
-        new("PUT", "/api/admin/contracts/{id:guid}", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
-        new("DELETE", "/api/admin/contracts/{id:guid}", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
-        new("PATCH", "/api/admin/contracts/{id:guid}/status", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/status"),
-        new("PUT", "/api/admin/contracts/{id:guid}/owner", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/owner"),
-        new("GET", "/api/admin/contracts/{id:guid}/documents", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/documents"),
-        new("POST", "/api/admin/contracts/{id:guid}/documents", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/documents"),
-        new("GET", "/api/admin/contracts/{id:guid}/pdf", Auth.Staff, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/pdf"),
-        new("GET", "/api/admin/contracts/documents/{documentId:guid}", Auth.Staff, "/api/admin/contracts/documents/11111111-2222-3333-4444-555555555555"),
-        new("GET", "/api/admin/contracts/documents/{documentId:guid}/pdf", Auth.Staff, "/api/admin/contracts/documents/11111111-2222-3333-4444-555555555555/pdf"),
+        new("GET", "/api/admin/contracts/", Auth.Advisor, "/api/admin/contracts"),
+        new("POST", "/api/admin/contracts/", Auth.Advisor, "/api/admin/contracts"),
+        new("GET", "/api/admin/contracts/placeholders", Auth.Advisor, "/api/admin/contracts/placeholders"),
+        new("GET", "/api/admin/contracts/template", Auth.Advisor, "/api/admin/contracts/template"),
+        new("PUT", "/api/admin/contracts/template", Auth.Manager, "/api/admin/contracts/template"),
+        new("GET", "/api/admin/contracts/{id:guid}", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
+        new("PUT", "/api/admin/contracts/{id:guid}", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
+        new("DELETE", "/api/admin/contracts/{id:guid}", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555"),
+        new("PATCH", "/api/admin/contracts/{id:guid}/status", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/status"),
+        new("PUT", "/api/admin/contracts/{id:guid}/owner", Auth.Admin, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/owner"),
+        new("GET", "/api/admin/contracts/{id:guid}/documents", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/documents"),
+        new("POST", "/api/admin/contracts/{id:guid}/documents", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/documents"),
+        new("GET", "/api/admin/contracts/{id:guid}/pdf", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/pdf"),
+        new("GET", "/api/admin/contracts/documents/{documentId:guid}", Auth.Advisor, "/api/admin/contracts/documents/11111111-2222-3333-4444-555555555555"),
+        new("GET", "/api/admin/contracts/documents/{documentId:guid}/pdf", Auth.Advisor, "/api/admin/contracts/documents/11111111-2222-3333-4444-555555555555/pdf"),
 
         new("POST", "/api/admin/deleted/{kind}/{id:guid}/restore", Auth.Admin, "/api/admin/deleted/project/11111111-2222-3333-4444-555555555555/restore"),
         new("GET", "/api/admin/overview", Auth.Admin, "/api/admin/overview"),
