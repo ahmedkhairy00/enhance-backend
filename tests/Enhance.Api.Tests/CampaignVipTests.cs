@@ -139,15 +139,20 @@ public sealed class CampaignCopyToSenderTests
 
         var before = (await (await api.GetAsync($"/api/admin/audiences", token)).BodyAsync());
         var leadsBefore = before.GetProperty("leads").GetInt32();
-        var copiesBefore = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail).Length;
 
+        // The outbox is the factory's and every test shares it, so counting the files in it made this test fail the
+        // day another test sent a copy to the same address. What this test is about is the copy landing and the
+        // audience not growing, so it asks for the files written during this send and no more.
+        var startedAt = DateTime.UtcNow.AddSeconds(-1);
         var sent = await api.PostAsync($"/api/admin/campaigns/{id}/send", new { copyToMe = true }, token);
         Assert.True(sent.IsSuccessStatusCode, await sent.TextAsync());
         var body = await sent.BodyAsync();
         Assert.Equal(ApiFactory.AdminEmail, body.GetProperty("copyTo").GetString());
 
-        var copies = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail);
-        Assert.Equal(copiesBefore + 1, copies.Length);
+        var copies = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail)
+            .Where(file => File.GetLastWriteTimeUtc(file) >= startedAt)
+            .ToList();
+        Assert.NotEmpty(copies);
         var copy = File.ReadAllText(copies.OrderByDescending(File.GetLastWriteTimeUtc).First());
         Assert.Contains("A copy of this one", copy);
 

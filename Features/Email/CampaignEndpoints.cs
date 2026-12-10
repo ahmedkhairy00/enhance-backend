@@ -266,6 +266,20 @@ public static class CampaignEndpoints
                 return ApiResults.Conflict("This campaign has already been sent.");
 
             campaign.Status = CampaignStatus.Queued;
+            // The team the send belongs to, recorded now because the send itself runs with no caller to ask. An admin
+            // composed it for the workspace, so the campaign carries no team and reaches everyone, as it always did.
+            if (access.SeesAll)
+            {
+                campaign.TeamId = null;
+            }
+            else
+            {
+                // The team they run, and their own team for anyone who does not run one.
+                campaign.TeamId = await db.Teams.AsNoTracking()
+                    .Where(team => team.IsActive && team.ManagerUserId == access.ViewerId)
+                    .Select(team => (Guid?)team.Id).FirstOrDefaultAsync(ct)
+                    ?? await TeamScope.TeamOfUserAsync(db, access.ViewerId, ct);
+            }
             await db.SaveChangesAsync(ct);
             await queue.EnqueueAsync(campaign.Id, ct);
 

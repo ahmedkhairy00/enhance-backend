@@ -239,6 +239,14 @@ public sealed class TeamScopeTests
         return lead.Id;
     }
 
+    private async Task<string> LeadEmailAsync(Fixture workspace, Guid leadId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return await db.Leads.IgnoreQueryFilters().AsNoTracking().Where(row => row.Id == leadId)
+            .Select(row => row.Email).FirstAsync();
+    }
+
     private static string Kpi(JsonElement report, string key) =>
         report.GetProperty("kpis").EnumerateArray()
             .First(kpi => kpi.GetProperty("key").GetString() == key).GetProperty("value").GetString()!;
@@ -816,5 +824,51 @@ public sealed class TeamScopeTests
         Assert.Equal(HttpStatusCode.NotFound,
             (await api.GetAsync($"/api/admin/campaigns/{Guid.NewGuid()}", workspace.ManagerAToken, workspace.Slug))
                 .StatusCode);
+    }
+    [Fact]
+    public async Task A_manager_s_campaign_reaches_their_team_and_nobody_from_another_team()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Send A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Send B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        var leadA = await SeedLeadAsync(workspace, workspace.BrokerA, null, "Send customer A");
+        var leadB = await SeedLeadAsync(workspace, workspace.BrokerB, null, "Send customer B");
+        var emailA = await LeadEmailAsync(workspace, leadA);
+        var emailB = await LeadEmailAsync(workspace, leadB);
+
+        var subject = $"Team send {Guid.NewGuid().ToString("N")[..8]}";
+        var created = await api.PostAsync("/api/admin/campaigns", new
+        {
+            name = "Team send", subject, audience = "everyone",
+            blocks = new object[] { new { type = "hero", title = "Hello", text = "The body of the note" } }
+        }, workspace.ManagerAToken, workspace.Slug);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        var sent = await api.PostAsync($"/api/admin/campaigns/{id}/send", new { copyToMe = false },
+            workspace.ManagerAToken, workspace.Slug);
+        Assert.True(sent.IsSuccessStatusCode, await sent.TextAsync());
+
+        // The send list itself, written by the worker: wait for it, then read who is on it.
+        var recipients = new List<string>();
+        for (var attempt = 0; attempt < 60 && recipients.Count == 0; attempt++)
+        {
+            var detail = await (await api.GetAsync($"/api/admin/campaigns/{id}", workspace.ManagerAToken, workspace.Slug))
+                .BodyAsync();
+            if (detail.TryGetProperty("recipients", out var rows) && rows.ValueKind == JsonValueKind.Array &&
+                rows.GetArrayLength() > 0)
+                recipients = rows.EnumerateArray().Select(row => row.GetProperty("email").GetString()!).ToList();
+            else
+                await Task.Delay(250);
+        }
+
+        Assert.NotEmpty(recipients);
+        Assert.Contains(emailA, recipients);
+        Assert.DoesNotContain(emailB, recipients);
     }
 }
