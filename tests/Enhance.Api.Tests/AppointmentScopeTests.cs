@@ -238,4 +238,25 @@ public sealed class AppointmentScopeTests
         permissions.GetProperty("components").EnumerateArray()
             .First(component => component.GetProperty("key").GetString() == key)
             .GetProperty("visible").GetBoolean();
+    [Fact]
+    public async Task A_settled_appointment_cannot_be_handed_to_somebody()
+    {
+        using var api = new Api(_factory);
+        var manager = await MeAsync(api, _factory.ManagerToken);
+        var appointment = await SeedAppointmentAsync(null);
+
+        // Settled by the admin: cancelled before anybody picked it up.
+        var settled = await api.PatchAsync($"/api/admin/viewings/{appointment}/status", new { status = "cancelled" },
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, settled.StatusCode);
+
+        // Handing it on, and claiming it for themselves, are both refused: the work is not there to be done.
+        var assign = await api.PutAsync($"/api/admin/viewings/{appointment}/owner", new { ownerId = manager },
+            _factory.ManagerToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.Conflict, assign.StatusCode);
+
+        var claim = await api.PutAsync($"/api/admin/viewings/{appointment}/owner", new { ownerId = manager },
+            _factory.ManagerToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.Conflict, claim.StatusCode);
+    }
 }

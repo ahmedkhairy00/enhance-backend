@@ -260,6 +260,11 @@ public static class ViewingEndpoints
                 ? access.CoversOwner(ownedBy)
                 : access.CoversUnassigned(viewing.Property?.AgentId) || claiming;
             if (!inScope) return ApiResults.Forbidden("That appointment belongs to another advisor.");
+            // A settled appointment is history: the rule the move route keeps, so a cancelled viewing cannot be handed
+            // to somebody as if the work were still to be done. Claiming one is refused with the same answer.
+            if (viewing.Status is not (ViewingStatus.Requested or ViewingStatus.Confirmed))
+                return ApiResults.Conflict(
+                    $"A viewing that is {viewing.Status.ToString().ToLowerInvariant()} cannot be reassigned.");
             if (!access.SeesMoreThanSelf && !claiming)
                 return ApiResults.Forbidden(
                     "Only someone holding the team calendar can move an appointment that belongs to somebody.");
