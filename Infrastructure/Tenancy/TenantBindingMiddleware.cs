@@ -61,6 +61,15 @@ public sealed class TenantBindingMiddleware
 
         var workspace = await db.Tenants.AsNoTracking()
             .FirstOrDefaultAsync(t => t.Id == workspaceId, context.RequestAborted);
+        // A token signed before the workspace was removed still carries its id, so removal is checked here on every
+        // signed in request: a deleted workspace is refused at the same door as a switched off one. It is checked
+        // first because a removed workspace is also switched off, and "deleted" is the true reason.
+        if (workspace?.DeletedAt is not null)
+        {
+            await RejectAsync(context, log, "this workspace has been deleted");
+            return;
+        }
+
         if (workspace is null || !workspace.IsActive)
         {
             await RejectAsync(context, log, "this workspace is switched off");

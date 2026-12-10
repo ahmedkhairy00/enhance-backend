@@ -23,7 +23,7 @@ public sealed class TenantStore
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         return await db.Tenants.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.IsActive && (t.Slug == value || t.PrimaryDomain == value), ct);
+            .FirstOrDefaultAsync(t => t.IsActive && t.DeletedAt == null && (t.Slug == value || t.PrimaryDomain == value), ct);
     }
 
     public async Task<Tenant?> GetDefaultAsync(CancellationToken ct = default)
@@ -31,7 +31,7 @@ public sealed class TenantStore
         var slug = Settings.Read(_config, "Tenancy:DefaultSlug") ?? "enhance";
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        return await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.IsActive && t.Slug == slug, ct)
-               ?? await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.IsActive, ct);
+        return await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.IsActive && t.DeletedAt == null && t.Slug == slug, ct)
+               ?? await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.IsActive && t.DeletedAt == null, ct);
     }
 }

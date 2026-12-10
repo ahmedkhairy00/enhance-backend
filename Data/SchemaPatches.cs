@@ -40,7 +40,11 @@ public static class SchemaPatches
         // every campaign written before the composer existed, and those keep sending their raw HTML body.
         ("EmailCampaigns", "Preheader", "TEXT", "nvarchar(200)"),
         ("EmailCampaigns", "BlocksJson", "TEXT", "nvarchar(max)"),
-        ("EmailCampaigns", "AudienceRole", "TEXT", "nvarchar(40)")
+        ("EmailCampaigns", "AudienceRole", "TEXT", "nvarchar(40)"),
+        // Removing a workspace is a mark on the row, not a delete of it: the slug stops resolving and the console
+        // lists it as deleted, and nothing inside it is touched.
+        ("Tenants", "DeletedAt", "TEXT", "datetimeoffset"),
+        ("Tenants", "DeletedByUserId", "TEXT", "uniqueidentifier")
     };
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.

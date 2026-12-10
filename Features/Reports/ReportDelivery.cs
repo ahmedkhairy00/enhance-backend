@@ -79,7 +79,7 @@ public sealed class ReportDeliveryJob
         {
             // No tenant set: the workspace list itself lives on the platform connection.
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            tenants = await db.Tenants.AsNoTracking().Where(t => t.IsActive).ToListAsync(ct);
+            tenants = await db.Tenants.AsNoTracking().Where(t => t.IsActive && t.DeletedAt == null).ToListAsync(ct);
         }
 
         foreach (var tenant in tenants)

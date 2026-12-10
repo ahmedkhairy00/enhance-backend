@@ -59,6 +59,9 @@ public static class AuthEndpoints
                 if (account is null) return ApiResults.Unauthorized();
 
                 var workspace = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == account.TenantId, ct);
+                // Removal is checked first so a person is told what actually happened to their workspace, not that it
+                // is switched off: a removed workspace is both, and "deleted" is the true one.
+                if (workspace?.DeletedAt is not null) return ApiResults.Forbidden("This workspace has been deleted.");
                 if (workspace is null || !workspace.IsActive) return ApiResults.Forbidden("This workspace is switched off.");
 
                 tenant.Set(workspace);

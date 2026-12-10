@@ -17,12 +17,12 @@ namespace Enhance.Api.Features.Platform;
 public sealed record PlatformWorkspaceDto(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     string Plan, string PlanCode, bool IsTrial, DateTimeOffset? TrialEndsAt,
     int Users, int Properties, int Projects, int Leads, int Campaigns,
-    Guid? AdminId = null, string? AdminName = null);
+    Guid? AdminId = null, string? AdminName = null, DateTimeOffset? DeletedAt = null, Guid? DeletedByUserId = null);
 
 public sealed record PlatformWorkspacePageDto(IReadOnlyList<PlatformWorkspaceDto> Items, int Page, int PageSize,
     int Total, int TotalPages);
 
-public sealed record PlatformWorkspaceTotalsDto(int Total, int Active, int Inactive, int CreatedLast30Days);
+public sealed record PlatformWorkspaceTotalsDto(int Total, int Active, int Inactive, int CreatedLast30Days, int Deleted = 0);
 
 public sealed record PlatformSummaryDto(PlatformWorkspaceTotalsDto Workspaces, int Users, int Properties, int Projects,
     int Leads, int Campaigns, long StorageBytes);
@@ -40,8 +40,8 @@ public sealed record SetWorkspaceActiveRequest(bool IsActive);
 public sealed record SetWorkspaceAdminRequest(Guid UserId, string? PreviousRole);
 
 /// <summary>
-/// The operator's console: every workspace on the platform, what is inside each one, and the two actions that
-/// belong to the platform rather than to a workspace (create one, switch one off).
+/// The operator's console: every workspace on the platform, what is inside each one, and the actions that belong to
+/// the platform rather than to a workspace (create one, switch one off, remove one, put a removed one back).
 ///
 /// This is the only place in the application that reads across workspaces, and it does it in one narrow way:
 /// <c>IgnoreQueryFilters</c> is used on aggregate COUNT subqueries and nowhere else, so what leaves this surface
@@ -65,12 +65,15 @@ public static class PlatformEndpoints
 
         platform.MapGet("/summary", async (AppDbContext db, CancellationToken ct) =>
         {
-            var total = await db.Tenants.CountAsync(ct);
-            var active = await db.Tenants.CountAsync(t => t.IsActive, ct);
+            var live = db.Tenants.Where(t => t.DeletedAt == null);
+            var total = await live.CountAsync(ct);
+            var active = await live.CountAsync(t => t.IsActive, ct);
             var since = DateTimeOffset.UtcNow.AddDays(-30);
 
             return Results.Ok(new PlatformSummaryDto(
-                new PlatformWorkspaceTotalsDto(total, active, total - active, await db.Tenants.CountAsync(t => t.CreatedAt >= since, ct)),
+                new PlatformWorkspaceTotalsDto(total, active, total - active,
+                    await live.CountAsync(t => t.CreatedAt >= since, ct),
+                    await db.Tenants.CountAsync(t => t.DeletedAt != null, ct)),
                 await db.Users.IgnoreQueryFilters().CountAsync(u => u.DeletedAt == null, ct),
                 await db.Properties.IgnoreQueryFilters().CountAsync(p => p.DeletedAt == null, ct),
                 await db.Projects.IgnoreQueryFilters().CountAsync(p => p.DeletedAt == null, ct),
@@ -92,8 +95,17 @@ public static class PlatformEndpoints
                 var term = search.Trim();
                 tenants = tenants.Where(t => t.Name.Contains(term) || t.Slug.Contains(term));
             }
-            if (string.Equals(status, "active", StringComparison.OrdinalIgnoreCase)) tenants = tenants.Where(t => t.IsActive);
-            if (string.Equals(status, "inactive", StringComparison.OrdinalIgnoreCase)) tenants = tenants.Where(t => !t.IsActive);
+            // A removed workspace is out of the ordinary list, including out of the totals, so the console's numbers
+            // describe the platform that is actually running. status=deleted is the one way to see the removed ones,
+            // and status=all shows both.
+            if (string.Equals(status, "deleted", StringComparison.OrdinalIgnoreCase)) tenants = tenants.Where(t => t.DeletedAt != null);
+            else if (string.Equals(status, "all", StringComparison.OrdinalIgnoreCase)) { }
+            else
+            {
+                tenants = tenants.Where(t => t.DeletedAt == null);
+                if (string.Equals(status, "active", StringComparison.OrdinalIgnoreCase)) tenants = tenants.Where(t => t.IsActive);
+                if (string.Equals(status, "inactive", StringComparison.OrdinalIgnoreCase)) tenants = tenants.Where(t => !t.IsActive);
+            }
 
             var total = await tenants.CountAsync(ct);
             var items = await Project(db, tenants.OrderBy(t => t.CreatedAt).ThenBy(t => t.Slug))
@@ -152,6 +164,54 @@ public static class PlatformEndpoints
         })
         .WithName("PlatformSetWorkspaceActive")
         .AddEndpointFilter(Requires(ComponentRegistry.PlatformDeactivate));
+
+        // Removing a workspace is a mark on its row, not a delete of its data. Everything the workspace owns stays
+        // exactly where it is, which is what makes the removal honest: nothing is half destroyed, and the restore
+        // route below puts the row back. What the mark does is take the workspace out of service completely - the
+        // slug stops resolving for anonymous visitors (see TenantStore), a token signed for it is refused (see
+        // TenantBindingMiddleware), sign-in is refused (see the login handler) and it leaves the console's ordinary
+        // list. The workspace's own session is refused here first, the same way switching it off is.
+        platform.MapDelete("/workspaces/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
+        {
+            var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (tenant is null) return ApiResults.NotFound("Workspace not found.");
+
+            if (id == db.CurrentTenantId)
+                return ApiResults.BadRequest("That is the workspace this session belongs to; sign in from another one to delete it.");
+
+            // Removing it twice is the same workspace in the same state, so the second call is not an error.
+            if (tenant.DeletedAt is not null) return Results.NoContent();
+
+            tenant.DeletedAt = DateTimeOffset.UtcNow;
+            tenant.DeletedByUserId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var by) ? by : null;
+            // Switched off as well, so nothing that reads IsActive alone can serve it.
+            tenant.IsActive = false;
+
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("PlatformDeleteWorkspace")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+
+        // Undoing the removal. The row comes back and stays switched off on purpose: bringing a workspace back into
+        // service is the separate decision the active switch already carries, so restoring never quietly reopens a
+        // public site. The slug is reserved the whole time, so no other workspace can be given it while it is away.
+        platform.MapPost("/workspaces/{id:guid}/restore", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (tenant is null) return ApiResults.NotFound("Workspace not found.");
+            if (tenant.DeletedAt is null) return Results.NoContent();
+
+            tenant.DeletedAt = null;
+            tenant.DeletedByUserId = null;
+            tenant.IsActive = false;
+
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("PlatformRestoreWorkspace")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
 
         // The Admin of a workspace is changed here and nowhere else. A tenant Admin cannot hand the role on, demote
         // themselves, or be demoted from inside the workspace; only the platform role moves it, and the move is one
@@ -250,7 +310,9 @@ public static class PlatformEndpoints
              join u in db.Users.IgnoreQueryFilters() on ur.UserId equals u.Id
              join r in db.Roles on ur.RoleId equals r.Id
              where u.TenantId == t.Id && r.Name == Features.Tenancy.WorkspaceOwner.Role && u.DeletedAt == null
-             select u.FullName).FirstOrDefault()));
+             select u.FullName).FirstOrDefault(),
+            t.DeletedAt,
+            t.DeletedByUserId));
 
     /// <summary>
     /// The console route guard: the caller's own rows decide, through the same resolver the permissions screen
