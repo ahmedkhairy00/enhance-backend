@@ -109,6 +109,7 @@ public sealed class PlatformPageTests
         {
             new()
             {
+                ["url"] = "/signup",
                 ["media"] = new Dictionary<string, object?> { ["type"] = "image", ["url"] = "/assets/images/hero-1.jpg", ["posterUrl"] = null },
                 ["translations"] = new Dictionary<string, object?>
                 {
@@ -139,6 +140,8 @@ public sealed class PlatformPageTests
         Assert.Equal("image", slide.GetProperty("media").GetProperty("type").GetString());
         Assert.Equal("/assets/images/hero-1.jpg", slide.GetProperty("media").GetProperty("url").GetString());
         Assert.Equal("One desk", slide.GetProperty("text").GetProperty("title").GetString());
+        // The slide's one way in travels with the item, not with a language.
+        Assert.Equal("/signup", slide.GetProperty("url").GetString());
 
         // The same page in Arabic: the translated words, and the slide's Arabic headline.
         var arabic = await PublicAsync(api, "ar");
@@ -276,6 +279,20 @@ public sealed class PlatformPageTests
         Fields(Section(sections, "hero"), "en")["title"] = "Written before the refusal";
         Fields(Section(sections, "hero"), "en")["nonsense"] = "x";
         await Refused(sections, "is not a field this block carries");
+
+        // An item link that is not a path, an anchor or an http(s) address.
+        sections = await SectionsAsync(api);
+        Fields(Section(sections, "hero"), "en")["title"] = "Written before the refusal";
+        Section(sections, "hero")["items"] = new List<Dictionary<string, object?>>
+        {
+            new()
+            {
+                ["url"] = "javascript:alert(1)",
+                ["media"] = new Dictionary<string, object?> { ["type"] = null, ["url"] = null, ["posterUrl"] = null },
+                ["translations"] = new Dictionary<string, object?> { ["en"] = new Dictionary<string, object?> { ["title"] = "x" } }
+            }
+        };
+        await Refused(sections, "must be a path, an anchor or an http(s) link");
 
         // A media type the page cannot render, and a video with no url.
         sections = await SectionsAsync(api);
