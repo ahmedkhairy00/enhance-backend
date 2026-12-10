@@ -54,7 +54,16 @@ public static class SchemaPatches
         ("Tenants", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         // The team a person works in. Null on every account that existed before teams, which is a real answer: no
         // team means their own book and nothing else, and a workspace with no teams keeps behaving exactly as before.
-        ("AspNetUsers", "TeamId", "TEXT", "uniqueidentifier")
+        ("AspNetUsers", "TeamId", "TEXT", "uniqueidentifier"),
+        // The platform page's blocks and their items carry a picture or a video, and a video carries the frame it
+        // shows before it plays. The url itself stays in ImageUrl for a picture and VideoUrl for a video, so every
+        // reader that already reads ImageUrl keeps working; null means the block or item has no media.
+        ("SiteSections", "MediaType", "TEXT", "nvarchar(20)"),
+        ("SiteSections", "VideoUrl", "TEXT", "nvarchar(600)"),
+        ("SiteSections", "PosterUrl", "TEXT", "nvarchar(600)"),
+        ("SectionItems", "MediaType", "TEXT", "nvarchar(20)"),
+        ("SectionItems", "VideoUrl", "TEXT", "nvarchar(600)"),
+        ("SectionItems", "PosterUrl", "TEXT", "nvarchar(600)")
     };
 
     // The developer records a project attaches to. A table of its own because two projects under one company have to

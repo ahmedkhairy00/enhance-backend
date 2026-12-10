@@ -26,6 +26,11 @@ public class SiteSection : ITenantEntity
     public string? Subtitle { get; set; }
     public string? Body { get; set; }
     public string? ImageUrl { get; set; }
+    /// <summary>"image", "video" or null: which of the two urls this block's media is, so the page never guesses.</summary>
+    public string? MediaType { get; set; }
+    public string? VideoUrl { get; set; }
+    /// <summary>The frame a video shows before it plays.</summary>
+    public string? PosterUrl { get; set; }
     public string? ActionLabel { get; set; }
     public string? ActionUrl { get; set; }
     public string? DataJson { get; set; }
@@ -47,6 +52,10 @@ public class SectionItem : ITenantEntity
     public string? Value { get; set; }
     public string? Icon { get; set; }
     public string? ImageUrl { get; set; }
+    /// <summary>"image", "video" or null, the same shape a section's media has.</summary>
+    public string? MediaType { get; set; }
+    public string? VideoUrl { get; set; }
+    public string? PosterUrl { get; set; }
     public string? Url { get; set; }
     public int SortOrder { get; set; }
 }

@@ -445,6 +445,7 @@ api.MapAdminContentEndpoints();
 api.MapAdminEndpoints();
 api.MapHeroEndpoints();
 api.MapPlatformHeroEndpoints();
+api.MapPlatformPageEndpoints();
 api.MapTeamEndpoints();
 api.MapCampaignEndpoints();
 api.MapUnsubscribeEndpoints();
