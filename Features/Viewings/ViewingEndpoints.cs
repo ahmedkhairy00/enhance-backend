@@ -28,8 +28,8 @@ public static class ViewingEndpoints
     {
         var viewings = app.MapGroup("/viewings").WithTags("Viewings");
 
-        viewings.MapGet("/availability", async (Guid propertyId, int? days, AppDbContext db, ViewingSchedule schedule,
-            CancellationToken ct) =>
+        viewings.MapGet("/availability", async (Guid propertyId, Guid? brokerId, int? days, AppDbContext db,
+            ViewingSchedule schedule, CancellationToken ct) =>
         {
             var property = await db.Properties.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == propertyId && p.IsPublished, ct);
@@ -40,13 +40,31 @@ public static class ViewingEndpoints
             var busy = await BusyStartsAsync(db, propertyId, schedule.DayStartUtc(schedule.FirstDay),
                 schedule.DayEndUtc(lastDay), ct);
 
+            // A picker that names the broker also has to know when that broker is booked somewhere else: the same hour
+            // is not free for them on another unit, and offering it would book two places at once. Without a broker the
+            // answer is what it always was - this unit's own diary.
+            var brokerBusy = brokerId is { } broker
+                ? await db.Viewings.AsNoTracking()
+                    .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
+                                && v.OwnerId == broker
+                                && v.StartsAt >= schedule.DayStartUtc(schedule.FirstDay)
+                                && v.StartsAt < schedule.DayEndUtc(lastDay))
+                    .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId })
+                    .ToListAsync(ct)
+                : null;
+
             var slots = new List<ViewingSlotDto>();
             foreach (var day in schedule.Days(daysAhead))
             {
                 foreach (var slot in schedule.SlotsFor(day))
                 {
                     if (slot < schedule.Earliest) continue;
-                    slots.Add(new ViewingSlotDto(slot, schedule.Label(slot), !busy.Contains(slot.UtcTicks)));
+                    var slotEnd = slot.AddMinutes(schedule.SlotMinutes);
+                    var brokerIsElsewhere = brokerBusy is not null && brokerBusy.Any(booked =>
+                        booked.PropertyId != propertyId && booked.StartsAt < slotEnd &&
+                        slot < booked.StartsAt.AddMinutes(booked.DurationMinutes));
+                    slots.Add(new ViewingSlotDto(slot, schedule.Label(slot),
+                        !busy.Contains(slot.UtcTicks) && !brokerIsElsewhere));
                 }
             }
 

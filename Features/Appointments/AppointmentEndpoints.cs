@@ -173,6 +173,42 @@ public static class AppointmentEndpoints
         })
         .WithName("CreateAppointment");
 
+        // Moving an appointment to another time. The caller has to be allowed to touch this appointment at all -
+        // the same question the status route asks - and the new time has to pass the same rules create passes, so a
+        // broker can move their own diary without gaining the power to move a colleague's.
+        appointments.MapPatch("/{id:guid}/time", async (Guid id, AppointmentMoveRequest request, AppDbContext db,
+            ViewingSchedule schedule, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Owner)
+                .FirstOrDefaultAsync(v => v.Id == id, ct);
+            if (viewing is null) return ApiResults.NotFound("That appointment is not on the calendar.");
+
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            if (!access.CoversOwner(viewing.OwnerId) &&
+                !(viewing.OwnerId is null && access.CoversUnassigned(viewing.Property?.AgentId)))
+                return ApiResults.Forbidden("That appointment belongs to another advisor.");
+
+            if (viewing.Status is not (ViewingStatus.Requested or ViewingStatus.Confirmed))
+                return ApiResults.Conflict(
+                    $"A viewing that is {viewing.Status.ToString().ToLowerInvariant()} cannot be moved.");
+
+            var start = request.StartsAt.ToUniversalTime();
+            if (AppointmentBooking.RefuseStart(start, schedule) is { } refused) return refused;
+
+            var end = start.AddMinutes(schedule.SlotMinutes);
+            if (await AppointmentBooking.IsBusyAsync(db, viewing.PropertyId, viewing.OwnerId, start, end, viewing.Id, ct))
+                return AppointmentBooking.Taken(
+                    await AppointmentBooking.NextFreeAsync(db, viewing.PropertyId, viewing.OwnerId, start, schedule,
+                        viewing.Id, ct), schedule);
+
+            viewing.StartsAt = start;
+            viewing.DurationMinutes = schedule.SlotMinutes;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(viewing.ToDto());
+        })
+        .WithName("MoveAppointment");
+
         return app;
     }
 
