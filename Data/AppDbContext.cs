@@ -21,6 +21,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<Tenant> Tenants => Set<Tenant>();
 
     public DbSet<Project> Projects => Set<Project>();
+    public DbSet<Developer> Developers => Set<Developer>();
     public DbSet<Property> Properties => Set<Property>();
     public DbSet<PropertyFeature> PropertyFeatures => Set<PropertyFeature>();
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
@@ -88,6 +89,16 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.JobTitle).HasMaxLength(120);
         });
 
+        b.Entity<Developer>(e =>
+        {
+            e.Property(x => x.Slug).HasMaxLength(160).IsRequired();
+            e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(2000);
+            e.Property(x => x.Website).HasMaxLength(300);
+            e.Property(x => x.LogoUrl).HasMaxLength(600);
+        });
+
         b.Entity<Project>(e =>
         {
             e.Property(x => x.Slug).HasMaxLength(160).IsRequired();
@@ -100,6 +111,11 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.District).HasMaxLength(120);
             e.Property(x => x.Developer).HasMaxLength(160);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            // The developer as a record. SetNull rather than cascade: removing a company must never take its projects
+            // with it, and the free-text column above still holds the name for anyone reading it.
+            e.HasOne(x => x.DeveloperCompany).WithMany(x => x.Projects).HasForeignKey(x => x.DeveloperId)
+                .OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => new { x.TenantId, x.DeveloperId });
             e.HasMany(x => x.Media).WithOne(x => x.Project).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -116,6 +132,9 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.Address).HasMaxLength(300);
             e.Property(x => x.Type).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            // The unit category: one of PropertyCategories, or null on a unit that predates it.
+            e.Property(x => x.Category).HasMaxLength(40);
+            e.HasIndex(x => new { x.TenantId, x.Category });
             e.HasIndex(x => new { x.Status, x.IsPublished });
             e.HasIndex(x => x.City);
             e.HasOne(x => x.Project).WithMany(x => x.Properties).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.SetNull);
@@ -398,6 +417,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<Property>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<PropertyFeature>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Project>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<Developer>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<MediaAsset>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<MediaVariant>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Lead>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));

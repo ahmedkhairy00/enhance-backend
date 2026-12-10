@@ -20,7 +20,8 @@ public sealed record PropertySummaryDto(
     string? CoverUrl,
     string? CoverLqip,
     string? ProjectName,
-    int MediaCount);
+    int MediaCount,
+    string? Category = null);
 
 /// The admin list carries two facts the public summary deliberately does not: whether a unit is published, and the
 /// project id, so the back office can filter by project instead of matching on a name that can repeat.
@@ -45,7 +46,8 @@ public sealed record PropertyAdminSummaryDto(
     int MediaCount,
     Guid? ProjectId,
     bool IsPublished,
-    bool IsVip);
+    bool IsVip,
+    string? Category = null);
 
 public sealed record PropertyDetailDto(
     Guid Id,
@@ -77,7 +79,8 @@ public sealed record PropertyDetailDto(
     IReadOnlyList<Features.Media.MediaDto> Media,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    bool IsVip);
+    bool IsVip,
+    string? Category = null);
 
 /// <summary>One tick in the list: whether this unit belongs in the workspace's VIP set.</summary>
 public sealed record PropertyVipRequest(bool IsVip);
@@ -104,7 +107,8 @@ public sealed record PropertyUpsertRequest(
     bool IsPublished,
     bool IsFeatured,
     string[]? Features,
-    string? Slug);
+    string? Slug,
+    string? Category = null);
 
 public sealed record PropertyFilters(
     string? Q,

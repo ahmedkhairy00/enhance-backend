@@ -26,6 +26,14 @@ public static class ComponentRegistry
     /// <summary>The screen that decides every other switch, and the one that cannot be switched off for Admin.</summary>
     public const string AdminPermissions = "admin.permissions";
 
+    /// <summary>
+    /// Creating, editing and removing listings: the units, the projects and the developer records behind them. The
+    /// Admin holds it without a row saying so; a Manager gets it when an admin grants it, which is how a workspace
+    /// hands over the catalogue without handing over the workspace. It is one switch because it is one question, and
+    /// a grant cannot widen a route whose policy refuses the caller.
+    /// </summary>
+    public const string AdminListings = "admin.listings";
+
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
     public const string AdminContracts = "admin.contracts";
 
@@ -86,6 +94,9 @@ public static class ComponentRegistry
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending."),
         new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF."),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles."),
+        new(AdminListings, "Create and edit listings", "Admin", "admin",
+            "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",
+            ["Admin"]),
         new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen."),
         new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades."),
         new(AdminAppointmentsAll, "Everyone's appointments", "Admin", "admin",

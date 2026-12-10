@@ -8,6 +8,12 @@ public class Property : ITenantEntity, ISoftDeletable
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
     public PropertyType Type { get; set; } = PropertyType.Apartment;
+
+    /// <summary>
+    /// What kind of unit this is in the market's words: one of <see cref="PropertyCategories"/>, or null on every
+    /// unit that existed before the field did. Stored lowercase and hyphenated so a filter and an import agree.
+    /// </summary>
+    public string? Category { get; set; }
     public ListingStatus Status { get; set; } = ListingStatus.Draft;
     public decimal Price { get; set; }
     public string Currency { get; set; } = "EGP";
