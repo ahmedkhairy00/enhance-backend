@@ -205,6 +205,10 @@ builder.Services.AddHostedService<Enhance.Api.Infrastructure.Leads.LeadFollowUpW
 builder.Services.AddScoped<IEmailSender>(sp =>
 {
     var options = sp.GetRequiredService<IOptions<EmailOptions>>().Value;
+    // Three senders behind one interface: a provider's HTTPS API for real campaigns, SMTP for a mailbox, and the file
+    // outbox when neither is configured, so nothing here can reach the network by accident.
+    if (options.Provider.Equals("Api", StringComparison.OrdinalIgnoreCase))
+        return ActivatorUtilities.CreateInstance<ApiEmailSender>(sp);
     return options.Provider.Equals("Smtp", StringComparison.OrdinalIgnoreCase)
         ? ActivatorUtilities.CreateInstance<SmtpEmailSender>(sp)
         : ActivatorUtilities.CreateInstance<FileEmailSender>(sp);
@@ -436,6 +440,7 @@ api.MapAdminEndpoints();
 api.MapHeroEndpoints();
 api.MapCampaignEndpoints();
 api.MapUnsubscribeEndpoints();
+api.MapEmailEventEndpoints();
 api.MapPermissionEndpoints();
 api.MapPermissionAdminEndpoints();
 api.MapAvatarEndpoints();

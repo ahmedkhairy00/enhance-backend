@@ -39,6 +39,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public string OutboxPath => Path.Combine(_root, "outbox");
 
     /// <summary>The seeded owner's workspace: full catalogue, every role, the operator's own account.</summary>
+    /// <summary>The key the provider callbacks carry in the suite. A real workspace sets its own or leaves it empty.</summary>
+    public const string EmailEventsKey = "test-events-key";
+
     public const string AlphaSlug = "alpha";
 
     /// <summary>A workspace created by public signup, used as "somebody else" in every boundary test.</summary>
@@ -251,6 +254,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Set("Swagger__Enabled", "false");
         Set("Email__Provider", "File");
         Set("Email__OutboxPath", Path.Combine(_root, "outbox"));
+        Set("Email__EventsKey", EmailEventsKey);
         Set("Cors__AllowedOrigins__0", "http://localhost:4200");
         Set("Billing__TrialDays", "14");
         Set("Billing__TrialPlanCode", "growth");

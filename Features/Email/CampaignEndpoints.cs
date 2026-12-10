@@ -39,6 +39,9 @@ public sealed record CampaignPreviewDto(string Html, string Text, int BlockCount
 
 public sealed record CampaignTestRequest(string To);
 
+/// <summary>The send step's options. A copy goes to the person who pressed send, and to nobody else.</summary>
+public sealed record CampaignSendRequest(bool CopyToMe);
+
 public sealed record CampaignTestDto(string To, string Provider, string Subject, DateTimeOffset SentAt);
 
 public sealed record CampaignStarterDto(string Subject, string? Preheader, IReadOnlyList<CampaignBlock> Blocks);
@@ -227,7 +230,9 @@ public static class CampaignEndpoints
         })
         .WithName("SendCampaignTest");
 
-        admin.MapPost("/{id:guid}/send", async (Guid id, AppDbContext db, CampaignQueue queue, CancellationToken ct) =>
+        admin.MapPost("/{id:guid}/send", async (Guid id, CampaignSendRequest? request, AppDbContext db, CampaignQueue queue,
+            IEmailSender sender, IStorageService storage, IOptions<EmailOptions> options, ClaimsPrincipal principal,
+            CancellationToken ct) =>
         {
             var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (campaign is null) return ApiResults.NotFound("Campaign not found.");
@@ -239,7 +244,31 @@ public static class CampaignEndpoints
             campaign.Status = CampaignStatus.Queued;
             await db.SaveChangesAsync(ct);
             await queue.EnqueueAsync(campaign.Id, ct);
-            return Results.Accepted($"/api/admin/campaigns/{campaign.Id}", new { campaign.Id, status = "queued" });
+
+            // "Send me a copy" is a copy, not a recipient: the same email, drawn the same way, to the address of the
+            // person who pressed send. Nobody joins the audience and the campaign's counts do not move, so a copy can
+            // never reach a customer or inflate what the workspace thinks it sent.
+            var copyTo = principal.FindFirstValue(ClaimTypes.Email);
+            string? copyWarning = null;
+            if (request?.CopyToMe == true && !string.IsNullOrWhiteSpace(copyTo))
+            {
+                try
+                {
+                    var email = options.Value;
+                    var composed = await CampaignComposer.ComposeAsync(db, storage, email, campaign,
+                        CampaignComposer.SampleUnsubscribeUrl(email), ct);
+                    await sender.SendAsync(new EmailMessage(copyTo.Trim(), null, campaign.Subject, composed.Html,
+                        composed.Text, CampaignComposer.SampleUnsubscribeUrl(email)), ct);
+                }
+                catch (Exception ex)
+                {
+                    // The campaign is already queued; a failed copy must not read as a failed send.
+                    copyWarning = ex.Message;
+                }
+            }
+
+            return Results.Accepted($"/api/admin/campaigns/{campaign.Id}",
+                new { campaign.Id, status = "queued", copyTo = request?.CopyToMe == true ? copyTo : null, copyWarning });
         });
 
         admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>

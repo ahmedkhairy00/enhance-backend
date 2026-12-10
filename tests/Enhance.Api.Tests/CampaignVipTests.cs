@@ -108,3 +108,72 @@ public sealed class CampaignVipTests
         Assert.False(row.GetProperty("isFeatured").GetBoolean());
     }
 }
+
+/// <summary>
+/// "Send me a copy": the same email, to the person who pressed send. It is a copy and not a recipient, so the test
+/// checks both halves - the copy lands, and the audience is exactly what it was before.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class CampaignCopyToSenderTests
+{
+    private readonly ApiFactory _factory;
+
+    public CampaignCopyToSenderTests(ApiFactory factory) => _factory = factory;
+
+    private static string[] CopiesFor(string outbox, string address) =>
+        Directory.Exists(outbox) ? Directory.GetFiles(outbox, $"*{address}*") : [];
+
+    [Fact]
+    public async Task A_copy_goes_to_the_sender_and_the_audience_does_not_grow()
+    {
+        using var api = new Api(_factory);
+        var token = _factory.OperatorToken;
+
+        var created = await api.PostAsync("/api/admin/campaigns", new
+        {
+            name = "Copy check", subject = "A copy of this one", audience = "everyone",
+            blocks = new object[] { new { type = "hero", title = "Kept for you", text = "The units we would show first" } }
+        }, token);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        var before = (await (await api.GetAsync($"/api/admin/audiences", token)).BodyAsync());
+        var leadsBefore = before.GetProperty("leads").GetInt32();
+        var copiesBefore = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail).Length;
+
+        var sent = await api.PostAsync($"/api/admin/campaigns/{id}/send", new { copyToMe = true }, token);
+        Assert.True(sent.IsSuccessStatusCode, await sent.TextAsync());
+        var body = await sent.BodyAsync();
+        Assert.Equal(ApiFactory.AdminEmail, body.GetProperty("copyTo").GetString());
+
+        var copies = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail);
+        Assert.Equal(copiesBefore + 1, copies.Length);
+        var copy = File.ReadAllText(copies.OrderByDescending(File.GetLastWriteTimeUtc).First());
+        Assert.Contains("A copy of this one", copy);
+
+        // The copy is not a recipient: no lead was created for him and the group he would be in did not move.
+        var after = await (await api.GetAsync($"/api/admin/audiences", token)).BodyAsync();
+        Assert.Equal(leadsBefore, after.GetProperty("leads").GetInt32());
+    }
+
+    [Fact]
+    public async Task No_copy_goes_out_when_the_tick_is_off()
+    {
+        using var api = new Api(_factory);
+        var token = _factory.OperatorToken;
+
+        var created = await api.PostAsync("/api/admin/campaigns", new
+        {
+            name = "No copy", subject = "No copy of this one", audience = "everyone",
+            blocks = new object[] { new { type = "hero", title = "Kept for you", text = "The units we would show first" } }
+        }, token);
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        var sent = await api.PostAsync($"/api/admin/campaigns/{id}/send", new { copyToMe = false }, token);
+        Assert.True(sent.IsSuccessStatusCode, await sent.TextAsync());
+        // He is in the "everyone" audience, so the campaign itself may reach his address through the worker; what the
+        // tick decides is whether a copy is sent at the moment he presses send, and that is what this reads.
+        var body = await sent.BodyAsync();
+        Assert.False(body.TryGetProperty("copyTo", out var copyTo) && copyTo.ValueKind != System.Text.Json.JsonValueKind.Null);
+    }
+}
