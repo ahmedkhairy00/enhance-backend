@@ -65,6 +65,9 @@ public static class ComponentRegistry
     /// <summary>The roles the Staff policy names: everyone who works in the console, brokers and editors included.</summary>
     public static readonly IReadOnlyList<string> StaffRoles = ["Admin", "Manager", "Sales", "Editor"];
 
+    /// <summary>The roles that work a deal: a contract carries both parties' identifiers, addresses and the money.</summary>
+    public static readonly IReadOnlyList<string> AdvisorRoles = ["Admin", "Manager", "Sales"];
+
     public static readonly IReadOnlyList<string> AppointmentAdvisorRoles = ManagerRoles;
 
     public const string PlatformWorkspaces = "platform.workspaces";
@@ -108,7 +111,7 @@ public static class ComponentRegistry
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
-        new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", StaffRoles),
+        new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", AdvisorRoles),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles.", ["Admin"]),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
             "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",

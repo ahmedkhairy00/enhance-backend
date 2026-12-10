@@ -165,4 +165,43 @@ public sealed class ContractObjectAuthorizationTests
             Assert.DoesNotContain("2,500,000", text);
         }
     }
+
+    [Fact]
+    public async Task A_content_editor_is_refused_the_contract_and_its_paper()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var resources = await _factory.ResourcesAsync();
+        var (colleagueId, colleagueToken) = await ColleagueAsync(api);
+        var contractId = await ContractAsync(api, resources.AlphaPropertyId, colleagueId);
+
+        var rendered = await api.PostAsync($"/api/admin/contracts/{contractId}/documents", new { language = "en" }, _factory.OperatorToken);
+        Assert.True(rendered.IsSuccessStatusCode, await rendered.TextAsync());
+        var documentId = (await rendered.BodyAsync()).GetProperty("id").GetGuid();
+
+        // A contract names both parties, their identifiers and addresses, and the money. An editor writes the site.
+        foreach (var path in new[]
+                 {
+                     "/api/admin/contracts",
+                     $"/api/admin/contracts/{contractId}",
+                     $"/api/admin/contracts/{contractId}/documents",
+                     $"/api/admin/contracts/{contractId}/pdf?lang=en",
+                     $"/api/admin/contracts/documents/{documentId}",
+                     $"/api/admin/contracts/documents/{documentId}/pdf"
+                 })
+        {
+            var refused = await api.GetAsync(path, _factory.EditorToken, ApiFactory.AlphaSlug);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.DoesNotContain(Buyer, await refused.TextAsync());
+        }
+
+        // The salesperson the contract belongs to still reads it and its paper: a role was closed, not the route.
+        var read = await api.GetAsync($"/api/admin/contracts/{contractId}", colleagueToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        Assert.Contains(Buyer, await read.TextAsync());
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync($"/api/admin/contracts/{contractId}/pdf?lang=en", colleagueToken, ApiFactory.AlphaSlug)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync($"/api/admin/contracts/documents/{documentId}/pdf", colleagueToken, ApiFactory.AlphaSlug)).StatusCode);
+    }
 }
