@@ -259,6 +259,14 @@ public sealed class PasswordResetTests
         // The beta owner's password moved; the alpha owner's did not.
         Assert.True((await api.PostAsync("/api/auth/login", new { email = ApiFactory.BetaEmail, password = NewPassword })).IsSuccessStatusCode);
         Assert.True((await api.PostAsync("/api/auth/login", new { email = ApiFactory.AdminEmail, password = ApiFactory.AdminPassword })).IsSuccessStatusCode);
+
+        // Put the shared fixture's account back the way the rest of the suite expects to find it: this workspace and
+        // its owner belong to every other test in the run, and a password left changed here would fail them.
+        await Task.Delay(1100);
+        await api.PostAsync("/api/auth/password/request", new { email = ApiFactory.BetaEmail });
+        var restore = await api.PostAsync("/api/auth/password/reset",
+            new { token = TokenFromOutbox(ApiFactory.BetaEmail), newPassword = ApiFactory.MemberPassword });
+        Assert.Equal(HttpStatusCode.NoContent, restore.StatusCode);
     }
 
     [Fact]
