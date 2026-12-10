@@ -16,12 +16,13 @@ public sealed record LeadRequest(string Name, string Email, string? Phone, strin
 public sealed record AssistantContextRequest(decimal? Budget, string? Currency, string? Location, int? Beds, string? Readiness,
     string? PreferredPropertyTitle, string[]? Transcript);
 
-public sealed record LeadDto(Guid Id, string Name, string Email, string? Phone, string? Message, string Status,
+public sealed record LeadDto(Guid Id, string Name, string Email, string? Phone, string? Message, string Status, bool IsVip,
     string? Source, Guid? PropertyId, string? PropertyTitle, DateTimeOffset CreatedAt,
     Guid? OwnerId, string? OwnerName, string? NextStep, DateTimeOffset? NextStepDueAt, string? RoutingReason,
     int FollowUpCount, bool IsOverdue, System.Text.Json.JsonElement? AssistantContext);
 
 public sealed record LeadStatusRequest(string Status);
+public sealed record LeadVipRequest(bool IsVip);
 public sealed record AssignLeadRequest(Guid OwnerId);
 public sealed record NextStepRequest(string NextStep, DateTimeOffset? DueAt);
 public sealed record RoutingRowDto(Guid OwnerId, string Name, string Email, int OpenLeads, int Overdue, int ClosedThisMonth, DateTimeOffset? LastAssignedAt);
@@ -135,7 +136,7 @@ public static class LeadEndpoints
             var items = await query.OrderByDescending(l => l.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
             var now = DateTimeOffset.UtcNow;
             var mapped = items.Select(l => new LeadDto(l.Id, l.Name, l.Email, l.Phone, l.Message,
-                l.Status.ToString().ToLowerInvariant(), l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt,
+                l.Status.ToString().ToLowerInvariant(), l.IsVip, l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt,
                 l.OwnerId, l.Owner?.FullName, l.NextStep, l.NextStepDueAt, l.RoutingReason, l.FollowUpCount,
                 l.NextStepDueAt is not null && l.NextStepDueAt <= now && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam,
                 ParseContext(l.AssistantContextJson))).ToList();
@@ -154,6 +155,18 @@ public static class LeadEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
+
+        // The VIP mark is the admin's own judgement about a person, so it is set here and read back on the row.
+        admin.MapPatch("/{id:guid}/vip", async (Guid id, LeadVipRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct);
+            if (lead is null) return ApiResults.NotFound("Lead not found.");
+            lead.IsVip = request.IsVip;
+            lead.VipSince = request.IsVip ? (lead.VipSince ?? DateTimeOffset.UtcNow) : null;
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("SetLeadVip");
 
         admin.MapGet("/routing", async (AppDbContext db, CancellationToken ct) =>
         {

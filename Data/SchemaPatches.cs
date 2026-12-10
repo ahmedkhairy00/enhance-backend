@@ -26,6 +26,12 @@ public static class SchemaPatches
         ("Leads", "DeletedAt", "TEXT", "datetimeoffset"),
         ("Leads", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         ("Leads", "DeletedReason", "TEXT", "nvarchar(300)"),
+        // Who the workspace counts as a VIP customer: a mark an admin sets, because a campaign can be addressed to it.
+        ("Leads", "IsVip", "INTEGER", "bit"),
+        ("Leads", "VipSince", "TEXT", "datetimeoffset"),
+        // The same mark on a unit and on a project, so the campaign picker has a "best of" to start from.
+        ("Properties", "IsVip", "INTEGER", "bit"),
+        ("Projects", "IsVip", "INTEGER", "bit"),
         ("AspNetUsers", "DeletedAt", "TEXT", "datetimeoffset"),
         ("AspNetUsers", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         ("AspNetUsers", "DeletedReason", "TEXT", "nvarchar(300)"),
@@ -263,14 +269,33 @@ END
 
             if (exists) continue;
 
-            var ddl = sqlite
-                ? $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {sqliteType} NULL"
-                : $"ALTER TABLE [{table}] ADD [{column}] {sqlServerType} NULL";
+            // A flag column is read back as a bool, which cannot be null, so it arrives with a value rather than as
+            // NULL: every row that was already there reads as "not marked" instead of failing the query.
+            var isFlag = sqliteType == "INTEGER" && sqlServerType == "bit";
+            var ddl = isFlag
+                ? (sqlite
+                    ? $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {sqliteType} NOT NULL DEFAULT 0"
+                    : $"ALTER TABLE [{table}] ADD [{column}] {sqlServerType} NOT NULL DEFAULT 0")
+                : (sqlite
+                    ? $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {sqliteType} NULL"
+                    : $"ALTER TABLE [{table}] ADD [{column}] {sqlServerType} NULL");
 
             await db.Database.ExecuteSqlRawAsync(ddl, ct);
             logger.LogInformation("Schema patch applied: {Table}.{Column}", table, column);
         }
 #pragma warning restore EF1002
+
+        // A database that took the flag columns before this default existed still has NULLs in them; settle them here,
+        // which costs one statement per table and changes nothing on a database that is already correct.
+        foreach (var table in new[] { "Leads", "Properties", "Projects" })
+        {
+            var settle = sqlite
+                ? $"UPDATE \"{table}\" SET \"IsVip\" = 0 WHERE \"IsVip\" IS NULL"
+                : $"UPDATE [{table}] SET [IsVip] = 0 WHERE [IsVip] IS NULL";
+#pragma warning disable EF1002 // table names are compile-time constants, never user input
+            await db.Database.ExecuteSqlRawAsync(settle, ct);
+#pragma warning restore EF1002
+        }
 
         if (sqlite)
         {

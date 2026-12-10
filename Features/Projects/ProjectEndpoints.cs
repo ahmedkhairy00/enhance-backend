@@ -19,6 +19,9 @@ public sealed record ProjectDetailDto(Guid Id, string Slug, string Name, string?
 
 public sealed record PropertyBriefDto(Guid Id, string Slug, string Title, decimal Price, string Currency, int Bedrooms, double AreaSqm, string? CoverUrl);
 
+/// <summary>One tick in the list: whether this project belongs in the workspace's VIP set.</summary>
+public sealed record ProjectVipRequest(bool IsVip);
+
 public sealed record ProjectUpsertRequest(string Name, string? Description, string City, string District, string? Developer,
     DateOnly? CompletionDate, string? Status, bool IsPublished, bool IsFeatured, string? Slug,
     string? ApprovalReference = null, string? ApprovalAuthority = null,
@@ -28,7 +31,7 @@ public sealed record ProjectUpsertRequest(string Name, string? Description, stri
 public sealed record ProjectAdminDto(Guid Id, string Slug, string Name, string? Description, string City, string District,
     string? Developer, string Status, bool IsPublished, bool IsFeatured, DateOnly? CompletionDate, int PropertyCount,
     string? ApprovalReference, string? ApprovalAuthority, bool IsAdvertisable, string? NotAdvertisableReason,
-    double? Latitude, double? Longitude, string? ImageUrl);
+    double? Latitude, double? Longitude, string? ImageUrl, bool IsVip);
 
 public static class ProjectEndpoints
 {
@@ -137,6 +140,17 @@ public static class ProjectEndpoints
             return Results.Created($"/api/projects/{project.Slug}", new { project.Id, project.Slug });
         });
 
+        // The VIP mark on a project, set on its own for the same reason as on a unit: a tick must not carry a form.
+        admin.MapPatch("/{id:guid}/vip", async (Guid id, ProjectVipRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (project is null) return ApiResults.NotFound("Project not found.");
+            project.IsVip = request.IsVip;
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("SetProjectVip");
+
         admin.MapPut("/{id:guid}", async (Guid id, ProjectUpsertRequest request, AppDbContext db, CancellationToken ct) =>
         {
             var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id, ct);
@@ -193,7 +207,7 @@ public static class ProjectEndpoints
         var (advertisable, reason) = AdvertisableRule.Evaluate(p.ApprovalReference, p.ApprovalAuthority);
         return new ProjectAdminDto(p.Id, p.Slug, p.Name, p.Description, p.City, p.District, p.Developer,
             p.Status.ToString().ToLowerInvariant(), p.IsPublished, p.IsFeatured, p.CompletionDate, p.Properties.Count,
-            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason, p.Latitude, p.Longitude, p.ImageUrl);
+            p.ApprovalReference, p.ApprovalAuthority, advertisable, reason, p.Latitude, p.Longitude, p.ImageUrl, p.IsVip);
     }
 
     private static ProjectSummaryDto ToSummary(Project p, Localizer loc, IStorageService storage)

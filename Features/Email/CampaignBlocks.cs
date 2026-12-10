@@ -28,6 +28,9 @@ public sealed record CampaignBlock
 
     /// <summary>The unit a listing block shows, resolved from the catalogue when the email is rendered.</summary>
     public Guid? PropertyId { get; init; }
+
+    /// <summary>The project a project block shows, resolved from the catalogue when the email is rendered.</summary>
+    public Guid? ProjectId { get; init; }
 }
 
 /// <summary>
@@ -47,12 +50,13 @@ public static class CampaignBlocks
     public const string Video = "video";
     public const string Button = "button";
     public const string Listing = "listing";
+    public const string Project = "project";
     public const string Quote = "quote";
     public const string Divider = "divider";
     public const string Spacer = "spacer";
 
     public static readonly IReadOnlyList<string> Types =
-        [Hero, Heading, Text, Image, Video, Button, Listing, Quote, Divider, Spacer];
+        [Hero, Heading, Text, Image, Video, Button, Listing, Project, Quote, Divider, Spacer];
 
     public const int MaxBlocks = 40;
     public const int MaxJsonLength = 60_000;
@@ -133,6 +137,9 @@ public static class CampaignBlocks
                 Listing => block.PropertyId is null || block.PropertyId == Guid.Empty
                     ? $"Block {position} needs a unit from the catalogue."
                     : null,
+                Project => block.ProjectId is null || block.ProjectId == Guid.Empty
+                    ? $"Block {position} needs a project from the catalogue."
+                    : null,
                 Divider or Spacer => null,
                 _ => null
             };
@@ -148,6 +155,7 @@ public static class CampaignBlocks
                 Video => new CampaignBlock { Type = type, ImageUrl = image, Url = url, Title = title, Alt = alt },
                 Button => new CampaignBlock { Type = type, Title = title, Url = url },
                 Listing => new CampaignBlock { Type = type, PropertyId = block.PropertyId },
+                Project => new CampaignBlock { Type = type, ProjectId = block.ProjectId },
                 _ => new CampaignBlock { Type = type }
             });
         }

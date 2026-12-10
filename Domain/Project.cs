@@ -14,6 +14,9 @@ public class Project : ITenantEntity, ISoftDeletable
     public ProjectStatus Status { get; set; } = ProjectStatus.Selling;
     public bool IsPublished { get; set; } = true;
     public bool IsFeatured { get; set; }
+
+    /// <summary>In the workspace's VIP set: a project an admin would put in front of a valued customer.</summary>
+    public bool IsVip { get; set; }
     // Where the project sits. Optional: the map falls back to the district centre when it is empty.
     public double? Latitude { get; set; }
     // A photograph for the project itself. The listing and the home rail show this when the project has no

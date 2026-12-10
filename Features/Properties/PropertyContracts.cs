@@ -44,7 +44,8 @@ public sealed record PropertyAdminSummaryDto(
     string? ProjectName,
     int MediaCount,
     Guid? ProjectId,
-    bool IsPublished);
+    bool IsPublished,
+    bool IsVip);
 
 public sealed record PropertyDetailDto(
     Guid Id,
@@ -75,7 +76,11 @@ public sealed record PropertyDetailDto(
     string[] Features,
     IReadOnlyList<Features.Media.MediaDto> Media,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    bool IsVip);
+
+/// <summary>One tick in the list: whether this unit belongs in the workspace's VIP set.</summary>
+public sealed record PropertyVipRequest(bool IsVip);
 
 public sealed record PropertyUpsertRequest(
     string Title,

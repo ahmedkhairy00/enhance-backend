@@ -174,6 +174,16 @@ public sealed class CampaignWorker : BackgroundService
             result.AddRange(leads.Select(l => (l.Email, (string?)l.Name)));
         }
 
+        // The VIP list: leads an admin marked, never one the system guessed. Spam stays out whatever the mark says.
+        if (campaign.Audience is AudienceKind.Vip)
+        {
+            var vips = await db.Leads.AsNoTracking()
+                .Where(l => l.IsVip && l.Status != LeadStatus.Spam)
+                .Select(l => new { l.Email, l.Name })
+                .ToListAsync(ct);
+            result.AddRange(vips.Select(l => (l.Email, (string?)l.Name)));
+        }
+
         // A role audience is the workspace's own team: everyone active holding that one role.
         if (campaign.Audience is AudienceKind.Role && !string.IsNullOrWhiteSpace(campaign.AudienceRole))
         {

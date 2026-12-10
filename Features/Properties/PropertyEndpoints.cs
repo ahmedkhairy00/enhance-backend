@@ -163,6 +163,18 @@ public static class PropertyEndpoints
             return Results.Created($"/api/properties/{property.Slug}", new { property.Id, property.Slug });
         });
 
+        // The VIP mark is the admin's own judgement about a unit, so it is set on its own rather than through the
+        // whole form: a tick in the list must not be able to change a price or a publication state.
+        admin.MapPatch("/{id:guid}/vip", async (Guid id, PropertyVipRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            var property = await db.Properties.FirstOrDefaultAsync(p => p.Id == id, ct);
+            if (property is null) return ApiResults.NotFound("Property not found.");
+            property.IsVip = request.IsVip;
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("SetPropertyVip");
+
         admin.MapPut("/{id:guid}", async (Guid id, PropertyUpsertRequest request, AppDbContext db, CancellationToken ct) =>
         {
             var validation = Validate(request);
@@ -302,7 +314,7 @@ public static class PropertyEndpoints
             property.Project is null ? null : loc.T("project", property.Project.Id.ToString(), "name", property.Project.Name),
             property.Project?.Slug,
             property.AgentId, property.Agent?.FullName,
-            features, media, property.CreatedAt, property.UpdatedAt);
+            features, media, property.CreatedAt, property.UpdatedAt, property.IsVip);
     }
 
     private static PropertyAdminSummaryDto ToAdminSummary(Property p, Localizer loc, IStorageService storage)
@@ -322,7 +334,8 @@ public static class PropertyEndpoints
             p.Project is null ? null : loc.T("project", p.Project.Id.ToString(), "name", p.Project.Name),
             p.Media.Count,
             p.ProjectId,
-            p.IsPublished);
+            p.IsPublished,
+            p.IsVip);
     }
 
     private static PropertySummaryDto ToSummary(Property p, Localizer loc, IStorageService storage)

@@ -23,6 +23,12 @@ public class Property : ITenantEntity, ISoftDeletable
     public double? Longitude { get; set; }
     public bool IsPublished { get; set; } = true;
     public bool IsFeatured { get; set; }
+
+    /// <summary>
+    /// In the workspace's VIP set: the units an admin would put in front of a valued customer. Deliberately not
+    /// IsFeatured, which decides what the public home page shows; the two answer different questions.
+    /// </summary>
+    public bool IsVip { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 

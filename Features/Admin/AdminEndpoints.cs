@@ -29,7 +29,7 @@ public sealed record AudienceRoleCountDto(string Role, int Count);
 /// The roles are the workspace's own, and a role with nobody in it is listed with a zero.
 /// </summary>
 public sealed record AudiencePreviewDto(int Users, int Leads, int Everyone, IReadOnlyList<AudienceRoleCountDto> Roles,
-    int UnitOwners);
+    int UnitOwners, int Vips);
 
 public static class AdminEndpoints
 {
@@ -195,7 +195,11 @@ public static class AdminEndpoints
                 .Where(c => c.Status != ContractStatus.Cancelled && c.BuyerPhone != null)
                 .Select(c => c.BuyerPhone).Distinct().CountAsync(ct);
 
-            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners));
+            // The VIP list is what an admin marked by hand, so it is counted from the mark and not from anything
+            // inferred. Spam is left out for the same reason a campaign never mails it.
+            var vips = await db.Leads.CountAsync(l => l.IsVip && l.Status != LeadStatus.Spam, ct);
+
+            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners, vips));
         })
         .RequireAuthorization("Manager")
         .WithTags("Admin");

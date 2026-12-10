@@ -10,6 +10,13 @@ public class Lead : ITenantEntity, ISoftDeletable
     public string? Message { get; set; }
     public string? Source { get; set; }
     public LeadStatus Status { get; set; } = LeadStatus.New;
+
+    /// <summary>
+    /// Marked by an admin as a customer worth the best of the catalogue. A mark a person sets, not something the
+    /// system infers: nothing in an enquiry yet says who is a VIP, and a guess would mail the wrong people.
+    /// </summary>
+    public bool IsVip { get; set; }
+    public DateTimeOffset? VipSince { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ContactedAt { get; set; }
 

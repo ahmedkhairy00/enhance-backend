@@ -21,7 +21,7 @@ public enum RecipientStatus { Pending = 0, Sent = 1, Failed = 2, Skipped = 3 }
 
 /// <summary>Who a campaign goes to. <see cref="Role"/> sends to everyone in the workspace holding one role, which
 /// is what a brokerage means by "the brokers" or "the sales team".</summary>
-public enum AudienceKind { Users = 0, Leads = 1, Everyone = 2, Custom = 3, Role = 4 }
+public enum AudienceKind { Users = 0, Leads = 1, Everyone = 2, Custom = 3, Role = 4, Vip = 5 }
 
 public enum SectionKind { Hero = 0, FeaturedProperties = 1, Categories = 2, Offering = 3, Stats = 4, Testimonials = 5, Cta = 6, Contact = 7, Projects = 8, RichText = 9, Gallery = 10, Team = 11 }
 
