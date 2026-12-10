@@ -1,5 +1,6 @@
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Features.Teams;
 using Enhance.Api.Infrastructure.Email;
 using Microsoft.EntityFrameworkCore;
 
@@ -33,9 +34,17 @@ public sealed class LeadRoutingService
     /// <summary>
     /// Who works this enquiry. <paramref name="excludeUserId"/> is the person being emptied: a handover must not hand
     /// the enquiry back to the person it is being taken from, so every rule below skips them.
+    ///
+    /// <para>Teams decide the fallback. The unit's own people still win - the project's owner, then the advisor on the
+    /// unit - because that is who a visitor asked for. When neither is there, the enquiry goes inside the team that
+    /// owns the unit, then to that team's manager, and only then to the admin: a workspace with teams does not spread
+    /// one team's enquiries across another team's desks. A workspace with no teams keeps the rotation it had.</para>
+    ///
+    /// <para><paramref name="preferTeamId"/> is the team to keep a book in when the unit names none, which is what a
+    /// handover passes: an account being emptied leaves its enquiries with its own team.</para>
     /// </summary>
     public async Task<(AppUser? Owner, string Reason)> PickOwnerAsync(Guid? propertyId, Guid? projectId = null,
-        CancellationToken ct = default, Guid? excludeUserId = null)
+        CancellationToken ct = default, Guid? excludeUserId = null, Guid? preferTeamId = null)
     {
         // The project's owner comes first: the person who runs that development gets every enquiry on it,
         // whatever advisor happens to be listed on the individual unit.
@@ -61,42 +70,125 @@ public sealed class LeadRoutingService
         if (property?.Agent is { IsActive: true } advisor && advisor.Id != excludeUserId)
             return (advisor, "Advisor on the property");
 
-        // Nothing owns it. By default it still goes to the least loaded salesperson, which is the behaviour
-        // that existed before; set Routing:AssignToLeastLoadedWhenUnowned to false to leave it in the
-        // unassigned pool for the admin to hand out instead.
+        // Nothing owns it. By default it still goes to a salesperson, which is the behaviour that existed before;
+        // set Routing:AssignToLeastLoadedWhenUnowned to false to leave it in the unassigned pool the admin hands out.
         if (!_assignUnowned) return (null, "Unowned: waiting for the admin to assign");
 
-        var sales = await _db.Users.AsNoTracking().Where(u => u.IsActive).ToListAsync(ct);
-        if (sales.Count == 0) return (null, "No team member available");
+        if (await TeamScope.WorkspaceHasTeamsAsync(_db, ct))
+        {
+            // The team that owns the unit: the advisor's team, or the team of whoever runs the development. A
+            // handover names the team to keep the book in when the unit itself names nobody.
+            var teamId = property?.Agent?.TeamId ?? await ProjectOwnerTeamAsync(resolvedProject, ct) ?? preferTeamId;
+            if (teamId is { } team)
+            {
+                var member = await LeastLoadedAsync(await StaffAsync(team, excludeUserId, ct), ct);
+                if (member is not null)
+                    return (member, Describe(member, await OpenCountAsync(member.Id, ct), "on the team"));
 
-        var salesIds = await (
+                var manager = await TeamManagerAsync(team, excludeUserId, ct);
+                if (manager is not null) return (manager, "Manager of the team that owns the unit");
+            }
+
+            // No team owns it, so it goes to the admin rather than to whichever desk happens to be free: one team's
+            // enquiry is not another team's work.
+            var admin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
+            if (admin is not null) return (admin, "No team owns it, so it goes to the admin");
+
+            return (null, "Unowned: waiting for the admin to assign");
+        }
+
+        var everyone = await _db.Users.AsNoTracking().Where(u => u.IsActive).ToListAsync(ct);
+        if (everyone.Count == 0) return (null, "No team member available");
+
+        var candidates = await StaffAsync(null, excludeUserId, ct);
+        if (candidates.Count == 0) candidates = everyone.Where(u => u.Id != excludeUserId).ToList();
+        if (candidates.Count == 0) return (null, "No team member available");
+
+        var chosen = await LeastLoadedAsync(candidates, ct);
+        if (chosen is null) return (null, "No team member available");
+        var load = await OpenCountAsync(chosen.Id, ct);
+        return (chosen, load == 0 ? "First in the rotation" : $"Least loaded ({load} open)");
+    }
+
+    private static string Describe(AppUser person, int load, string where) =>
+        load == 0 ? $"First in the rotation {where}" : $"Least loaded {where} ({load} open)";
+
+    /// <summary>The people who take enquiries on a team, or on the whole workspace when no team is named.</summary>
+    private async Task<List<AppUser>> StaffAsync(Guid? teamId, Guid? excludeUserId, CancellationToken ct)
+    {
+        var staffIds = await (
             from userRole in _db.UserRoles
             join role in _db.Roles on userRole.RoleId equals role.Id
             where role.Name == "Sales" || role.Name == "Manager"
             select userRole.UserId).ToListAsync(ct);
 
-        var candidates = sales.Where(u => salesIds.Contains(u.Id) && u.Id != excludeUserId).ToList();
-        if (candidates.Count == 0) candidates = sales.Where(u => u.Id != excludeUserId).ToList();
-        if (candidates.Count == 0) return (null, "No team member available");
+        var query = _db.Users.AsNoTracking().Where(user => user.IsActive);
+        if (teamId is { } team) query = query.Where(user => user.TeamId == team);
 
-        var openCounts = await _db.Leads.AsNoTracking()
-            .Where(l => l.OwnerId != null && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam)
-            .GroupBy(l => l.OwnerId!.Value)
-            .Select(g => new { OwnerId = g.Key, Count = g.Count() })
-            .ToListAsync(ct);
-
-        var chosen = candidates
-            .OrderBy(u => openCounts.FirstOrDefault(c => c.OwnerId == u.Id)?.Count ?? 0)
-            .ThenBy(u => u.CreatedAt)
-            .First();
-
-        var load = openCounts.FirstOrDefault(c => c.OwnerId == chosen.Id)?.Count ?? 0;
-        return (chosen, load == 0 ? "First in the rotation" : $"Least loaded ({load} open)");
+        var people = await query.ToListAsync(ct);
+        return people.Where(user => staffIds.Contains(user.Id) && user.Id != excludeUserId).ToList();
     }
 
-    public async Task<AppUser?> AssignAsync(Lead lead, CancellationToken ct = default, Guid? excludeUserId = null)
+    /// <summary>The one person a team is managed by, when they are still able to take work.</summary>
+    private async Task<AppUser?> TeamManagerAsync(Guid teamId, Guid? excludeUserId, CancellationToken ct)
     {
-        var (owner, reason) = await PickOwnerAsync(lead.PropertyId, lead.ProjectId, ct, excludeUserId);
+        var managerId = await _db.Teams.AsNoTracking()
+            .Where(team => team.Id == teamId && team.IsActive)
+            .Select(team => team.ManagerUserId)
+            .FirstOrDefaultAsync(ct);
+        if (managerId is not { } id || id == excludeUserId) return null;
+        return await _db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == id && user.IsActive, ct);
+    }
+
+    private async Task<List<AppUser>> AdminsAsync(Guid? excludeUserId, CancellationToken ct)
+    {
+        var adminIds = await (
+            from userRole in _db.UserRoles
+            join role in _db.Roles on userRole.RoleId equals role.Id
+            where role.Name == "Admin"
+            select userRole.UserId).ToListAsync(ct);
+
+        var admins = await _db.Users.AsNoTracking()
+            .Where(user => user.IsActive && adminIds.Contains(user.Id))
+            .ToListAsync(ct);
+        return admins.Where(user => user.Id != excludeUserId).ToList();
+    }
+
+    /// <summary>The team of whoever runs the development, when the enquiry names a project.</summary>
+    private async Task<Guid?> ProjectOwnerTeamAsync(Guid? projectId, CancellationToken ct)
+    {
+        if (projectId is not { } id) return null;
+        return await _db.Projects.AsNoTracking()
+            .Where(project => project.Id == id && project.Owner != null)
+            .Select(project => project.Owner!.TeamId)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private Task<int> OpenCountAsync(Guid userId, CancellationToken ct) =>
+        _db.Leads.AsNoTracking().CountAsync(lead => lead.OwnerId == userId &&
+                                                     lead.Status != LeadStatus.Closed && lead.Status != LeadStatus.Spam, ct);
+
+    /// <summary>The least busy of a set, oldest account first on a tie so the choice does not wander.</summary>
+    private async Task<AppUser?> LeastLoadedAsync(List<AppUser> candidates, CancellationToken ct)
+    {
+        if (candidates.Count == 0) return null;
+
+        var openCounts = await _db.Leads.AsNoTracking()
+            .Where(lead => lead.OwnerId != null && lead.Status != LeadStatus.Closed && lead.Status != LeadStatus.Spam)
+            .GroupBy(lead => lead.OwnerId!.Value)
+            .Select(group => new { OwnerId = group.Key, Count = group.Count() })
+            .ToListAsync(ct);
+
+        return candidates
+            .OrderBy(user => openCounts.FirstOrDefault(row => row.OwnerId == user.Id)?.Count ?? 0)
+            .ThenBy(user => user.CreatedAt)
+            .First();
+    }
+
+    public async Task<AppUser?> AssignAsync(Lead lead, CancellationToken ct = default, Guid? excludeUserId = null,
+        Guid? preferTeamId = null)
+    {
+        var (owner, reason) = await PickOwnerAsync(lead.PropertyId, lead.ProjectId, ct, excludeUserId, preferTeamId);
         if (owner is null) return null;
 
         lead.OwnerId = owner.Id;
@@ -120,10 +212,14 @@ public sealed class LeadRoutingService
             .OrderBy(l => l.CreatedAt)
             .ToListAsync(ct);
 
+        // The book stays in the team it was worked in: an account being emptied hands its enquiries to its own
+        // colleagues first, and only an enquiry whose unit names nobody falls through to the admin.
+        var teamId = await TeamScope.TeamOfUserAsync(_db, fromUserId, ct);
+
         var rows = new List<HandoverRow>(leads.Count);
         foreach (var lead in leads)
         {
-            var owner = await AssignAsync(lead, ct, fromUserId);
+            var owner = await AssignAsync(lead, ct, fromUserId, teamId);
             if (owner is null)
             {
                 lead.OwnerId = null;

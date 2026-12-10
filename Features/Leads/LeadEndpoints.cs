@@ -3,6 +3,7 @@ using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
+using Enhance.Api.Features.Teams;
 using Enhance.Api.Infrastructure.Leads;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
@@ -49,9 +50,14 @@ public static class LeadEndpoints
     /// An enquiry carries a visitor's name, phone, email and the assistant transcript. A salesperson or an editor
     /// works the enquiries that are theirs and cannot read or move anybody else's, including an unassigned one,
     /// which belongs to whoever can assign it.
+    ///
+    /// <para>A manager works their team's enquiries, and the ones nobody owns yet on the units their team works -
+    /// the same rule the team calendar and the viewings list ask, from the same resolver.</para>
     /// </summary>
-    private static bool MayWork(ClaimsPrincipal principal, Lead lead) =>
-        IsManager(principal) || (lead.OwnerId is { } owner && owner == CurrentUserId(principal));
+    private static bool MayWork(TeamAccess access, Lead lead) =>
+        access.CoversOwner(lead.OwnerId) ||
+        (lead.OwnerId is null &&
+         (access.CoversUnassigned(lead.Property?.AgentId) || access.CoversUnassigned(lead.Project?.OwnerId)));
 
     public static IEndpointRouteBuilder MapLeadEndpoints(this IEndpointRouteBuilder app)
     {
@@ -120,13 +126,21 @@ public static class LeadEndpoints
         {
             var query = db.Leads.AsNoTracking().Include(l => l.Property).Include(l => l.Owner).AsQueryable();
 
-            // A salesperson sees the enquiries they own. Managers and admins see the whole board. An unassigned
-            // enquiry is nobody's yet, and it carries a visitor's name, phone, email and the assistant transcript:
-            // it stays with the people who can assign it, which is what the viewing list already does.
-            if (!IsManager(principal))
+            // A salesperson sees the enquiries they own, a manager their team's, an admin the whole board. An
+            // unassigned enquiry is nobody's yet, and it carries a visitor's name, phone, email and the assistant
+            // transcript: it stays with the people who can assign it, which is what the viewing list already does.
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            if (!access.SeesAll)
             {
-                var me = CurrentUserId(principal);
-                query = query.Where(l => l.OwnerId == me);
+                var people = access.VisibleUserIds;
+                var units = access.ManagedMemberIds;
+                query = query.Where(l =>
+                    (l.OwnerId != null && people.Contains(l.OwnerId.Value))
+                    || (l.OwnerId == null &&
+                        ((l.Property != null && l.Property.AgentId != null && units.Contains(l.Property.AgentId.Value))
+                         || (l.Project != null && l.Project.OwnerId != null &&
+                             units.Contains(l.Project.OwnerId.Value)))));
             }
             if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<LeadStatus>(status, true, out var parsed))
                 query = query.Where(l => l.Status == parsed);
@@ -145,8 +159,11 @@ public static class LeadEndpoints
 
         admin.MapPatch("/{id:guid}/status", async (Guid id, LeadStatusRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
-            var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct);
-            if (lead is null || !MayWork(principal, lead)) return ApiResults.NotFound("Lead not found.");
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var lead = await db.Leads.Include(l => l.Property).Include(l => l.Project)
+                .FirstOrDefaultAsync(l => l.Id == id, ct);
+            if (lead is null || !MayWork(access, lead)) return ApiResults.NotFound("Lead not found.");
             if (!Enum.TryParse<LeadStatus>(request.Status, true, out var parsed))
                 return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
             lead.Status = parsed;
@@ -168,10 +185,16 @@ public static class LeadEndpoints
         })
         .WithName("SetLeadVip");
 
-        admin.MapGet("/routing", async (AppDbContext db, CancellationToken ct) =>
+        admin.MapGet("/routing", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
+            // The board a manager hands work out from is their own team's: the rows are the people they may assign
+            // to, and the counters are that team's work. The admin's board is the whole workspace.
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+
             var now = DateTimeOffset.UtcNow;
-            var leads = await db.Leads.AsNoTracking().Include(l => l.Owner).ToListAsync(ct);
+            var leads = await db.Leads.AsNoTracking().Include(l => l.Owner).Include(l => l.Property).Include(l => l.Project)
+                .ToListAsync(ct);
             var users = await db.Users.AsNoTracking().ToListAsync(ct);
             var salesIds = await (
                 from userRole in db.UserRoles
@@ -179,20 +202,27 @@ public static class LeadEndpoints
                 where role.Name == "Sales" || role.Name == "Manager"
                 select userRole.UserId).ToListAsync(ct);
 
-            var team = users.Where(u => salesIds.Contains(u.Id)).Select(u =>
+            bool OnTheBoard(Lead lead) =>
+                access.CoversOwner(lead.OwnerId) ||
+                (lead.OwnerId is null && (access.CoversUnassigned(lead.Property?.AgentId) ||
+                                          access.CoversUnassigned(lead.Project?.OwnerId)));
+
+            var mine = leads.Where(OnTheBoard).ToList();
+
+            var team = users.Where(u => salesIds.Contains(u.Id) && access.CoversPerson(u.Id)).Select(u =>
             {
-                var mine = leads.Where(l => l.OwnerId == u.Id).ToList();
-                var open = mine.Where(l => l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam).ToList();
+                var theirs = mine.Where(l => l.OwnerId == u.Id).ToList();
+                var open = theirs.Where(l => l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam).ToList();
                 return new RoutingRowDto(u.Id, u.FullName, u.Email ?? string.Empty, open.Count,
                     open.Count(l => l.NextStepDueAt is not null && l.NextStepDueAt <= now),
-                    mine.Count(l => l.Status == LeadStatus.Closed && l.ClosedAt >= now.AddDays(-30)),
-                    mine.OrderByDescending(l => l.AssignedAt).Select(l => l.AssignedAt).FirstOrDefault());
+                    theirs.Count(l => l.Status == LeadStatus.Closed && l.ClosedAt >= now.AddDays(-30)),
+                    theirs.OrderByDescending(l => l.AssignedAt).Select(l => l.AssignedAt).FirstOrDefault());
             }).OrderByDescending(r => r.OpenLeads).ToList();
 
             return Results.Ok(new RoutingDto(
-                leads.Count(l => l.OwnerId == null),
-                leads.Count(l => l.OwnerId != null && l.NextStepDueAt != null && l.NextStepDueAt <= now &&
-                                 l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam),
+                mine.Count(l => l.OwnerId == null),
+                mine.Count(l => l.OwnerId != null && l.NextStepDueAt != null && l.NextStepDueAt <= now &&
+                                l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam),
                 team));
         })
         .WithName("GetLeadRouting");
@@ -203,10 +233,17 @@ public static class LeadEndpoints
             // Handing an enquiry to a person is the manager's move. If a salesperson could do it they could assign
             // themselves any enquiry in the workspace, which is the scoping above undone in one request.
             if (!IsManager(principal)) return ApiResults.Forbidden("Only an admin or a manager can assign an enquiry.");
-            var lead = await db.Leads.Include(l => l.Property).FirstOrDefaultAsync(l => l.Id == id, ct);
-            if (lead is null) return ApiResults.NotFound("Lead not found.");
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var lead = await db.Leads.Include(l => l.Property).Include(l => l.Project)
+                .FirstOrDefaultAsync(l => l.Id == id, ct);
+            if (lead is null || !MayWork(access, lead)) return ApiResults.NotFound("Lead not found.");
             var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
             if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+            // Handing work out is inside the team: a manager cannot pass an enquiry to another team's desk, and
+            // cannot reach for one that belongs to another team in the first place.
+            if (!access.CoversPerson(owner.Id))
+                return ApiResults.Forbidden("That person is not on your team.");
 
             lead.OwnerId = owner.Id;
             lead.AssignedAt = DateTimeOffset.UtcNow;
@@ -221,8 +258,11 @@ public static class LeadEndpoints
 
         admin.MapPut("/{id:guid}/next-step", async (Guid id, NextStepRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
-            var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct);
-            if (lead is null || !MayWork(principal, lead)) return ApiResults.NotFound("Lead not found.");
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var lead = await db.Leads.Include(l => l.Property).Include(l => l.Project)
+                .FirstOrDefaultAsync(l => l.Id == id, ct);
+            if (lead is null || !MayWork(access, lead)) return ApiResults.NotFound("Lead not found.");
             lead.NextStep = request.NextStep?.Trim();
             lead.NextStepDueAt = request.DueAt;
             await db.SaveChangesAsync(ct);
