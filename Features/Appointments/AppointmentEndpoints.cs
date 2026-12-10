@@ -120,6 +120,59 @@ public static class AppointmentEndpoints
         })
         .WithName("GetAppointmentCalendar");
 
+        // Booking from the back office: the desk writes the appointment straight onto a broker's diary. The customer
+        // details and the time are checked by the same rules the public form uses; who it may be booked for is the
+        // team boundary, not a second rule.
+        appointments.MapPost("/", async (AppointmentBookingRequest request, AppDbContext db, ViewingSchedule schedule,
+            ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+
+            var errors = AppointmentBooking.Customer(request.Name, request.Email, request.Phone, request.Notes);
+            if (errors.Any) return errors.Problem();
+
+            var property = await db.Properties.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == request.PropertyId, ct);
+            if (property is null)
+                return new FieldErrors().Custom("propertyId", true,
+                    "propertyId must be a unit in this workspace.").Problem();
+
+            var start = request.StartsAt.ToUniversalTime();
+            if (AppointmentBooking.RefuseStart(start, schedule) is { } refused) return refused;
+
+            var broker = request.BrokerId ?? access.ViewerId;
+            if (!access.CoversPerson(broker))
+                return ApiResults.Forbidden("You can book on your own diary. A workspace admin can open the team's for you.");
+
+            var end = start.AddMinutes(schedule.SlotMinutes);
+            if (await AppointmentBooking.IsBusyAsync(db, property.Id, broker, start, end, null, ct))
+                return AppointmentBooking.Taken(
+                    await AppointmentBooking.NextFreeAsync(db, property.Id, broker, start, schedule, null, ct), schedule);
+
+            var viewing = new Viewing
+            {
+                PropertyId = property.Id,
+                Name = request.Name.Trim(),
+                Email = request.Email.Trim().ToLowerInvariant(),
+                Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+                Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+                StartsAt = start,
+                DurationMinutes = schedule.SlotMinutes,
+                // The desk booked it while the customer was on the phone, so the appointment is already agreed with
+                // both sides. A booking that arrives through the public form still starts as a request.
+                Status = ViewingStatus.Confirmed,
+                OwnerId = broker
+            };
+            db.Viewings.Add(viewing);
+            await db.SaveChangesAsync(ct);
+
+            viewing.Property = property;
+            viewing.Owner = await db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == broker, ct);
+            return Results.Created($"/api/admin/appointments/{viewing.Id}", viewing.ToDto());
+        })
+        .WithName("CreateAppointment");
+
         return app;
     }
 
