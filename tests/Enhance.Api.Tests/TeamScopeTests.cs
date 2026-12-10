@@ -144,6 +144,29 @@ public sealed class TeamScopeTests
         return viewing.Id;
     }
 
+    /// <summary>An appointment with the customer's enquiry attached, the way a real booking carries one.</summary>
+    private async Task<Guid> SeedAppointmentWithLeadAsync(Fixture workspace, Guid ownerId, Guid leadId, string name)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var viewing = new Viewing
+        {
+            TenantId = workspace.TenantId,
+            PropertyId = workspace.PropertyId,
+            LeadId = leadId,
+            Name = name,
+            Email = $"take-{Guid.NewGuid():N}@example.com",
+            StartsAt = DateTimeOffset.UtcNow.AddDays(4),
+            DurationMinutes = 60,
+            Status = ViewingStatus.Confirmed,
+            OwnerId = ownerId
+        };
+        db.Viewings.Add(viewing);
+        await db.SaveChangesAsync();
+        return viewing.Id;
+    }
+
     /// <summary>A unit in the fixture workspace, worked by the person named, so "the team that owns the unit" is real.</summary>
     private async Task<Guid> UnitAsync(Api api, Fixture workspace, Guid? agentId, string title)
     {
@@ -781,5 +804,39 @@ public sealed class TeamScopeTests
             .GetProperty("closed").GetInt32() >= 1);
         Assert.Equal(0, monthly.Single(row => row.GetProperty("period").GetString() == opened)
             .GetProperty("closed").GetInt32());
+    }
+    [Fact]
+    public async Task A_manager_cannot_take_another_team_s_appointment_or_the_enquiry_with_it()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Take A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Take B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        // Team B's appointment, with the customer's enquiry travelling with it.
+        var lead = await SeedLeadAsync(workspace, workspace.BrokerB, null, "Team B customer");
+        var appointment = await SeedAppointmentWithLeadAsync(workspace, workspace.BrokerB, lead, "Team B appointment");
+
+        // Team A's manager tries to take it for their own broker, by id.
+        var attempt = await api.PutAsync($"/api/admin/viewings/{appointment}/owner",
+            new { ownerId = workspace.BrokerA }, workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.Forbidden, attempt.StatusCode);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var after = await db.Viewings.IgnoreQueryFilters().AsNoTracking().FirstAsync(row => row.Id == appointment);
+        Assert.Equal(workspace.BrokerB, after.OwnerId);
+        // The enquiry does not follow an appointment that never moved.
+        var leadAfter = await db.Leads.IgnoreQueryFilters().AsNoTracking().FirstAsync(row => row.Id == lead);
+        Assert.Equal(workspace.BrokerB, leadAfter.OwnerId);
+
+        // Their own team's appointment still moves, so the refusal is about the row and not about the route.
+        var own = await SeedAppointmentAsync(workspace, workspace.BrokerA, "Team A appointment");
+        var moved = await api.PutAsync($"/api/admin/viewings/{own}/owner", new { ownerId = workspace.ManagerA },
+            workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
     }
 }
