@@ -80,13 +80,6 @@ public static class ComponentRegistry
     /// </summary>
     public const string PlatformDelete = "platform.delete";
 
-    /// <summary>
-    /// Recording that a company's broker licence was checked, and withdrawing that when it no longer holds. Every
-    /// workspace starts unlicensed, and an owner will only appoint a company the platform has verified, so without
-    /// this switch the appointment rule refuses everybody.
-    /// </summary>
-    public const string PlatformLicence = "platform.licence";
-
     /// <summary>The only role that holds the console components without a row saying so.</summary>
     public const string OperatorRole = "PlatformOwner";
 
@@ -134,9 +127,7 @@ public static class ComponentRegistry
         new(PlatformWorkspaces, "Workspace list", "Platform", PlatformModule, "Every workspace on the platform, what is inside each one, and the totals across all of them."),
         new(PlatformCreate, "Create a workspace", "Platform", PlatformModule, "Start a workspace on a free trial and hand it to its owner."),
         new(PlatformDeactivate, "Switch a workspace off", "Platform", PlatformModule, "Take a workspace offline, or bring it back, without deleting anything."),
-        new(PlatformDelete, "Delete a workspace", "Platform", PlatformModule, "Remove a workspace from the platform: its row and everything in it stay, its address stops working and its people cannot sign in. Reversible."),
-        new(PlatformLicence, "Verify a company's licence", "Platform", PlatformModule,
-            "Record the licence number, the authority that issued it and the note saying what was checked, or withdraw a verification with a reason. An owner can only appoint a company that holds a verification."),
+        new(PlatformDelete, "Delete a workspace", "Platform", PlatformModule, "Remove a workspace from the platform: its row and everything in it stay, its address stops working and its people cannot sign in. Reversible.")
     };
 
     public static bool Exists(string key) => All.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));

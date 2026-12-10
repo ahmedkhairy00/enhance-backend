@@ -34,16 +34,6 @@ public sealed class TenantBindingMiddleware
             return;
         }
 
-        // An owner's token is not a workspace token. It names no workspace on purpose, because the person it names
-        // works with several companies and belongs to none of them. Without this line the fallback below would look
-        // his id up among the users and answer "this account is not in this workspace": the right answer for the
-        // wrong reason, and one that would change the day an owner id matched a user id. Refused for what it is.
-        if (context.User.HasClaim(c => c.Type == OwnerClaims.OwnerClaim))
-        {
-            await RejectAsync(context, log, "this token belongs to a unit owner, not to a workspace");
-            return;
-        }
-
         Guid workspaceId;
         var claim = context.User.FindFirst(TokenService.TenantClaim)?.Value;
         if (Guid.TryParse(claim, out var claimed))
