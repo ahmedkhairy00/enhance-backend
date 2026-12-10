@@ -16,8 +16,10 @@ Development uses SQLite (`App_Data/enhance.db`), writes media to `storage/` and 
 The first run creates the schema and seeds one tenant, five languages, an admin user, three projects,
 eight properties with generated media, six leads and the site content in English and Arabic.
 
-Four demonstration workspaces, two in Egypt and two in the UAE, come with a seed of their own. It is on by
-default; turn it off with `Seed__DemoTenants=false`.
+Four demonstration workspaces, two in Egypt and two in the UAE, come with a seed of their own. It is **off**
+unless you turn it on: set `Seed__DemoTenants=true`, and only on a demonstration box. Their sixteen accounts share
+passwords that are written in this repository, which is why the switch defaults to off and why production refuses it
+outright.
 
 Each one has an admin, two brokers and a sales manager, a project and five properties with Arabic
 translations. `docs/DEPLOY_SETTINGS.md` describes what each switch creates on its own; the logins are the ones

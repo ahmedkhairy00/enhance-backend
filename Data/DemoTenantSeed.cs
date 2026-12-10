@@ -11,13 +11,18 @@ namespace Enhance.Api.Data;
 /// staff accounts and its own small catalogue. Every name here is an invented demo brand, not a claim about a real
 /// business, because the whole point is to show a visitor what a workspace looks like when it is not the first one.
 ///
-/// It runs behind its own switch, <c>Seed:DemoTenants</c>, which is separate from <c>Seed:Enabled</c> and on
-/// unless somebody turns it off. Ordinary seeding cannot produce any of this, and this cannot touch the workspace
-/// the owner already has: it only ever creates workspaces that are not there yet, and every row it writes is
-/// stamped with the demo tenant's own key. Every demo slug starts with <see cref="SlugPrefix"/>.
+/// It runs behind its own switch, <c>Seed:DemoTenants</c>, which is separate from <c>Seed:Enabled</c> and <b>off
+/// everywhere unless someone turns it on</b>: the shipped <c>appsettings.json</c> sets it to false, and the code
+/// treats a missing value as false. Production refuses it even when it is asked for, and logs the refusal. Ordinary
+/// seeding cannot produce any of this, and this cannot touch the workspace the owner already has: it only ever
+/// creates workspaces that are not there yet, and every row it writes is stamped with the demo tenant's own key.
+/// Every demo slug starts with <see cref="SlugPrefix"/>.
 ///
-/// The passwords are literals on purpose. They are demo logins meant to be handed to people, this is the only
-/// place in the project where a password is written down, and the switch above is the only way they can exist.
+/// The passwords are literals on purpose, and that is exactly why the switch is off by default: this file is in a
+/// public repository, so anyone can read all sixteen of them. A real customer's platform must never carry an account
+/// whose password is in the source. Turning this on is a deliberate act for a demonstration box, and the accounts it
+/// creates are worth removing - the console's delete route marks the workspace and its people can no longer sign in -
+/// the moment the demonstration is over.
 /// </summary>
 public static class DemoTenantSeed
 {

@@ -11,7 +11,8 @@ first start. Secrets are never written here: they live in the vault and are set 
    sets it explicitly to `true`. Outside Development the seed never invents an admin password: on a fresh database
    without `Seed__AdminPassword` the whole seed is skipped, one warning says why, and the API starts and serves with
    no workspace rather than refusing to start.
-4. Seeds the four demo workspaces when `Seed:DemoTenants` is true, which is also the default.
+4. Seeds the four demo workspaces only when `Seed:DemoTenants` is deliberately true. It is false in the shipped
+   configuration and a missing value reads as false, so a normal start never creates them.
 
 Steps 3 and 4 run **after** the API is already answering requests, five seconds after it starts, in the background.
 They are the slow, heavy part of a first start (the seed photographs alone run through the image pipeline and write
@@ -23,16 +24,17 @@ site falls back to its bundled pictures.
 
 ### The two switches
 
-They are separate on purpose, and neither one implies the other. Both default to **on**, so a start that sets nothing
-creates the owner's workspace and the four demo workspaces.
+They are separate on purpose, and neither one implies the other. `Seed__Enabled` defaults to **on**;
+`Seed__DemoTenants` defaults to **off**, so a start that sets nothing creates the owner's workspace and none of the
+demo ones.
 
 | | `Seed__Enabled` off | `Seed__Enabled` on (default) |
 | --- | --- | --- |
-| **`Seed__DemoTenants` on (default)** | The four demo workspaces and nothing else. | The owner's workspace and the four demo workspaces. |
-| **`Seed__DemoTenants` off** | Nothing is seeded. | The owner's workspace only, exactly as it was before the demo workspaces existed. |
+| **`Seed__DemoTenants` on (asked for on purpose)** | The four demo workspaces and nothing else. | The owner's workspace and the four demo workspaces. |
+| **`Seed__DemoTenants` off (default)** | Nothing is seeded. | The owner's workspace only, exactly as it was before the demo workspaces existed. |
 
 What a bare production start does, stated plainly: it creates the workspace the site resolves at its own host, with
-`admin@enhance.local` and the password `Seed__AdminPassword` supplies, and the four demo workspaces beside it. If
+`admin@enhance.local` and the password `Seed__AdminPassword` supplies. It does not create the demo workspaces. If
 `Seed__AdminPassword` is missing on a fresh database, nothing is seeded at all (no tenant row, no demo workspaces), a
 single warning is logged, and the API starts normally: a site with an empty catalogue can be fixed by setting the
 variable and restarting, an API that will not start cannot. On a database that already holds the owner's workspace the
@@ -99,7 +101,7 @@ sections.
 | `Media__WorkspaceQuotaBytes` | `3221225472` (3 GB) while storage is local; `8589934592` once media lives in R2 |
 | `Swagger__Enabled` | `false` |
 | `Seed__Enabled` | `true` |
-| `Seed__DemoTenants` | unset; the default is `true` |
+| `Seed__DemoTenants` | `false`; leave it unset and it stays off |
 | `Seed__Media` | unset; the default is `true` (set `false` to seed without photographs) |
 | `Tenancy__DefaultSlug` | `enahnce` (the first label of the site's own host) |
 | `Cors__AllowedOrigins__0` | the Vercel site origin, exactly as the browser sends it |
@@ -179,9 +181,10 @@ until they are deleted by hand.
 5. **Sign in** on the admin URL with that account and set the brand name, the languages and the site content. Nothing
    the site shows is hard-coded in the frontend, so this is configuration rather than a deploy.
 6. **Seeding runs in production, on purpose.** It creates the workspace the site resolves at its host, with the
-   admin whose password is `Seed__AdminPassword`, and the four demo workspaces. On a database that is already seeded
-   it exits early and changes nothing. `Seed__Enabled=false` is the way to stop it.
-7. `Seed__DemoTenants` turns the four demonstration workspaces off on their own, and touches nothing else.
+   admin whose password is `Seed__AdminPassword`. On a database that is already seeded it exits early and changes
+   nothing. `Seed__Enabled=false` is the way to stop it.
+7. The four demonstration workspaces are never seeded unless `Seed__DemoTenants` is turned on by hand, and
+   production refuses even then. Their accounts share passwords that are in this repository.
 
 ## Still missing before this is a real site
 

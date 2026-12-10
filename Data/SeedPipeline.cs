@@ -18,12 +18,14 @@ public static class SeedPipeline
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        // Both switches default to on, and neither implies the other.
+        // Seeding itself defaults to on; the demo workspaces below do not, and neither switch implies the other.
         var seedEnabled = Settings.ReadBool(config, "Seed:Enabled") ?? true;
 
-        // Demo workspaces are a demonstration, not a default. They hold invented companies and fixed passwords, so
-        // a deployment has to ask for them by name, and production refuses even when it asks: a real customer's
-        // platform must never carry accounts whose password is in the repository.
+        // Demo workspaces are a demonstration, not a default, and the shipped configuration says so: the switch is
+        // false in appsettings.json and a missing value reads as false. They hold invented companies and sixteen
+        // fixed passwords that anyone can read in this public repository, so a deployment has to ask for them by
+        // name, and production refuses even when it asks: a real customer's platform must never carry an account
+        // whose password is in the source.
         var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
         var askedForDemo = Settings.ReadBool(config, DemoTenantSeed.ConfigKey) ?? false;
         var demoTenants = askedForDemo && !environment.IsProduction();
