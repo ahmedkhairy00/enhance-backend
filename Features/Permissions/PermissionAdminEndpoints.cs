@@ -1,4 +1,4 @@
-using Enhance.Api.Common;
+﻿using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
@@ -86,7 +86,7 @@ public static class PermissionAdminEndpoints
             {
                 var row = rows.FirstOrDefault(r => string.Equals(r.ComponentKey, c.Key, StringComparison.OrdinalIgnoreCase));
                 return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description,
-                    row?.IsVisible ?? ComponentRegistry.DefaultVisible(c.ModuleKey, [roleName]),
+                    row?.IsVisible ?? ComponentRegistry.DefaultVisible(c.Key, c.ModuleKey, [roleName]),
                     row is null ? "default" : "role", null);
             }).ToList();
 
@@ -120,7 +120,7 @@ public static class PermissionAdminEndpoints
                     return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description, byRole.IsVisible, "role", winningRole);
 
                 return new PermissionComponentDto(c.Key, c.ModuleKey, c.Label, c.Description,
-                    ComponentRegistry.DefaultVisible(c.ModuleKey, roles), "default", null);
+                    ComponentRegistry.DefaultVisible(c.Key, c.ModuleKey, roles), "default", null);
             }).ToList();
 
             var counts = new PermissionCountsDto(components.Count(c => c.Visible), components.Count, null, userRows.Count);
@@ -372,7 +372,7 @@ public static class PermissionAdminEndpoints
         var on = ComponentRegistry.All.Count(c =>
         {
             var row = rows.FirstOrDefault(r => string.Equals(r.ComponentKey, c.Key, StringComparison.OrdinalIgnoreCase));
-            return row?.IsVisible ?? true;
+            return row?.IsVisible ?? ComponentRegistry.DefaultVisible(c.Key, c.ModuleKey, [roleName]);
         });
         return new PermissionCountsDto(on, ComponentRegistry.All.Count, rows.Count, null);
     }
@@ -391,7 +391,7 @@ public static class PermissionAdminEndpoints
             var own = userRows.FirstOrDefault(r => string.Equals(r.ComponentKey, c.Key, StringComparison.OrdinalIgnoreCase));
             if (own is not null) return own.IsVisible;
             var byRole = roleRows.FirstOrDefault(r => string.Equals(r.ComponentKey, c.Key, StringComparison.OrdinalIgnoreCase));
-            return byRole?.IsVisible ?? true;
+            return byRole?.IsVisible ?? ComponentRegistry.DefaultVisible(c.Key, c.ModuleKey, roles);
         });
         return new PermissionCountsDto(on, ComponentRegistry.All.Count, null, userRows.Count);
     }

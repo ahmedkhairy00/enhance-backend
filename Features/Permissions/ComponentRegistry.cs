@@ -1,6 +1,12 @@
-namespace Enhance.Api.Features.Permissions;
+﻿namespace Enhance.Api.Features.Permissions;
 
-public sealed record ComponentEntry(string Key, string Label, string Group, string ModuleKey, string Description);
+/// <summary>
+/// One switch. <c>DefaultRoles</c> narrows a component that is not the whole workspace's furniture: when it is set,
+/// the component is on for those roles and off for everyone else until a row says otherwise. Null means the module's
+/// own default, which is what almost every component wants.
+/// </summary>
+public sealed record ComponentEntry(string Key, string Label, string Group, string ModuleKey, string Description,
+    IReadOnlyList<string>? DefaultRoles = null);
 
 public sealed record ModuleEntry(string Key, string Label);
 
@@ -29,6 +35,16 @@ public static class ComponentRegistry
     /// an admin turning it off for a person or a role stops the report for exactly them.
     /// </summary>
     public const string AdminReportsScheduled = "admin.reports.scheduled";
+
+    /// <summary>
+    /// Everyone's appointments: the team calendar. A broker's own book is theirs by right; reading every colleague's
+    /// diary is a privilege the workspace hands over, so it is off for a broker until somebody grants it and can be
+    /// taken back the same way. It is one switch because it is one question: whose appointments may this person see.
+    /// </summary>
+    public const string AdminAppointmentsAll = "admin.appointments.all";
+
+    /// <summary>The roles that hold the team calendar without a row saying so: the two that run the desk.</summary>
+    public static readonly IReadOnlyList<string> AppointmentAdvisorRoles = ["Admin", "Manager"];
 
     public const string PlatformWorkspaces = "platform.workspaces";
     public const string PlatformCreate = "platform.create";
@@ -66,6 +82,9 @@ public static class ComponentRegistry
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles."),
         new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen."),
         new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades."),
+        new(AdminAppointmentsAll, "Everyone's appointments", "Admin", "admin",
+            "The whole team's calendar: every broker's appointments in one view, and opening another person's day.",
+            AppointmentAdvisorRoles),
         new(PlatformWorkspaces, "Workspace list", "Platform", PlatformModule, "Every workspace on the platform, what is inside each one, and the totals across all of them."),
         new(PlatformCreate, "Create a workspace", "Platform", PlatformModule, "Start a workspace on a free trial and hand it to its owner."),
         new(PlatformDeactivate, "Switch a workspace off", "Platform", PlatformModule, "Take a workspace offline, or bring it back, without deleting anything.")
@@ -75,13 +94,20 @@ public static class ComponentRegistry
 
     /// <summary>
     /// What a component is worth when no row mentions it. Everything a workspace owns is on for everyone: the site
-    /// and the back office are the workspace's own furniture. The console components are the exception and are on
-    /// for the operator alone, because they reach past the workspace: a Manager does not see every company on the
-    /// platform until someone hands them that component on purpose.
+    /// and the back office are the workspace's own furniture. Two things are not: a component that names its own
+    /// default roles is on for those alone, and the console components are on for the operator alone, because they
+    /// reach past the workspace: a Manager does not see every company on the platform until someone hands them that
+    /// component on purpose.
     /// </summary>
-    public static bool DefaultVisible(string moduleKey, IEnumerable<string> roles) =>
-        !string.Equals(moduleKey, PlatformModule, StringComparison.OrdinalIgnoreCase)
-        || roles.Any(role => string.Equals(role, OperatorRole, StringComparison.OrdinalIgnoreCase));
+    public static bool DefaultVisible(string key, string moduleKey, IEnumerable<string> roles)
+    {
+        var held = roles.ToList();
+        if (Entry(key)?.DefaultRoles is { Count: > 0 } allowed)
+            return held.Any(role => allowed.Contains(role, StringComparer.OrdinalIgnoreCase));
+
+        return !string.Equals(moduleKey, PlatformModule, StringComparison.OrdinalIgnoreCase)
+            || held.Any(role => string.Equals(role, OperatorRole, StringComparison.OrdinalIgnoreCase));
+    }
 
     public static ComponentEntry? Entry(string key) =>
         All.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase));

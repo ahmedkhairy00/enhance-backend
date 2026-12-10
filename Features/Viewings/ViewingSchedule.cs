@@ -1,4 +1,4 @@
-namespace Enhance.Api.Features.Viewings;
+﻿namespace Enhance.Api.Features.Viewings;
 
 /// <summary>
 /// The working hours a customer may book inside. The grid, the time zone, the notice period and how far
@@ -26,6 +26,10 @@ public sealed class ViewingSchedule
     }
 
     public string TimeZoneId { get; }
+
+    /// <summary>The workspace's own clock. Anything that groups by the day a person reads asks this, so the grid,
+    /// the slot list and the team calendar cannot disagree about where a day starts.</summary>
+    public TimeZoneInfo Zone => _zone;
     public int OpenHour { get; }
     public int CloseHour { get; }
     public int SlotMinutes { get; }

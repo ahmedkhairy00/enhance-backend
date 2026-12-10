@@ -1,4 +1,4 @@
-using Enhance.Api.Data;
+﻿using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
 using Microsoft.EntityFrameworkCore;
@@ -56,7 +56,7 @@ public static class ComponentResolver
             }
 
             result[component.Key] = new ResolvedComponent(component.Key,
-                ComponentRegistry.DefaultVisible(component.ModuleKey, ordered), "default", null);
+                ComponentRegistry.DefaultVisible(component.Key, component.ModuleKey, ordered), "default", null);
         }
 
         return result;

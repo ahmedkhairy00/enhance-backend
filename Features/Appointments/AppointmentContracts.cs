@@ -1,0 +1,18 @@
+using Enhance.Api.Features.Viewings;
+
+namespace Enhance.Api.Features.Appointments;
+
+/// <summary>One person whose appointments the calendar can show, with how many of them fall inside the range.</summary>
+public sealed record AppointmentBrokerDto(Guid Id, string Name, string? AvatarUrl, string Role, int Count);
+
+/// <summary>One day of the grid. Empty days are sent too, so the screen never has to guess at a gap.</summary>
+public sealed record AppointmentDayDto(string Date, IReadOnlyList<ViewingDto> Appointments);
+
+/// <summary>
+/// A whole calendar screen in one answer: the range, whose appointments it covers, the people on it and the days.
+/// <c>BrokerId</c> is the scope that was actually applied, so a screen that asked for one person and was given the
+/// team can tell the difference; null means everyone, including appointments nobody owns yet.
+/// </summary>
+public sealed record AppointmentCalendarDto(string TimeZone, DateTimeOffset From, DateTimeOffset To,
+    Guid ViewerId, bool CanSeeEveryone, Guid? BrokerId, int Unassigned, int Total,
+    IReadOnlyList<AppointmentBrokerDto> Brokers, IReadOnlyList<AppointmentDayDto> Days);

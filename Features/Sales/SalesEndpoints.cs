@@ -1,7 +1,8 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Enhance.Api.Features.Appointments;
 using Enhance.Api.Features.Viewings;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,8 +30,12 @@ public static class SalesEndpoints
         {
             if (!ViewingEndpoints.TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
             var target = ownerId ?? me;
-            if (target != me && !ViewingEndpoints.IsManager(principal))
-                return ApiResults.Forbidden("Only a manager can open another advisor's desk.");
+
+            // Opening a colleague's desk reads their diary, so it asks the same switch the team calendar asks.
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            if (target != me && !access.SeesEveryone)
+                return ApiResults.Forbidden("Only someone holding the team calendar can open another advisor's desk.");
 
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == target, ct);
             if (user is null) return ApiResults.NotFound("That person is not in this workspace.");
@@ -65,7 +70,7 @@ public static class SalesEndpoints
             var openCustomers = await db.Leads.AsNoTracking()
                 .CountAsync(l => l.OwnerId == target && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam, ct);
             var overdue = customers.Count(l => l.NextStepDueAt is not null && l.NextStepDueAt <= now);
-            var unassigned = ViewingEndpoints.IsManager(principal)
+            var unassigned = access.SeesEveryone
                 ? await db.Viewings.AsNoTracking().CountAsync(v => v.OwnerId == null
                     && (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed), ct)
                 : 0;

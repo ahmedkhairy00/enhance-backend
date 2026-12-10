@@ -1,4 +1,4 @@
-namespace Enhance.Api.Tests;
+﻿namespace Enhance.Api.Tests;
 
 /// <summary>Who a route answers to. The suite uses this to check the guard on every route, not a sample of them.</summary>
 public enum Auth
@@ -32,6 +32,7 @@ public static class RouteManifest
 {
     public static readonly Route[] All =
     {
+        new("GET", "/api/admin/appointments/", Auth.Staff, "/api/admin/appointments"),
         new("GET", "/api/admin/audiences", Auth.Manager, "/api/admin/audiences"),
         new("PUT", "/api/admin/billing/subscription", Auth.Admin, "/api/admin/billing/subscription"),
         new("GET", "/api/admin/campaigns/", Auth.Manager, "/api/admin/campaigns"),

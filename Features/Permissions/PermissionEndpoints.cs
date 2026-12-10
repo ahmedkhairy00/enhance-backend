@@ -1,4 +1,4 @@
-using Enhance.Api.Common;
+﻿using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
@@ -77,7 +77,7 @@ public static class PermissionEndpoints
             {
                 var own = userId is null ? null : overrides.FirstOrDefault(o => o.ComponentKey == c.Key && o.UserId == userId);
                 var byRole = roleName is null ? null : overrides.FirstOrDefault(o => o.ComponentKey == c.Key && o.RoleName == roleName);
-                var visible = own?.IsVisible ?? byRole?.IsVisible ?? ComponentRegistry.DefaultVisible(c.ModuleKey, roleName is null ? [] : [roleName]);
+                var visible = own?.IsVisible ?? byRole?.IsVisible ?? ComponentRegistry.DefaultVisible(c.Key, c.ModuleKey, roleName is null ? [] : [roleName]);
                 var source = own is not null ? "user" : byRole is not null ? "role" : "default";
                 return new ComponentStateDto(c.Key, c.Label, c.Group, c.Description, visible, source);
             }).ToList();

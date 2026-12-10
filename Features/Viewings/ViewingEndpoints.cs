@@ -1,8 +1,9 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
+using Enhance.Api.Features.Appointments;
 using Enhance.Api.Infrastructure.Leads;
 using Microsoft.EntityFrameworkCore;
 
@@ -145,11 +146,11 @@ public static class ViewingEndpoints
         {
             var query = db.Viewings.AsNoTracking().Include(v => v.Property).Include(v => v.Owner).AsQueryable();
 
-            if (!IsManager(principal) || mine == true)
-            {
-                if (!TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
-                query = query.Where(v => v.OwnerId == me);
-            }
+            // The same switch the team calendar asks: without it a person reads their own diary, and the list is
+            // not a way around the calendar.
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            if (!access.SeesEveryone || mine == true) query = query.Where(v => v.OwnerId == access.ViewerId);
 
             if (from is not null) query = query.Where(v => v.StartsAt >= from);
             if (to is not null) query = query.Where(v => v.StartsAt < to);
@@ -167,11 +168,11 @@ public static class ViewingEndpoints
             var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Owner)
                 .FirstOrDefaultAsync(v => v.Id == id, ct);
             if (viewing is null) return ApiResults.NotFound("That viewing is not on the calendar.");
-            if (!IsManager(principal))
-            {
-                if (!TryGetUserId(principal, out var me)) return ApiResults.Forbidden();
-                if (viewing.OwnerId != me) return ApiResults.Forbidden("That appointment belongs to another advisor.");
-            }
+
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            if (viewing.OwnerId != access.ViewerId && !access.SeesEveryone)
+                return ApiResults.Forbidden("That appointment belongs to another advisor.");
 
             if (!Enum.TryParse<ViewingStatus>(request.Status, true, out var next))
                 return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
