@@ -11,6 +11,12 @@ public class AppUser : IdentityUser<Guid>, ITenantEntity, ISoftDeletable
     public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    /// <summary>
+    /// The team this person works in, or null when they are on none. One team per person, and the value the whole
+    /// team boundary reads: moving somebody is this one column, and every read follows it on the next request.
+    /// </summary>
+    public Guid? TeamId { get; set; }
+
     public ICollection<Property> Properties { get; set; } = new List<Property>();
     public ICollection<EmailCampaign> Campaigns { get; set; } = new List<EmailCampaign>();
 

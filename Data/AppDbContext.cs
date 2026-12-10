@@ -22,6 +22,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
 
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<Developer> Developers => Set<Developer>();
+    public DbSet<Team> Teams => Set<Team>();
     public DbSet<Property> Properties => Set<Property>();
     public DbSet<PropertyFeature> PropertyFeatures => Set<PropertyFeature>();
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
@@ -87,6 +88,15 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         {
             e.Property(x => x.FullName).HasMaxLength(160);
             e.Property(x => x.JobTitle).HasMaxLength(120);
+        });
+
+        b.Entity<Team>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            // One team per name in a workspace, and one team per manager: the two facts the screen offers.
+            e.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.ManagerUserId });
+            e.HasOne(x => x.Manager).WithMany().HasForeignKey(x => x.ManagerUserId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<Developer>(e =>
@@ -420,6 +430,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<PropertyFeature>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Project>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<Developer>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<Team>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
         b.Entity<MediaAsset>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<MediaVariant>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Lead>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));

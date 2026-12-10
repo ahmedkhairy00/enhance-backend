@@ -39,6 +39,12 @@ public static class ComponentRegistry
     /// </summary>
     public const string AdminReportsMine = "admin.reports.mine";
 
+    /// <summary>
+    /// Teams: the record of who works in which team and who manages it. Its own switch because it is the admin's
+    /// structure, not a screen a broker or a manager reads.
+    /// </summary>
+    public const string AdminTeams = "admin.teams";
+
     public const string AdminListings = "admin.listings";
 
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
@@ -119,6 +125,8 @@ public static class ComponentRegistry
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
         new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", AdvisorRoles),
+        new(AdminTeams, "Teams", "Admin", "admin",
+            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ["Admin"]),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles.", ["Admin"]),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
             "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",

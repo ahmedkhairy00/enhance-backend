@@ -15,7 +15,8 @@ public sealed record AdminOverviewDto(
     string Scope = "workspace");
 
 public sealed record AdminUserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive,
-    string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl, string[] RoleLabels);
+    string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl, string[] RoleLabels,
+    Guid? TeamId = null, string? TeamName = null);
 
 public sealed record CreateUserRequest(string Email, string FullName, string Password, string Role, string? JobTitle);
 
@@ -83,9 +84,12 @@ public static class AdminEndpoints
                                where ids.Contains(ur.UserId)
                                select new { ur.UserId, Role = r.Name }).ToListAsync(ct);
 
+            var teamNames = await db.Teams.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct);
             var mapped = users.Select(u => new AdminUserDto(u.Id, u.Email ?? string.Empty, u.FullName, u.JobTitle, u.IsActive,
                 roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty).ToArray(), u.CreatedAt, u.AvatarUrl,
-                RoleLabels.Of(roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty)))).ToList();
+                RoleLabels.Of(roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty)),
+                u.TeamId,
+                u.TeamId is { } teamId && teamNames.TryGetValue(teamId, out var teamName) ? teamName : null)).ToList();
             return Results.Ok(new PagedResult<AdminUserDto>(mapped, currentPage, size, total));
         })
         .RequireComponent("admin.users");
