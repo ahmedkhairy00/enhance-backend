@@ -53,6 +53,18 @@ public sealed record TeamAccess(Guid ViewerId, bool SeesAll, IReadOnlySet<Guid> 
 /// </summary>
 public static class TeamScope
 {
+    /// <summary>The team a person is on right now, or null when they are on none.</summary>
+    public static Task<Guid?> TeamOfUserAsync(AppDbContext db, Guid userId, CancellationToken ct) =>
+        db.Users.AsNoTracking().Where(user => user.Id == userId).Select(user => user.TeamId)
+            .FirstOrDefaultAsync(ct);
+
+    /// <summary>
+    /// True when the workspace has a team, which is what switches the boundary on. A workspace with none is one
+    /// team, and every read keeps answering the way it did before teams existed.
+    /// </summary>
+    public static Task<bool> WorkspaceHasTeamsAsync(AppDbContext db, CancellationToken ct) =>
+        db.Teams.AsNoTracking().AnyAsync(team => team.IsActive, ct);
+
     public static async Task<TeamAccess?> ResolveAsync(AppDbContext db, ClaimsPrincipal principal, CancellationToken ct)
     {
         if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var viewer)) return null;

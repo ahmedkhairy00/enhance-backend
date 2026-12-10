@@ -171,26 +171,36 @@ public sealed class TeamAdminTests
     }
 
     /// <summary>
-    /// The other half of step one, pinned on purpose: teams exist, people are on them, and not one route answers
-    /// differently yet. When the boundary is switched on, this is the test that has to change, and it changing is the
-    /// proof that the change was deliberate.
+    /// This test used to pin the opposite: teams existed and nothing was scoped. The boundary is on now, so it pins
+    /// what the manager's board is instead - their team's work and nothing else - and that the reports, which are the
+    /// next step, still call the manager's set the workspace's.
     /// </summary>
     [Fact]
-    public async Task Teams_exist_and_nothing_is_scoped_yet()
+    public async Task A_manager_reads_their_team_s_board_and_the_reports_are_still_the_workspace()
     {
         using var api = new Api(_factory);
+        var resources = await _factory.ResourcesAsync();
         var tag = Guid.NewGuid().ToString("N")[..6];
-        var (managerId, managerToken, _) = await PersonAsync(api, "Manager", "scope" + tag);
-        var (sellerId, _, _) = await PersonAsync(api, "Sales", "scoped" + tag);
+        var (managerId, managerToken, _) = await PersonAsync(api, "Manager", "board" + tag);
+        var (sellerId, _, _) = await PersonAsync(api, "Sales", "board-seller" + tag);
 
-        var team = await CreateTeamAsync(api, $"Unscoped {tag}", managerId);
+        var team = await CreateTeamAsync(api, $"Board {tag}", managerId);
         Assert.True((await api.PutAsync($"/api/admin/users/{sellerId}/team",
             new { teamId = team.GetProperty("id").GetGuid() }, _factory.OperatorToken, ApiFactory.AlphaSlug)).IsSuccessStatusCode);
 
-        // The manager reads every enquiry in the workspace, exactly as before teams existed.
-        var managerLeads = await (await api.GetAsync("/api/admin/leads?pageSize=100", managerToken, ApiFactory.AlphaSlug)).BodyAsync();
-        var adminLeads = await (await api.GetAsync("/api/admin/leads?pageSize=100", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
-        Assert.Equal(adminLeads.GetProperty("total").GetInt32(), managerLeads.GetProperty("total").GetInt32());
+        // One enquiry on the team's desk, handed there by the admin.
+        var assigned = await api.PutAsync($"/api/admin/leads/{resources.AlphaLeadId}/owner",
+            new { ownerId = sellerId }, _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.True(assigned.IsSuccessStatusCode, await assigned.TextAsync());
+
+        var managerBoard = await (await api.GetAsync("/api/admin/leads?pageSize=100", managerToken, ApiFactory.AlphaSlug)).BodyAsync();
+        var adminBoard = await (await api.GetAsync("/api/admin/leads?pageSize=100", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
+
+        // The manager's board is their team's: the enquiry they were given, and none of the workspace's others.
+        Assert.Equal(1, managerBoard.GetProperty("total").GetInt32());
+        Assert.Equal(resources.AlphaLeadId,
+            managerBoard.GetProperty("items")[0].GetProperty("id").GetGuid());
+        Assert.True(adminBoard.GetProperty("total").GetInt32() >= managerBoard.GetProperty("total").GetInt32());
 
         // And the reports still call the manager's set the workspace's.
         var reports = await (await api.GetAsync("/api/admin/reports", managerToken, ApiFactory.AlphaSlug)).BodyAsync();

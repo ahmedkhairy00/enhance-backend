@@ -143,6 +143,56 @@ public sealed class TeamScopeTests
         return viewing.Id;
     }
 
+    /// <summary>A unit in the fixture workspace, worked by the person named, so "the team that owns the unit" is real.</summary>
+    private async Task<Guid> UnitAsync(Api api, Fixture workspace, Guid? agentId, string title)
+    {
+        var created = await api.PostAsync("/api/admin/properties", new
+        {
+            title, description = "A unit for the scope tests", type = "apartment", status = "available",
+            price = 900_000m, currency = "EGP", bedrooms = 2, bathrooms = 1, areaSqm = 120.0, city = "Cairo",
+            district = "New Cairo", isPublished = true, isFeatured = false, features = new[] { "Balcony" }
+        }, workspace.Token, workspace.Slug);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        if (agentId is { } agent)
+        {
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var property = await db.Properties.IgnoreQueryFilters().FirstAsync(p => p.Id == id);
+            property.AgentId = agent;
+            await db.SaveChangesAsync();
+        }
+
+        return id;
+    }
+
+    /// <summary>An enquiry written straight to the database, so the test says exactly who owns it.</summary>
+    private async Task<Guid> SeedLeadAsync(Fixture workspace, Guid? ownerId, Guid? propertyId, string name)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var lead = new Lead
+        {
+            TenantId = workspace.TenantId,
+            Name = name,
+            Email = $"lead-{Guid.NewGuid():N}@example.com",
+            Source = "test",
+            Status = LeadStatus.New,
+            OwnerId = ownerId,
+            AssignedAt = ownerId is null ? null : DateTimeOffset.UtcNow,
+            PropertyId = propertyId,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        db.Leads.Add(lead);
+        await db.SaveChangesAsync();
+        return lead.Id;
+    }
+
+    private static List<Guid> Leads(JsonElement body) =>
+        body.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+
     private static string Range()
     {
         var from = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-3)).ToString("yyyy-MM-dd");
@@ -365,5 +415,127 @@ public sealed class TeamScopeTests
         Assert.Equal(HttpStatusCode.OK,
             (await api.GetAsync($"/api/sales/workspace?ownerId={workspace.BrokerA}", workspace.ManagerBToken,
                 workspace.Slug)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_manager_reads_their_team_s_enquiries_and_hands_work_out_inside_it()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Enquiry A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Enquiry B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        // A unit team A works, with an enquiry on it nobody has picked up yet.
+        var unitA = await UnitAsync(api, workspace, workspace.BrokerA, "Unit A");
+        var brokerAsLead = await SeedLeadAsync(workspace, workspace.BrokerA, unitA, "A customer");
+        var waitingLead = await SeedLeadAsync(workspace, null, unitA, "Waiting customer");
+        var brokerBsLead = await SeedLeadAsync(workspace, workspace.BrokerB, null, "B customer");
+
+        // The list: the team's enquiries, plus the ones nobody owns yet on the units the team works.
+        var board = await api.GetAsync("/api/admin/leads?pageSize=100", workspace.ManagerAToken, workspace.Slug);
+        Assert.Equal(HttpStatusCode.OK, board.StatusCode);
+        var listed = Leads(await board.BodyAsync());
+        Assert.Contains(brokerAsLead, listed);
+        Assert.Contains(waitingLead, listed);
+        Assert.DoesNotContain(brokerBsLead, listed);
+
+        // A broker reads their own book and not the unowned enquiry, which belongs to whoever can assign it.
+        var brokerBoard = await (await api.GetAsync("/api/admin/leads?pageSize=100", workspace.BrokerAToken,
+            workspace.Slug)).BodyAsync();
+        var brokerListed = Leads(brokerBoard);
+        Assert.Contains(brokerAsLead, brokerListed);
+        Assert.DoesNotContain(waitingLead, brokerListed);
+        Assert.DoesNotContain(brokerBsLead, brokerListed);
+
+        // The routing board a manager hands work out from is their team's, rows and counters alike.
+        var routing = await (await api.GetAsync("/api/admin/leads/routing", workspace.ManagerAToken, workspace.Slug))
+            .BodyAsync();
+        var rows = routing.GetProperty("team").EnumerateArray().Select(row => row.GetProperty("ownerId").GetGuid())
+            .ToList();
+        Assert.Contains(workspace.ManagerA, rows);
+        Assert.Contains(workspace.BrokerA, rows);
+        Assert.DoesNotContain(workspace.BrokerB, rows);
+        Assert.Equal(1, routing.GetProperty("unassigned").GetInt32());
+
+        // Handing out is inside the team: to a colleague yes, to another team's broker no.
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await api.PutAsync($"/api/admin/leads/{waitingLead}/owner", new { ownerId = workspace.BrokerA },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PutAsync($"/api/admin/leads/{brokerAsLead}/owner", new { ownerId = workspace.BrokerB },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+
+        // And another team's enquiry is not there to work at all.
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.PatchAsync($"/api/admin/leads/{brokerBsLead}/status", new { status = "contacted" },
+                workspace.ManagerAToken, workspace.Slug)).StatusCode);
+
+        // The admin reads and hands out across both teams.
+        var adminBoard = await (await api.GetAsync("/api/admin/leads?pageSize=100", workspace.Token, workspace.Slug))
+            .BodyAsync();
+        Assert.Contains(brokerBsLead, Leads(adminBoard));
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await api.PutAsync($"/api/admin/leads/{brokerBsLead}/owner", new { ownerId = workspace.BrokerA },
+                workspace.Token, workspace.Slug)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_enquiry_that_names_no_unit_goes_to_the_admin_once_the_workspace_has_teams()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        // No team yet: the workspace is one team, so the enquiry goes into the rotation as it always did.
+        var before = await api.PostAsync("/api/leads", new { name = "Visitor One", email = "one@example.com" },
+            null, workspace.Slug);
+        Assert.Equal(HttpStatusCode.Created, before.StatusCode);
+        var beforeOwner = (await before.BodyAsync()).GetProperty("owner").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(beforeOwner));
+        Assert.NotEqual("Scope Owner", beforeOwner);
+
+        var team = await TeamAsync(api, workspace, "Routing team", workspace.ManagerA);
+        await MoveAsync(api, workspace, workspace.BrokerA, team);
+
+        // With a team in the workspace and no unit on the enquiry, nobody's team owns it: it goes to the admin
+        // rather than to whichever desk happens to be free.
+        var after = await api.PostAsync("/api/leads", new { name = "Visitor Two", email = "two@example.com" },
+            null, workspace.Slug);
+        Assert.Equal(HttpStatusCode.Created, after.StatusCode);
+        Assert.Equal("Scope Owner", (await after.BodyAsync()).GetProperty("owner").GetString());
+    }
+
+    [Fact]
+    public async Task Emptying_an_account_leaves_its_enquiries_with_its_own_team()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Handover A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Handover B", workspace.ManagerB);
+        var leaving = await PersonAsync(api, workspace.Slug, workspace.Token, "Sales", "handover-leaver");
+        await MoveAsync(api, workspace, leaving.Id, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        var unit = await UnitAsync(api, workspace, leaving.Id, "Leaver's unit");
+        var lead = await SeedLeadAsync(workspace, leaving.Id, unit, "Leaver's customer");
+
+        // The account is emptied: its enquiries move inside its own team, not to another team's broker. The API
+        // refuses to switch an account off while it still holds open enquiries, and names this route instead.
+        var off = await api.PatchAsync($"/api/admin/users/{leaving.Id}/active", new { isActive = false },
+            workspace.Token, workspace.Slug);
+        Assert.Equal(HttpStatusCode.Conflict, off.StatusCode);
+
+        var handover = await api.PostAsync($"/api/admin/users/{leaving.Id}/handover", new { }, workspace.Token,
+            workspace.Slug);
+        Assert.True(handover.IsSuccessStatusCode, await handover.TextAsync());
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var moved = await db.Leads.IgnoreQueryFilters().AsNoTracking().FirstAsync(row => row.Id == lead);
+        Assert.Equal(workspace.ManagerA, moved.OwnerId);
+        Assert.NotEqual(workspace.BrokerB, moved.OwnerId);
     }
 }
