@@ -307,5 +307,41 @@ END
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
         }
+
+        // One advisor cannot hold two live appointments in the same slot. The index is the guarantee; the booking
+        // endpoint's check before the write only exists to give the public form a good message when it wins the race.
+        // A database that booked two people into one slot before the index existed would fail to create it, so the
+        // duplicates are settled first: the earliest booking keeps the slot and the later ones are cancelled, never
+        // deleted, and the count is logged at Warning so the workspace can see it happened.
+        var duplicates = sqlite
+            ? "UPDATE \"Viewings\" SET \"Status\" = 'Cancelled', \"StatusReason\" = 'Duplicate slot: another booking already held this advisor at this time' "
+              + "WHERE \"Id\" IN (SELECT \"Id\" FROM (SELECT \"Id\", ROW_NUMBER() OVER (PARTITION BY \"TenantId\", \"OwnerId\", \"StartsAt\" ORDER BY \"CreatedAt\", \"Id\") AS \"Row\" "
+              + "FROM \"Viewings\" WHERE \"OwnerId\" IS NOT NULL AND \"Status\" <> 'Cancelled') WHERE \"Row\" > 1)"
+            : "UPDATE [Viewings] SET [Status] = 'Cancelled', [StatusReason] = 'Duplicate slot: another booking already held this advisor at this time' "
+              + "WHERE [Id] IN (SELECT [Id] FROM (SELECT [Id], ROW_NUMBER() OVER (PARTITION BY [TenantId], [OwnerId], [StartsAt] ORDER BY [CreatedAt], [Id]) AS [Row] "
+              + "FROM [Viewings] WHERE [OwnerId] IS NOT NULL AND [Status] <> 'Cancelled') AS ranked WHERE [Row] > 1)";
+
+#pragma warning disable EF1002 // both statements are compile-time constants, never user input
+        var cancelled = await db.Database.ExecuteSqlRawAsync(duplicates, ct);
+        if (cancelled > 0)
+            logger.LogWarning("Viewing slots: cancelled {Count} duplicate appointment(s) so one advisor holds one slot. They are kept, not deleted.", cancelled);
+
+        var slotIndexExists = sqlite
+            ? await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'index' AND name = 'IX_Viewings_Owner_Slot'")
+                .SingleAsync(ct) > 0
+            : await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sys.indexes WHERE name = 'IX_Viewings_Owner_Slot' AND object_id = OBJECT_ID('Viewings')")
+                .SingleAsync(ct) > 0;
+
+        if (!slotIndexExists)
+        {
+            var create = sqlite
+                ? "CREATE UNIQUE INDEX \"IX_Viewings_Owner_Slot\" ON \"Viewings\" (\"TenantId\", \"OwnerId\", \"StartsAt\") WHERE \"OwnerId\" IS NOT NULL AND \"Status\" <> 'Cancelled'"
+                : "CREATE UNIQUE INDEX [IX_Viewings_Owner_Slot] ON [Viewings] ([TenantId], [OwnerId], [StartsAt]) WHERE [OwnerId] IS NOT NULL AND [Status] <> 'Cancelled'";
+            await db.Database.ExecuteSqlRawAsync(create, ct);
+            logger.LogInformation("Schema patch applied: unique viewing slot index IX_Viewings_Owner_Slot");
+        }
+#pragma warning restore EF1002
     }
 }

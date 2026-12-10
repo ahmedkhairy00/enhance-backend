@@ -258,6 +258,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         // minute, 20 signups an hour) would be spent by the suite itself rather than by anything under test. They
         // stay in the application; the harness lifts them so a test measures its own subject.
         Set("RateLimiting__LeadsPerMinute", "100000");
+        Set("RateLimiting__ViewingsPerMinute", "100000");
         Set("RateLimiting__PublicPerMinute", "100000");
         Set("RateLimiting__SignupPerHour", "100000");
         Set("ASPNETCORE_ENVIRONMENT", "Testing");

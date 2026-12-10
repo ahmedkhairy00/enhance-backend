@@ -180,6 +180,14 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.StatusReason).HasMaxLength(300);
             e.HasIndex(x => x.StartsAt);
+            // One advisor cannot be in two places at once. The endpoint's check before the write is a courtesy
+            // that gives a good message; this index is what holds when two requests arrive together. A cancelled
+            // appointment releases the slot, and an appointment with no advisor yet is not an advisor's time, so
+            // neither of those is covered.
+            e.HasIndex(x => new { x.TenantId, x.OwnerId, x.StartsAt })
+                .IsUnique()
+                .HasFilter("[OwnerId] IS NOT NULL AND [Status] <> 'Cancelled'")
+                .HasDatabaseName("IX_Viewings_Owner_Slot");
             e.HasIndex(x => new { x.OwnerId, x.StartsAt });
             e.HasIndex(x => new { x.PropertyId, x.StartsAt });
             e.HasOne(x => x.Property).WithMany().HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);

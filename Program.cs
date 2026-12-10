@@ -251,6 +251,9 @@ var loginPerMinute = config.GetValue("RateLimiting:LoginPerMinute", 100);
 var signupPerHour = config.GetValue("RateLimiting:SignupPerHour", 20);
 var publicPerMinute = config.GetValue("RateLimiting:PublicPerMinute", 60);
 var leadsPerMinute = config.GetValue("RateLimiting:LeadsPerMinute", 30);
+// The booking form is the other anonymous write on the public site, and it puts a real appointment on a real
+// person's calendar. It starts at the enquiry form's limit and can be tuned on its own.
+var viewingsPerMinute = config.GetValue("RateLimiting:ViewingsPerMinute", leadsPerMinute);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -276,6 +279,8 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = publicPerMinute, Window = TimeSpan.FromMinutes(1) }));
     options.AddPolicy("leads", http => RateLimitPartition.GetFixedWindowLimiter("leads:" + Address(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = leadsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("viewings", http => RateLimitPartition.GetFixedWindowLimiter("viewings:" + Address(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = viewingsPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
 builder.Services.AddEndpointsApiExplorer();
 var swaggerEnabled = config.GetValue("Swagger:Enabled", true);

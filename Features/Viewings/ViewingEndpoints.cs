@@ -127,7 +127,24 @@ public static class ViewingEndpoints
                 OwnerId = owner?.Id
             };
             db.Viewings.Add(viewing);
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException ex) when (IsSlotTaken(ex))
+            {
+                // Two requests reached the same advisor and the same slot together. The check above is a
+                // courtesy that gives a good message when it wins the race; the unique index is what holds
+                // when it loses. The answer is the same one the check gives, so the public form can show it.
+                var taken = await NextFreeAsync(db, property.Id, owner?.Id, start, schedule, ct);
+                return Results.Problem(
+                    title: "That time was just taken",
+                    detail: taken.Count == 0
+                        ? "That time is no longer free. Pick another slot."
+                        : $"That time is no longer free. The next openings are {string.Join(", ", taken.Select(schedule.Label))}.",
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?> { ["alternatives"] = taken });
+            }
 
             if (owner is not null)
                 await routing.NotifyOwnerAsync(lead, owner, property.Title, "Enhance", ct);
@@ -137,6 +154,7 @@ public static class ViewingEndpoints
             return Results.Created($"/api/admin/viewings/{viewing.Id}", viewing.ToDto());
         })
         .WithName("BookViewing")
+        .RequireRateLimiting("viewings")
         .AllowAnonymous();
 
         var admin = app.MapGroup("/admin/viewings").WithTags("Admin: Viewings").RequireAuthorization("Staff");
@@ -227,6 +245,14 @@ public static class ViewingEndpoints
 
     internal static bool TryGetUserId(ClaimsPrincipal principal, out Guid id) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out id);
+
+    /// <summary>
+    /// True when the database refused the write because that advisor already holds that slot. Both providers
+    /// name the index in their message, so this works on SQL Server and on the SQLite the suite runs on.
+    /// </summary>
+    private static bool IsSlotTaken(DbUpdateException ex) =>
+        ex.ToString().Contains("IX_Viewings_Owner_Slot", StringComparison.OrdinalIgnoreCase) ||
+        ex.ToString().Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<HashSet<long>> BusyStartsAsync(AppDbContext db, Guid propertyId,
         DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken ct)
