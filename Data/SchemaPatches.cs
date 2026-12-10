@@ -201,12 +201,15 @@ CREATE INDEX IF NOT EXISTS "IX_Contracts_IssueDate" ON "Contracts" ("IssueDate")
 CREATE TABLE IF NOT EXISTS "ContractTemplates" (
     "Id" TEXT NOT NULL CONSTRAINT "PK_ContractTemplates" PRIMARY KEY,
     "TenantId" TEXT NOT NULL,
+    "Type" TEXT NOT NULL DEFAULT 'Sale',
     "LanguageCode" TEXT NOT NULL,
     "Body" TEXT NOT NULL,
     "UpdatedAt" TEXT NOT NULL,
     "UpdatedByUserId" TEXT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS "IX_ContractTemplates_TenantId_LanguageCode" ON "ContractTemplates" ("TenantId", "LanguageCode");
+-- The unique index on (TenantId, Type, LanguageCode) is created by EnsureContractTemplateTypeAsync, which first
+-- makes sure the column is there: a database that already has this table has no Type yet, and an index over a column
+-- that does not exist would fail the whole script.
 CREATE TABLE IF NOT EXISTS "ContractDocuments" (
     "Id" TEXT NOT NULL CONSTRAINT "PK_ContractDocuments" PRIMARY KEY,
     "TenantId" TEXT NOT NULL,
@@ -276,12 +279,14 @@ BEGIN
     CREATE TABLE [ContractTemplates] (
         [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_ContractTemplates] PRIMARY KEY,
         [TenantId] uniqueidentifier NOT NULL,
+        [Type] nvarchar(16) NOT NULL CONSTRAINT [DF_ContractTemplates_Type] DEFAULT 'Sale',
         [LanguageCode] nvarchar(8) NOT NULL,
         [Body] nvarchar(max) NOT NULL,
         [UpdatedAt] datetimeoffset NOT NULL,
         [UpdatedByUserId] uniqueidentifier NULL
     );
-    CREATE UNIQUE INDEX [IX_ContractTemplates_TenantId_LanguageCode] ON [ContractTemplates] ([TenantId], [LanguageCode]);
+    -- The unique index on (TenantId, Type, LanguageCode) is created by EnsureContractTemplateTypeAsync, which first
+    -- makes sure the column is there: a database that already has this table has no Type yet.
 END
 IF OBJECT_ID(N'[ContractDocuments]', N'U') IS NULL
 BEGIN
@@ -303,6 +308,65 @@ BEGIN
     CREATE INDEX [IX_ContractDocuments_ContractId] ON [ContractDocuments] ([ContractId]);
 END
 """;
+
+    /// <summary>
+    /// A workspace keeps one contract body per type as well as per language, so a rent contract prints the rent wording
+    /// and a commercial lease prints its own. A database that predates the column holds one row per language, written
+    /// for a sale: those rows are stamped Sale rather than left null, which no enum can read, and the unique index
+    /// that made a language unique is replaced by the one that makes a type and a language unique.
+    /// </summary>
+    private static async Task EnsureContractTemplateTypeAsync(AppDbContext db, bool sqlite, ILogger logger,
+        CancellationToken ct)
+    {
+        var hasColumn = sqlite
+            ? await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM pragma_table_info('ContractTemplates') WHERE name = 'Type'")
+                .SingleAsync(ct) > 0
+            : await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sys.columns WHERE object_id = OBJECT_ID('ContractTemplates') AND name = 'Type'")
+                .SingleAsync(ct) > 0;
+
+        if (!hasColumn)
+        {
+            var add = sqlite
+                ? "ALTER TABLE \"ContractTemplates\" ADD COLUMN \"Type\" TEXT NOT NULL DEFAULT 'Sale'"
+                : "ALTER TABLE [ContractTemplates] ADD [Type] nvarchar(16) NOT NULL CONSTRAINT [DF_ContractTemplates_Type] DEFAULT 'Sale'";
+#pragma warning disable EF1002 // the statement is a compile-time constant, never user input
+            await db.Database.ExecuteSqlRawAsync(add, ct);
+#pragma warning restore EF1002
+            logger.LogInformation("Schema patch applied: ContractTemplates.Type");
+        }
+
+        var settle = sqlite
+            ? "UPDATE \"ContractTemplates\" SET \"Type\" = 'Sale' WHERE \"Type\" IS NULL OR \"Type\" = ''"
+            : "UPDATE [ContractTemplates] SET [Type] = 'Sale' WHERE [Type] IS NULL OR [Type] = ''";
+#pragma warning disable EF1002 // the statement is a compile-time constant, never user input
+        await db.Database.ExecuteSqlRawAsync(settle, ct);
+
+        var oldIndex = sqlite
+            ? "DROP INDEX IF EXISTS \"IX_ContractTemplates_TenantId_LanguageCode\""
+            : "DROP INDEX IF EXISTS [IX_ContractTemplates_TenantId_LanguageCode] ON [ContractTemplates]";
+        await db.Database.ExecuteSqlRawAsync(oldIndex, ct);
+#pragma warning restore EF1002
+
+        var indexExists = sqlite
+            ? await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sqlite_master WHERE type = 'index' AND name = 'IX_ContractTemplates_TenantId_Type_LanguageCode'")
+                .SingleAsync(ct) > 0
+            : await db.Database
+                .SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sys.indexes WHERE name = 'IX_ContractTemplates_TenantId_Type_LanguageCode' AND object_id = OBJECT_ID('ContractTemplates')")
+                .SingleAsync(ct) > 0;
+
+        if (indexExists) return;
+
+        var create = sqlite
+            ? "CREATE UNIQUE INDEX \"IX_ContractTemplates_TenantId_Type_LanguageCode\" ON \"ContractTemplates\" (\"TenantId\", \"Type\", \"LanguageCode\")"
+            : "CREATE UNIQUE INDEX [IX_ContractTemplates_TenantId_Type_LanguageCode] ON [ContractTemplates] ([TenantId], [Type], [LanguageCode])";
+#pragma warning disable EF1002 // the statement is a compile-time constant, never user input
+        await db.Database.ExecuteSqlRawAsync(create, ct);
+#pragma warning restore EF1002
+        logger.LogInformation("Schema patch applied: unique contract template index by type and language");
+    }
 
     public static async Task ApplyAsync(AppDbContext db, ILogger logger, CancellationToken ct = default)
     {
@@ -363,6 +427,8 @@ END
             await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlServer, ct);
         }
+
+        await EnsureContractTemplateTypeAsync(db, sqlite, logger, ct);
 
         // One advisor cannot hold two live appointments in the same slot. The index is the guarantee; the booking
         // endpoint's check before the write only exists to give the public form a good message when it wins the race.

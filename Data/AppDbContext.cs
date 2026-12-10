@@ -248,10 +248,12 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
 
         b.Entity<ContractTemplate>(e =>
         {
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.LanguageCode).HasMaxLength(8).IsRequired();
             e.Property(x => x.Body).HasMaxLength(40000);
-            // One body per language per workspace: the row a print reads is the row the admin last saved.
-            e.HasIndex(x => new { x.TenantId, x.LanguageCode }).IsUnique();
+            // One body per contract type per language per workspace: a rent contract prints the rent wording, and
+            // the row a print reads is the row the admin last saved for that type.
+            e.HasIndex(x => new { x.TenantId, x.Type, x.LanguageCode }).IsUnique();
         });
 
         b.Entity<ContractDocument>(e =>

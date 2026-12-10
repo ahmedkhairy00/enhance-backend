@@ -30,7 +30,7 @@ public static class ContractPlaceholders
     public static readonly IReadOnlyList<ContractPlaceholderEntry> All = new List<ContractPlaceholderEntry>
     {
         new("reference", "Contract number", "رقم العقد", "CN-2026-0001", "CN-2026-0001"),
-        new("type", "Contract type (sale or rent)", "نوع العقد (بيع أو إيجار)", "Sale", "بيع"),
+        new("type", "Contract type (sale, rent or commercial)", "نوع العقد (بيع أو إيجار أو إيجار تجاري)", "Sale", "بيع"),
         new("status", "Contract status", "حالة العقد", "Draft", "مسودة"),
         new("issueDate", "Issue date", "تاريخ التحرير", "17 January 2026", "17 يناير 2026"),
         new("startDate", "Start date", "تاريخ البداية", "1 February 2026", "1 فبراير 2026"),
@@ -105,7 +105,12 @@ public static class ContractPlaceholders
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["reference"] = contract.ReferenceNumber,
-            ["type"] = contract.Type == ContractType.Sale ? (arabic ? "بيع" : "Sale") : (arabic ? "إيجار" : "Rent"),
+            ["type"] = contract.Type switch
+            {
+                ContractType.Sale => arabic ? "بيع" : "Sale",
+                ContractType.Rent => arabic ? "إيجار" : "Rent",
+                _ => arabic ? "إيجار تجاري" : "Commercial lease"
+            },
             ["status"] = StatusLabel(contract.Status, arabic),
             ["issueDate"] = Date(contract.IssueDate, arabic),
             ["startDate"] = Date(contract.StartDate, arabic),
