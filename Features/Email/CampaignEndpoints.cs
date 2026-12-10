@@ -10,6 +10,7 @@ using Enhance.Api.Infrastructure.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Teams;
 
 namespace Enhance.Api.Features.Email;
 
@@ -56,11 +57,21 @@ public static class CampaignEndpoints
         var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Manager")
             .RequireComponent("admin.campaigns");
 
-        admin.MapGet("/", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 20) =>
+        // A campaign belongs to the team that composed it. A manager lists their team's; the admin lists every one.
+        admin.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct, int page = 1,
+            int pageSize = 20) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
-            var total = await db.EmailCampaigns.CountAsync(ct);
-            var items = await db.EmailCampaigns.AsNoTracking().OrderByDescending(c => c.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
+            var query = db.EmailCampaigns.AsNoTracking();
+            if (!access.SeesAll)
+            {
+                var authors = access.VisibleUserIds;
+                query = query.Where(c => authors.Contains(c.CreatedByUserId));
+            }
+            var total = await query.CountAsync(ct);
+            var items = await query.OrderByDescending(c => c.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
             return Results.Ok(new PagedResult<CampaignDto>(items.Select(ToDto).ToList(), currentPage, size, total));
         });
 
@@ -90,10 +101,14 @@ public static class CampaignEndpoints
         })
         .WithName("GetCampaignStarter");
 
-        admin.MapGet("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        admin.MapGet("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var campaign = await db.EmailCampaigns.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
-            if (campaign is null) return ApiResults.NotFound("Campaign not found.");
+            if (campaign is null || !access.CoversPerson(campaign.CreatedByUserId))
+                return ApiResults.NotFound("Campaign not found.");
             var recipients = await db.EmailRecipients.AsNoTracking()
                 .Where(r => r.CampaignId == id)
                 .OrderBy(r => r.Status).ThenBy(r => r.Email)
@@ -166,15 +181,18 @@ public static class CampaignEndpoints
 
         // Saving a draft. Only a draft: once a campaign is queued its body is what recipients are receiving, so the
         // record it came from stops moving.
-        admin.MapPut("/{id:guid}", async (Guid id, CampaignDraftRequest request, AppDbContext db,
+        admin.MapPut("/{id:guid}", async (Guid id, CampaignDraftRequest request, AppDbContext db, ClaimsPrincipal principal,
             EntitlementService entitlements, CancellationToken ct) =>
         {
             if (await CampaignsRefused(entitlements, ct) is { } refused) return refused;
             var (blocks, errors) = ValidateDraft(request);
             if (errors.Any) return errors.Problem();
 
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == id, ct);
-            if (campaign is null) return ApiResults.NotFound("Campaign not found.");
+            if (campaign is null || !access.CoversPerson(campaign.CreatedByUserId))
+                return ApiResults.NotFound("Campaign not found.");
             if (campaign.Status is not (CampaignStatus.Draft or CampaignStatus.Failed))
                 return ApiResults.Conflict("This campaign has been sent, so its body can no longer change. Duplicate it instead.");
 
@@ -202,14 +220,17 @@ public static class CampaignEndpoints
         // with no SMTP it lands in the outbox as a real .eml, which is what the composer's "send it to me" does today.
         admin.MapPost("/{id:guid}/test", async (Guid id, CampaignTestRequest request, AppDbContext db,
             IEmailSender sender, IStorageService storage, IOptions<EmailOptions> options, EntitlementService entitlements,
-            CancellationToken ct) =>
+            ClaimsPrincipal principal, CancellationToken ct) =>
         {
             if (await CampaignsRefused(entitlements, ct) is { } refused) return refused;
             var errors = new FieldErrors().Email("to", request.To);
             if (errors.Any) return errors.Problem();
 
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var campaign = await db.EmailCampaigns.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
-            if (campaign is null) return ApiResults.NotFound("Campaign not found.");
+            if (campaign is null || !access.CoversPerson(campaign.CreatedByUserId))
+                return ApiResults.NotFound("Campaign not found.");
 
             var email = options.Value;
             var composed = await CampaignComposer.ComposeAsync(db, storage, email, campaign,
@@ -234,14 +255,31 @@ public static class CampaignEndpoints
             IEmailSender sender, IStorageService storage, IOptions<EmailOptions> options, ClaimsPrincipal principal,
             CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == id, ct);
-            if (campaign is null) return ApiResults.NotFound("Campaign not found.");
+            if (campaign is null || !access.CoversPerson(campaign.CreatedByUserId))
+                return ApiResults.NotFound("Campaign not found.");
             if (campaign.Status is CampaignStatus.Sending or CampaignStatus.Queued)
                 return ApiResults.Conflict("This campaign is already sending.");
             if (campaign.Status is CampaignStatus.Sent)
                 return ApiResults.Conflict("This campaign has already been sent.");
 
             campaign.Status = CampaignStatus.Queued;
+            // The team the send belongs to, recorded now because the send itself runs with no caller to ask. An admin
+            // composed it for the workspace, so the campaign carries no team and reaches everyone, as it always did.
+            if (access.SeesAll)
+            {
+                campaign.TeamId = null;
+            }
+            else
+            {
+                // The team they run, and their own team for anyone who does not run one.
+                campaign.TeamId = await db.Teams.AsNoTracking()
+                    .Where(team => team.IsActive && team.ManagerUserId == access.ViewerId)
+                    .Select(team => (Guid?)team.Id).FirstOrDefaultAsync(ct)
+                    ?? await TeamScope.TeamOfUserAsync(db, access.ViewerId, ct);
+            }
             await db.SaveChangesAsync(ct);
             await queue.EnqueueAsync(campaign.Id, ct);
 
@@ -271,10 +309,14 @@ public static class CampaignEndpoints
                 new { campaign.Id, status = "queued", copyTo = request?.CopyToMe == true ? copyTo : null, copyWarning });
         });
 
-        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
         {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
             var campaign = await db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == id, ct);
-            if (campaign is null) return ApiResults.NotFound("Campaign not found.");
+            if (campaign is null || !access.CoversPerson(campaign.CreatedByUserId))
+                return ApiResults.NotFound("Campaign not found.");
             if (campaign.Status == CampaignStatus.Sending) return ApiResults.Conflict("Cannot delete a campaign while it is sending.");
             db.EmailCampaigns.Remove(campaign);
             await db.SaveChangesAsync(ct);

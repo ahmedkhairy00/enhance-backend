@@ -28,6 +28,8 @@ public static class SchemaPatches
         ("Leads", "DeletedReason", "TEXT", "nvarchar(300)"),
         // Who the workspace counts as a VIP customer: a mark an admin sets, because a campaign can be addressed to it.
         ("Leads", "IsVip", "INTEGER", "bit"),
+        // The team a campaign was composed for, so a manager's send reaches their team's customers and no one else's.
+        ("EmailCampaigns", "TeamId", "TEXT", "uniqueidentifier"),
         ("Leads", "VipSince", "TEXT", "datetimeoffset"),
         // The same mark on a unit and on a project, so the campaign picker has a "best of" to start from.
         ("Properties", "IsVip", "INTEGER", "bit"),

@@ -38,6 +38,14 @@ public class EmailCampaign : ITenantEntity
     public Guid CreatedByUserId { get; set; }
     public AppUser? CreatedBy { get; set; }
 
+    /// <summary>
+    /// The team this campaign was composed for, recorded when it was queued. A manager's campaign reaches that team's
+    /// customers and nobody else's; an admin's carries no team and reaches the workspace, which is what a campaign
+    /// always did. It is stored rather than worked out at send time because the send runs in the background, where
+    /// there is no caller to ask.
+    /// </summary>
+    public Guid? TeamId { get; set; }
+
     public ICollection<EmailRecipient> Recipients { get; set; } = new List<EmailRecipient>();
 }
 

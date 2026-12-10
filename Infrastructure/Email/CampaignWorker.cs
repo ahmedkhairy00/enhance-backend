@@ -168,10 +168,19 @@ public sealed class CampaignWorker : BackgroundService
     {
         var result = new List<(string, string?)>();
 
+        // A campaign composed by a team's manager reaches that team and no further: the team recorded on the campaign
+        // when it was queued is the audience it was composed for. An admin's campaign carries no team, so it reaches
+        // the workspace exactly as it always did.
+        HashSet<Guid>? members = null;
+        if (campaign.TeamId is { } teamId)
+            members = (await db.Users.AsNoTracking().Where(u => u.TeamId == teamId).Select(u => u.Id).ToListAsync(ct))
+                .ToHashSet();
+
         if (campaign.Audience is AudienceKind.Users or AudienceKind.Everyone)
         {
-            var users = await db.Users.AsNoTracking()
-                .Where(u => u.IsActive && u.Email != null)
+            var userQuery = db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null);
+            if (members is not null) userQuery = userQuery.Where(u => members.Contains(u.Id));
+            var users = await userQuery
                 .Select(u => new { u.Email, u.FullName })
                 .ToListAsync(ct);
             result.AddRange(users.Select(u => (u.Email!, (string?)u.FullName)));
@@ -179,8 +188,9 @@ public sealed class CampaignWorker : BackgroundService
 
         if (campaign.Audience is AudienceKind.Leads or AudienceKind.Everyone)
         {
-            var leads = await db.Leads.AsNoTracking()
-                .Where(l => l.Status != LeadStatus.Spam)
+            var leadQuery = db.Leads.AsNoTracking().Where(l => l.Status != LeadStatus.Spam);
+            if (members is not null) leadQuery = leadQuery.Where(l => l.OwnerId != null && members.Contains(l.OwnerId.Value));
+            var leads = await leadQuery
                 .Select(l => new { l.Email, l.Name })
                 .ToListAsync(ct);
             result.AddRange(leads.Select(l => (l.Email, (string?)l.Name)));
@@ -189,8 +199,9 @@ public sealed class CampaignWorker : BackgroundService
         // The VIP list: leads an admin marked, never one the system guessed. Spam stays out whatever the mark says.
         if (campaign.Audience is AudienceKind.Vip)
         {
-            var vips = await db.Leads.AsNoTracking()
-                .Where(l => l.IsVip && l.Status != LeadStatus.Spam)
+            var vipQuery = db.Leads.AsNoTracking().Where(l => l.IsVip && l.Status != LeadStatus.Spam);
+            if (members is not null) vipQuery = vipQuery.Where(l => l.OwnerId != null && members.Contains(l.OwnerId.Value));
+            var vips = await vipQuery
                 .Select(l => new { l.Email, l.Name })
                 .ToListAsync(ct);
             result.AddRange(vips.Select(l => (l.Email, (string?)l.Name)));
@@ -204,6 +215,7 @@ public sealed class CampaignWorker : BackgroundService
             if (role is not null)
             {
                 var inRole = await db.UserRoles.AsNoTracking().Where(ur => ur.RoleId == role.Id).Select(ur => ur.UserId).ToListAsync(ct);
+                if (members is not null) inRole = inRole.Where(id => members.Contains(id)).ToList();
                 var people = await db.Users.AsNoTracking()
                     .Where(u => u.IsActive && u.Email != null && inRole.Contains(u.Id))
                     .Select(u => new { u.Email, u.FullName })
