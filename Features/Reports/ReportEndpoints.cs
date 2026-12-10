@@ -37,7 +37,7 @@ public static class ReportEndpoints
             .RequireComponent("admin.reports");
 
         reports.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
-            Results.Ok(await BuildAsync(db, principal, personalOnly: false, ct)))
+            Results.Ok(await BuildAsync(db, principal, ct)))
         .WithName("GetReports");
 
         // A broker's own numbers, in the same shape as the team report: their listings, their enquiries, their row on
@@ -46,7 +46,7 @@ public static class ReportEndpoints
             .RequireAuthorization("Staff")
             .RequireComponent(ComponentRegistry.AdminReportsMine)
             .MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
-                Results.Ok(await BuildAsync(db, principal, personalOnly: true, ct)))
+                Results.Ok(await BuildAsync(db, principal, ct)))
             .WithName("GetMyReports");
 
 
@@ -54,26 +54,28 @@ public static class ReportEndpoints
     }
 
         /// <summary>
-        /// The report set, scoped to the person asking: a Manager reads the workspace, everybody else reads their own
-        /// book. <paramref name="personalOnly"/> is what the broker route passes, so an Admin opening their own report
-        /// gets their own numbers rather than the workspace's.
+        /// The report set, scoped by the caller's role rather than by the route: a broker reads their own book, a
+        /// manager reads everyone under them, an admin reads everybody. There is no manager hierarchy in the model
+        /// yet, so a manager's team is the workspace and the two aggregate scopes hold the same numbers today; the
+        /// scope is still computed from the role, so a hierarchy can narrow a manager's without changing this shape.
         /// </summary>
-        private static async Task<ReportsDto> BuildAsync(AppDbContext db, ClaimsPrincipal principal, bool personalOnly,
+        private static async Task<ReportsDto> BuildAsync(AppDbContext db, ClaimsPrincipal principal,
             CancellationToken ct)
         {
-            var isManager = !personalOnly && (principal.IsInRole("Admin") || principal.IsInRole("Manager"));
+            var own = !(principal.IsInRole("Admin") || principal.IsInRole("Manager"));
             var me = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed) ? parsed : Guid.Empty;
 
             var propertyQuery = db.Properties.AsNoTracking().Include(p => p.Leads).Include(p => p.Agent).AsQueryable();
-            if (!isManager) propertyQuery = propertyQuery.Where(p => p.AgentId == me);
+            // "The units that user works": the units they are the agent on, and the enquiries they own.
+            if (own) propertyQuery = propertyQuery.Where(p => p.AgentId == me);
             var properties = await propertyQuery.ToListAsync(ct);
 
             var leadQuery = db.Leads.AsNoTracking().AsQueryable();
-            if (!isManager) leadQuery = leadQuery.Where(l => l.OwnerId == me);
+            if (own) leadQuery = leadQuery.Where(l => l.OwnerId == me);
             var leads = await leadQuery.ToListAsync(ct);
 
             var userQuery = db.Users.AsNoTracking().AsQueryable();
-            if (!isManager) userQuery = userQuery.Where(u => u.Id == me);
+            if (own) userQuery = userQuery.Where(u => u.Id == me);
             var users = await userQuery.ToListAsync(ct);
             var userRoles = await db.UserRoles.AsNoTracking().ToListAsync(ct);
             var roles = await db.Roles.AsNoTracking().ToDictionaryAsync(r => r.Id, r => r.Name ?? string.Empty, ct);
@@ -133,15 +135,19 @@ public static class ReportEndpoints
             var byStatus = Enum.GetValues<LeadStatus>()
                 .Select(s => new StatusCountDto(s.ToString(), leads.Count(l => l.Status == s))).ToList();
 
-            var projects = await db.Projects.AsNoTracking().ToListAsync(ct);
-
             var map = new List<MapPointDto>();
-            foreach (var project in projects)
+            // The projects the company is building are the workspace's inventory, not one broker's, so their points sit
+            // on the aggregate map only; a broker's map carries the units they work.
+            if (!own)
             {
-                var point = MapPoints.Resolve(project.City, project.District, project.Latitude, project.Longitude);
-                if (point is null) continue;
-                map.Add(new MapPointDto(project.Id, "project", project.Name, project.City, project.District, project.Slug,
-                    point.Value.Lat, point.Value.Lng, point.Value.IsExact, project.Status.ToString(), 0m, "EGP"));
+                var projects = await db.Projects.AsNoTracking().ToListAsync(ct);
+                foreach (var project in projects)
+                {
+                    var point = MapPoints.Resolve(project.City, project.District, project.Latitude, project.Longitude);
+                    if (point is null) continue;
+                    map.Add(new MapPointDto(project.Id, "project", project.Name, project.City, project.District, project.Slug,
+                        point.Value.Lat, point.Value.Lng, point.Value.IsExact, project.Status.ToString(), 0m, "EGP"));
+                }
             }
             foreach (var property in properties)
             {
@@ -152,7 +158,7 @@ public static class ReportEndpoints
             }
 
             return new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus, map,
-                isManager ? "workspace" : "mine");
+                own ? "mine" : "workspace");
         }
 
 }

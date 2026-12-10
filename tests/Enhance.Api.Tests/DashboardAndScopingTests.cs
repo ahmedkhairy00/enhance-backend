@@ -52,11 +52,11 @@ public sealed class DashboardAndScopingTests
             Assert.Equal(HttpStatusCode.Forbidden, teamReport.StatusCode);
         }
 
-        // The broker route is always the caller's own book, whatever their role: an Admin who opens it reads their
-        // own numbers, not the workspace's.
+        // The broker route scopes by the caller's role, not by the route: a broker reads their own book there, and a
+        // manager or an admin reads the aggregate, which is the same set the team route gives them.
         var mine = await api.GetAsync("/api/admin/reports/mine", token, ApiFactory.AlphaSlug);
         Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
-        Assert.Equal("mine", (await mine.BodyAsync()).GetProperty("scope").GetString());
+        Assert.Equal(scope, (await mine.BodyAsync()).GetProperty("scope").GetString());
     }
 
     [Fact]
