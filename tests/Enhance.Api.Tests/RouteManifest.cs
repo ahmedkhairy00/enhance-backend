@@ -36,6 +36,7 @@ public static class RouteManifest
     public static readonly Route[] All =
     {
         new("GET", "/api/admin/appointments/", Auth.Staff, "/api/admin/appointments"),
+        new("POST", "/api/admin/appointments/", Auth.Staff, "/api/admin/appointments"),
         new("GET", "/api/admin/audiences", Auth.Manager, "/api/admin/audiences"),
         new("PUT", "/api/platform/workspaces/{id:guid}/subscription", Auth.Platform,
             "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/subscription"),

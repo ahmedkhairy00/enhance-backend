@@ -2,6 +2,13 @@ using Enhance.Api.Features.Viewings;
 
 namespace Enhance.Api.Features.Appointments;
 
+/// <summary>
+/// Booking an appointment from the back office: the unit, the person it is for, and when. <c>BrokerId</c> is whose
+/// diary it lands on; left out, it lands on the caller's own.
+/// </summary>
+public sealed record AppointmentBookingRequest(Guid PropertyId, Guid? BrokerId, string Name, string Email,
+    string? Phone, DateTimeOffset StartsAt, string? Notes);
+
 /// <summary>One person whose appointments the calendar can show, with how many of them fall inside the range.</summary>
 public sealed record AppointmentBrokerDto(Guid Id, string Name, string? AvatarUrl, string Role, int Count);
 
