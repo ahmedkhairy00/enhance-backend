@@ -237,7 +237,8 @@ public static class ViewingEndpoints
         })
         .WithName("SetViewingStatus");
 
-        admin.MapPut("/{id:guid}/owner", async (Guid id, ViewingOwnerRequest request, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        admin.MapPut("/{id:guid}/owner", async (Guid id, ViewingOwnerRequest request, AppDbContext db,
+            ViewingSchedule schedule, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var viewing = await db.Viewings.Include(v => v.Property).Include(v => v.Lead)
                 .FirstOrDefaultAsync(v => v.Id == id, ct);
@@ -251,6 +252,14 @@ public static class ViewingEndpoints
             var access = await AppointmentScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
             var claiming = viewing.OwnerId is null && request.OwnerId == access.ViewerId;
+            // The appointment being handed out has to be one the caller can already see. Without this the route read
+            // the switch and the receiver but never the row: a manager of one team could take another team's
+            // appointment by id, and the enquiry travelling with it followed. The status route next door asks exactly
+            // this question. Picking up work nobody owns is the exception, and it is the caller's own claim only.
+            var inScope = viewing.OwnerId is { } ownedBy
+                ? access.CoversOwner(ownedBy)
+                : access.CoversUnassigned(viewing.Property?.AgentId) || claiming;
+            if (!inScope) return ApiResults.Forbidden("That appointment belongs to another advisor.");
             if (!access.SeesMoreThanSelf && !claiming)
                 return ApiResults.Forbidden(
                     "Only someone holding the team calendar can move an appointment that belongs to somebody.");
@@ -259,6 +268,14 @@ public static class ViewingEndpoints
 
             var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
             if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+
+            // The diary has to be free before it can take the appointment. Without this the database's own
+            // one-appointment-per-person-per-time rule answers with a 500, which tells the person at the desk
+            // nothing; the same refusal the booking form gives says what is wrong and what is free instead.
+            if (await AppointmentBooking.IsPersonBookedAtAsync(db, owner.Id, viewing.StartsAt, viewing.Id, ct))
+                return AppointmentBooking.Taken(
+                    await AppointmentBooking.NextFreeAsync(db, viewing.PropertyId, owner.Id, viewing.StartsAt,
+                        schedule, viewing.Id, ct), schedule);
 
             viewing.OwnerId = owner.Id;
             viewing.Owner = owner;
