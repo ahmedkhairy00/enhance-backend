@@ -782,4 +782,39 @@ public sealed class TeamScopeTests
         Assert.Equal(0, monthly.Single(row => row.GetProperty("period").GetString() == opened)
             .GetProperty("closed").GetInt32());
     }
+    [Fact]
+    public async Task A_manager_s_audience_is_their_team_s_and_not_the_workspace_s()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Mail A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Mail B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        var unitA = await UnitAsync(api, workspace, workspace.BrokerA, "Mail unit A");
+        var unitB = await UnitAsync(api, workspace, workspace.BrokerB, "Mail unit B");
+        await SeedLeadAsync(workspace, workspace.BrokerA, unitA, "Mail customer A");
+        await SeedLeadAsync(workspace, workspace.BrokerB, unitB, "Mail customer B");
+
+        // The group a manager would mail is their team: their people and the enquiries their people own.
+        var managerAudience = await (await api.GetAsync("/api/admin/audiences", workspace.ManagerAToken, workspace.Slug))
+            .BodyAsync();
+        var adminAudience = await (await api.GetAsync("/api/admin/audiences", workspace.Token, workspace.Slug)).BodyAsync();
+
+        Assert.Equal(2, managerAudience.GetProperty("users").GetInt32());
+        Assert.True(adminAudience.GetProperty("users").GetInt32() > managerAudience.GetProperty("users").GetInt32(),
+            "the admin's audience is the whole workspace");
+        Assert.True(managerAudience.GetProperty("leads").GetInt32() >= 1);
+        Assert.True(adminAudience.GetProperty("leads").GetInt32() > managerAudience.GetProperty("leads").GetInt32(),
+            "the other team's enquiries are not in this manager's audience");
+
+        // The campaign desk asks the same boundary: the list answers, and an id that is not theirs is not there.
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync("/api/admin/campaigns", workspace.ManagerAToken, workspace.Slug)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.GetAsync($"/api/admin/campaigns/{Guid.NewGuid()}", workspace.ManagerAToken, workspace.Slug))
+                .StatusCode);
+    }
 }

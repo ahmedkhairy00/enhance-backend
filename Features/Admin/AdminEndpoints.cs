@@ -280,15 +280,31 @@ public static class AdminEndpoints
 
         // Outside the Admin group on purpose: sending a campaign is the manager's job too, and an audience is only
         // the composer's question asked one step early. Sales, Editors and Customers are still refused.
-        app.MapGet("/admin/audiences", async (AppDbContext db, CancellationToken ct) =>
+        app.MapGet("/admin/audiences", async (AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            var users = await db.Users.CountAsync(u => u.IsActive && u.Email != null, ct);
-            var leads = await db.Leads.Where(l => l.Status != LeadStatus.Spam).Select(l => l.Email).Distinct().CountAsync(ct);
+            // An audience is the same boundary as everything beside it: a manager counts the team they run, so a
+            // sender cannot mail a group the screen next to this one would not show them. The admin counts the
+            // workspace, and a workspace with no teams answers as it always did.
+            var access = await TeamScope.ResolveAsync(db, user, ct);
+            if (access is null) return ApiResults.Forbidden();
+            var visible = access.SeesAll ? null : access.VisibleUserIds;
+
+            var userRows = db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null);
+            var leadRows = db.Leads.AsNoTracking().Where(l => l.Status != LeadStatus.Spam);
+            var contractRows = db.Contracts.AsNoTracking().Where(c => c.Status != ContractStatus.Cancelled);
+            if (visible is not null)
+            {
+                userRows = userRows.Where(u => visible.Contains(u.Id));
+                leadRows = leadRows.Where(l => l.OwnerId != null && visible.Contains(l.OwnerId.Value));
+                contractRows = contractRows.Where(c => c.OwnerId != null && visible.Contains(c.OwnerId.Value));
+            }
+
+            var users = await userRows.CountAsync(ct);
+            var leads = await leadRows.Select(l => l.Email).Distinct().CountAsync(ct);
 
             var userRoles = await db.UserRoles.AsNoTracking().ToListAsync(ct);
             var roleRows = await db.Roles.AsNoTracking().Select(r => new { r.Id, r.Name }).ToListAsync(ct);
-            var activeUsers = await db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null)
-                .Select(u => u.Id).ToListAsync(ct);
+            var activeUsers = await userRows.Select(u => u.Id).ToListAsync(ct);
             // The workspace's own five roles only. PlatformOwner is a platform account, not a group of people a
             // sender can mail, and a brokerage admin should not learn from this list that one exists in their
             // workspace. If it ever needs to be mailable that is its own decision, with its own name.
@@ -301,13 +317,13 @@ public static class AdminEndpoints
 
             // The sellers on contracts are a name and a phone, not an account: there is nobody to email. The number is
             // reported so the sender sees that, instead of a group that quietly sends to nobody.
-            var unitOwners = await db.Contracts.AsNoTracking()
-                .Where(c => c.Status != ContractStatus.Cancelled && c.BuyerPhone != null)
+            var unitOwners = await contractRows
+                .Where(c => c.BuyerPhone != null)
                 .Select(c => c.BuyerPhone).Distinct().CountAsync(ct);
 
             // The VIP list is what an admin marked by hand, so it is counted from the mark and not from anything
             // inferred. Spam is left out for the same reason a campaign never mails it.
-            var vips = await db.Leads.CountAsync(l => l.IsVip && l.Status != LeadStatus.Spam, ct);
+            var vips = await leadRows.CountAsync(l => l.IsVip, ct);
 
             return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners, vips));
         })
