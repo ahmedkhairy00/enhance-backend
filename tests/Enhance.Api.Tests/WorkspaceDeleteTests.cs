@@ -43,6 +43,22 @@ public sealed class WorkspaceDeleteTests
     private static bool HasSlug(JsonElement page, string slug) =>
         page.GetProperty("items").EnumerateArray().Any(i => i.GetProperty("slug").GetString() == slug);
 
+    private async Task<string> PersonAsync(Api api, string email, string role)
+    {
+        var created = await api.PostAsync("/api/admin/users",
+            new { email, fullName = "Console Person", password = ApiFactory.MemberPassword, role }, _factory.OperatorToken);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var login = await api.PostAsync("/api/auth/login", new { email, password = ApiFactory.MemberPassword });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        return (await login.BodyAsync()).GetProperty("token").GetString()!;
+    }
+
+    private async Task GrantAsync(Api api, string role, string component, bool visible)
+    {
+        var response = await api.PutAsync($"/api/admin/permissions/role/{role}/{component}", new { isVisible = visible }, _factory.OperatorToken);
+        Assert.True(response.IsSuccessStatusCode, await response.TextAsync());
+    }
+
     [Fact]
     public async Task A_deleted_workspace_stops_serving_and_its_people_stop_working()
     {
@@ -144,5 +160,53 @@ public sealed class WorkspaceDeleteTests
             (await api.PatchAsync($"/api/platform/workspaces/{id}/active", new { isActive = true }, _factory.OperatorToken)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/properties", tenantHeader: slug)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await api.PostAsync("/api/auth/login", new { email, password = ApiFactory.MemberPassword })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Reading_the_platform_does_not_grant_removing_a_workspace()
+    {
+        using var api = new Api(_factory);
+        var person = await PersonAsync(api, $"read-{Guid.NewGuid():N}@alpha.local", "Manager");
+        await GrantAsync(api, "Manager", "platform.workspaces", true);
+        try
+        {
+            var (id, slug, _) = await CreateAsync(api);
+
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await api.DeleteAsync($"/api/platform/workspaces/{id}", person, ApiFactory.AlphaSlug)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,
+                (await api.PostAsync($"/api/platform/workspaces/{id}/restore", null, person, ApiFactory.AlphaSlug)).StatusCode);
+
+            // The read grant is intact and the refusal was real: the list still opens and the workspace still serves.
+            Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/platform/workspaces", person, ApiFactory.AlphaSlug)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await api.GetAsync("/api/properties", tenantHeader: slug)).StatusCode);
+        }
+        finally
+        {
+            await GrantAsync(api, "Manager", "platform.workspaces", false);
+        }
+    }
+
+    [Fact]
+    public async Task Removing_is_its_own_grant_and_does_not_carry_the_list()
+    {
+        using var api = new Api(_factory);
+        var person = await PersonAsync(api, $"remover-{Guid.NewGuid():N}@alpha.local", "Manager");
+        var (id, slug, _) = await CreateAsync(api);
+
+        await GrantAsync(api, "Manager", "platform.delete", true);
+        try
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await api.GetAsync("/api/platform/workspaces", person, ApiFactory.AlphaSlug)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent,
+                (await api.DeleteAsync($"/api/platform/workspaces/{id}", person, ApiFactory.AlphaSlug)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await api.GetAsync("/api/properties", tenantHeader: slug)).StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent,
+                (await api.PostAsync($"/api/platform/workspaces/{id}/restore", null, person, ApiFactory.AlphaSlug)).StatusCode);
+        }
+        finally
+        {
+            await GrantAsync(api, "Manager", "platform.delete", false);
+        }
     }
 }

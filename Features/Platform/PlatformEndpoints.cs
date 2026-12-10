@@ -48,9 +48,10 @@ public sealed record SetWorkspaceAdminRequest(Guid UserId, string? PreviousRole)
 /// is a number per workspace, never a row of another workspace's data. The tenant filter is not lifted for the
 /// workspace rows themselves, because Tenant is a global table and needs no lifting.
 ///
-/// Access is the console components, not a role: seeing the workspaces, creating one, and switching one off are
-/// three separate grants (<c>platform.workspaces</c>, <c>platform.create</c>, <c>platform.deactivate</c>), so a
-/// Manager can be handed "create a company" without also being able to read every workspace or switch one off.
+/// Access is the console components, not a role: seeing the workspaces, creating one, switching one off and removing
+/// one are four separate grants (<c>platform.workspaces</c>, <c>platform.create</c>, <c>platform.deactivate</c>,
+/// <c>platform.delete</c>), so a Manager can be handed "create a company" without also being able to read every
+/// workspace, switch one off or remove one.
 /// The components default to on for PlatformOwner only. A tenant admin is refused all three until one is granted
 /// on purpose, and granting one needs the granter to hold it (see <see cref="PlatformGrantGuard"/>). The tenant
 /// binding still runs, so the caller is pinned to the workspace their token was signed for.
@@ -192,7 +193,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         })
         .WithName("PlatformDeleteWorkspace")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformDelete));
 
         // Undoing the removal. The row comes back and stays switched off on purpose: bringing a workspace back into
         // service is the separate decision the active switch already carries, so restoring never quietly reopens a
@@ -211,7 +212,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         })
         .WithName("PlatformRestoreWorkspace")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformDelete));
 
         // The Admin of a workspace is changed here and nowhere else. A tenant Admin cannot hand the role on, demote
         // themselves, or be demoted from inside the workspace; only the platform role moves it, and the move is one
