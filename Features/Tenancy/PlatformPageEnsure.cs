@@ -29,10 +29,14 @@ public static class PlatformPageEnsure
     public static async Task<bool> RunAsync(AppDbContext db, ITenantContext tenant, IConfiguration config, ILogger logger,
         CancellationToken ct = default)
     {
+        // Every message below that means "the page is not there" is a Warning, not an Information. A deployment logs
+        // at Warning, and a page that was never written looks exactly like a healthy start from the outside: the
+        // route answers 404 and the log says nothing. The slug is the one value that decides it, so it is named every
+        // time, together with the slugs that do exist, which is what tells an operator the two disagree.
         var slug = Settings.Read(config, "Tenancy:DefaultSlug");
         if (string.IsNullOrWhiteSpace(slug))
         {
-            logger.LogInformation("The platform page was not checked: Tenancy:DefaultSlug is not set, so there is no way to tell which workspace is the platform's own.");
+            logger.LogWarning("The platform page was not written: Tenancy:DefaultSlug is not set, so there is no way to tell which workspace is the platform's own. Nothing was written.");
             return false;
         }
 
@@ -40,7 +44,11 @@ public static class PlatformPageEnsure
             .FirstOrDefaultAsync(t => t.Slug == slug && t.IsActive, ct);
         if (platform is null)
         {
-            logger.LogInformation("The platform page was not checked: no active workspace has the slug {Slug}.", slug);
+            var active = await db.Tenants.AsNoTracking().Where(t => t.IsActive)
+                .Select(t => t.Slug).OrderBy(s => s).ToListAsync(ct);
+            logger.LogWarning(
+                "The platform page was not written: no active workspace has the slug {Slug} that Tenancy:DefaultSlug names. The active slugs are {Slugs}. Nothing was written, and the page answers 404 until the two agree.",
+                slug, active.Count == 0 ? "(none)" : string.Join(", ", active));
             return false;
         }
 
@@ -63,7 +71,10 @@ public static class PlatformPageEnsure
         db.Translations.AddRange(translations);
         await db.SaveChangesAsync(ct);
 
-        logger.LogInformation("Created the platform page in {Slug}: {Sections} sections and {Translations} translations from the copy table.",
+        // Warning rather than Information: this is the only record of which workspace received the page, and a page
+        // written into a workspace whose slug the public address does not resolve to is invisible from outside. The
+        // slug is named so that mismatch can be seen in a production log instead of being found by opening the site.
+        logger.LogWarning("Created the platform page in the workspace {Slug}: {Sections} sections and {Translations} translations from the copy table. The public site serves this page only where its host label or X-Tenant header resolves to that same slug, so Tenancy:DefaultSlug and the address have to agree.",
             platform.Slug, page.Sections.Count, translations.Count);
         return true;
     }

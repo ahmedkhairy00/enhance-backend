@@ -6,6 +6,7 @@ using Enhance.Api.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -125,6 +126,47 @@ public sealed class PlatformPageTests
             var beta = await db.Tenants.AsNoTracking().FirstAsync(t => t.Slug == ApiFactory.BetaSlug);
             scope.ServiceProvider.GetRequiredService<ITenantContext>().Set(beta);
             Assert.False(await db.SitePages.AnyAsync(p => p.Slug == PlatformCopy.PageSlug));
+        }
+    }
+
+    [Fact]
+    public async Task The_pass_warns_loudly_when_no_active_workspace_has_the_configured_slug()
+    {
+        // The failure this catches is the quiet one: Tenancy:DefaultSlug names a workspace the host does not serve,
+        // so the page is never written, the route answers 404 and - at a production log level - nothing says so.
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var log = new CapturingLogger();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Tenancy:DefaultSlug"] = "no-workspace-has-this-slug"
+        }).Build();
+
+        Assert.False(await PlatformPageEnsure.RunAsync(db,
+            scope.ServiceProvider.GetRequiredService<ITenantContext>(), config, log));
+
+        var warning = Assert.Single(log.Entries, e => e.Level == LogLevel.Warning).Message;
+        Assert.Contains("no-workspace-has-this-slug", warning);
+        // The slugs that do exist are part of the message, because that is what shows the two disagreeing.
+        Assert.Contains(ApiFactory.AlphaSlug, warning);
+    }
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = new();
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => new NoScope();
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
+
+        private sealed class NoScope : IDisposable
+        {
+            public void Dispose()
+            {
+            }
         }
     }
 }
