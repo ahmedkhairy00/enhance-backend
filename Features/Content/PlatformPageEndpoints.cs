@@ -152,6 +152,8 @@ public static class PlatformPageEndpoints
 
                     var itemMediaError = MediaError(item.Media, $"{itemAt}.media");
                     if (itemMediaError is not null) return ApiResults.BadRequest(itemMediaError);
+                    if (!string.IsNullOrWhiteSpace(item.Url) && !IsLink(item.Url))
+                        return ApiResults.BadRequest($"{itemAt}.url must be a path, an anchor or an http(s) link.");
 
                     var itemTextError = TextError(item.Translations, ItemFields, activeSet, $"{itemAt}.translations");
                     if (itemTextError is not null) return ApiResults.BadRequest(itemTextError);
@@ -310,6 +312,7 @@ public static class PlatformPageEndpoints
             }
 
             item.SortOrder = order++;
+            item.Url = string.IsNullOrWhiteSpace(input.Url) ? null : input.Url.Trim();
             ApplyMedia(input.Media, item);
             await WriteItemTextAsync(db, item, input.Translations, defaultLanguage, ct);
         }
@@ -402,6 +405,17 @@ public static class PlatformPageEndpoints
         return null;
     }
 
+    /// <summary>Where an item's one link goes: a path on this site, an anchor on the page, or an http(s) address.</summary>
+    private static bool IsLink(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var trimmed = value.Trim();
+        return trimmed.StartsWith('/')
+            || trimmed.StartsWith('#')
+            || (System.Uri.TryCreate(trimmed, UriKind.Absolute, out var link)
+                && (link.Scheme == System.Uri.UriSchemeHttp || link.Scheme == System.Uri.UriSchemeHttps));
+    }
+
     private static bool IsMediaRef(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return false;
@@ -436,6 +450,7 @@ public static class PlatformPageEndpoints
             {
                 id = i.Id,
                 sortOrder = i.SortOrder,
+                url = i.Url,
                 media = Media(i.MediaType, i.ImageUrl, i.VideoUrl, i.PosterUrl),
                 text = Text(rows ?? new List<Translation>(), ItemNamespace, i.Id.ToString(), language, defaultLanguage,
                     new Dictionary<string, string?>
@@ -464,6 +479,7 @@ public static class PlatformPageEndpoints
         {
             id = i.Id,
             sortOrder = i.SortOrder,
+            url = i.Url,
             media = Media(i.MediaType, i.ImageUrl, i.VideoUrl, i.PosterUrl),
             translations = Translations(rows, ItemNamespace, i.Id.ToString(), active, defaultLanguage,
                 new Dictionary<string, string?>
@@ -539,7 +555,7 @@ public static class PlatformPageEndpoints
 public sealed record PlatformPageMediaInput(string? Type, string? Url, string? PosterUrl);
 
 /// <summary>One item of a block as the console sends it. No id means a new item; a missing item means it is gone.</summary>
-public sealed record PlatformPageItemInput(Guid? Id, PlatformPageMediaInput? Media,
+public sealed record PlatformPageItemInput(Guid? Id, PlatformPageMediaInput? Media, string? Url = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>>? Translations = null);
 
 /// <summary>One block as the console sends it. The block itself always exists; only its words, media and items change.</summary>
