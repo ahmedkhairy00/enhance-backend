@@ -1,5 +1,12 @@
 using System.Net;
 using System.Text.Json;
+using Enhance.Api.Data;
+using Enhance.Api.Features.Tenancy;
+using Enhance.Api.Infrastructure.Tenancy;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -161,6 +168,57 @@ public sealed class PlatformPageTests
         Assert.Equal("مكتب واحد",
             consoleItem.GetProperty("translations").GetProperty("ar").GetProperty("title").GetString());
         Assert.True(console.TryGetProperty("updatedAt", out _));
+    }
+
+    [Fact]
+    public async Task The_page_ships_nine_blocks_and_the_two_with_nothing_to_show_start_hidden()
+    {
+        using var api = new Api(_factory);
+        var page = await (await api.GetAsync("/api/platform/page", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
+        var sections = page.GetProperty("sections").EnumerateArray().ToList();
+        var keys = sections.Select(s => s.GetProperty("key").GetString()).ToList();
+
+        Assert.Equal(new[] { "hero", "holds", "who", "day", "evidence", "gate-gets", "gate-nots", "price", "close" },
+            keys.OrderBy(k => Array.IndexOf(new[] { "hero", "holds", "who", "day", "evidence", "gate-gets", "gate-nots", "price", "close" }, k)).ToList());
+        Assert.Contains("price", keys);
+
+        // The desk screenshot and the price have nothing true to show yet, so they are off until somebody fills them.
+        Assert.False(sections.Single(s => s.GetProperty("key").GetString() == "price").GetProperty("isVisible").GetBoolean());
+        Assert.False(sections.Single(s => s.GetProperty("key").GetString() == "evidence").GetProperty("isVisible").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_page_seeded_before_a_block_existed_gets_that_block_added_off_and_empty()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var config = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("platform-page-test");
+
+        // The page as an older database has it: no price block at all.
+        var page = await db.SitePages.Include(p => p.Sections).FirstAsync(p => p.Slug == "platform");
+        var price = page.Sections.SingleOrDefault(s => s.Key == "price");
+        if (price is not null)
+        {
+            db.SiteSections.Remove(price);
+            await db.SaveChangesAsync();
+        }
+
+        var before = page.Sections.Where(s => s.Key != "price").OrderBy(s => s.SortOrder)
+            .Select(s => (s.Key, s.Title, s.IsPublished)).ToList();
+
+        Assert.False(await PlatformPageEnsure.RunAsync(db, tenant, config, logger));
+
+        var after = await db.SitePages.AsNoTracking().Include(p => p.Sections)
+            .FirstAsync(p => p.Slug == "platform");
+        var added = after.Sections.Single(s => s.Key == "price");
+        Assert.False(added.IsPublished);
+        Assert.Equal(string.Empty, added.Title);
+
+        // Nothing that was already on the page was edited, and its order is the order it had.
+        Assert.Equal(before, after.Sections.Where(s => s.Key != "price").OrderBy(s => s.SortOrder)
+            .Select(s => (s.Key, s.Title, s.IsPublished)).ToList());
     }
 
     [Fact]
