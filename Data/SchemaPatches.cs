@@ -49,7 +49,10 @@ public static class SchemaPatches
         // Removing a workspace is a mark on the row, not a delete of it: the slug stops resolving and the console
         // lists it as deleted, and nothing inside it is touched.
         ("Tenants", "DeletedAt", "TEXT", "datetimeoffset"),
-        ("Tenants", "DeletedByUserId", "TEXT", "uniqueidentifier")
+        ("Tenants", "DeletedByUserId", "TEXT", "uniqueidentifier"),
+        // The team a person works in. Null on every account that existed before teams, which is a real answer: no
+        // team means their own book and nothing else, and a workspace with no teams keeps behaving exactly as before.
+        ("AspNetUsers", "TeamId", "TEXT", "uniqueidentifier")
     };
 
     // The developer records a project attaches to. A table of its own because two projects under one company have to
@@ -98,6 +101,46 @@ END
 """;
 
     // Whole tables that a database created before them does not have. Both scripts are idempotent.
+    // Teams: the record, its one manager, and nothing on the person beyond the TeamId column above.
+    private const string TeamsSqlite = """
+CREATE TABLE IF NOT EXISTS "Teams" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_Teams" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "Name" TEXT NOT NULL,
+    "ManagerUserId" TEXT NULL,
+    "IsActive" INTEGER NOT NULL DEFAULT 1,
+    "CreatedAt" TEXT NOT NULL,
+    "UpdatedAt" TEXT NOT NULL,
+    "DeletedAt" TEXT NULL,
+    "DeletedByUserId" TEXT NULL,
+    "DeletedReason" TEXT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Teams_TenantId_Name" ON "Teams" ("TenantId", "Name");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Teams_TenantId_ManagerUserId" ON "Teams" ("TenantId", "ManagerUserId") WHERE "ManagerUserId" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "IX_AspNetUsers_TeamId" ON "AspNetUsers" ("TeamId");
+""";
+
+    private const string TeamsSqlServer = """
+IF OBJECT_ID(N'[Teams]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [Teams] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_Teams] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [Name] nvarchar(120) NOT NULL,
+        [ManagerUserId] uniqueidentifier NULL,
+        [IsActive] bit NOT NULL CONSTRAINT [DF_Teams_IsActive] DEFAULT 1,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [UpdatedAt] datetimeoffset NOT NULL,
+        [DeletedAt] datetimeoffset NULL,
+        [DeletedByUserId] uniqueidentifier NULL,
+        [DeletedReason] nvarchar(300) NULL
+    );
+    CREATE UNIQUE INDEX [IX_Teams_TenantId_Name] ON [Teams] ([TenantId], [Name]);
+    CREATE UNIQUE INDEX [IX_Teams_TenantId_ManagerUserId] ON [Teams] ([TenantId], [ManagerUserId]) WHERE [ManagerUserId] IS NOT NULL;
+    CREATE INDEX [IX_AspNetUsers_TeamId] ON [AspNetUsers] ([TeamId]);
+END
+""";
+
     private const string ViewingsSqlite = """
 CREATE TABLE IF NOT EXISTS "Viewings" (
     "Id" TEXT NOT NULL CONSTRAINT "PK_Viewings" PRIMARY KEY,
@@ -420,12 +463,14 @@ END
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(ContractsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlite, ct);
+            await db.Database.ExecuteSqlRawAsync(TeamsSqlite, ct);
         }
         else if (sqlServer)
         {
             await db.Database.ExecuteSqlRawAsync(ViewingsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlServer, ct);
+            await db.Database.ExecuteSqlRawAsync(TeamsSqlServer, ct);
         }
 
         await EnsureContractTemplateTypeAsync(db, sqlite, logger, ct);
