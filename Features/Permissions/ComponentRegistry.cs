@@ -114,7 +114,10 @@ public static class ComponentRegistry
             "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",
             ["Admin"]),
         new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen.", ["Admin"]),
-        new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades.", StaffRoles),
+        // There is deliberately no component for the plan and subscription screen. Its only route is the plan snapshot
+        // the front reads for every staff role, so a switch over it could not change anything a workspace can see or
+        // do, and a switch that changes nothing is worse than no switch. Adding one back means giving it a route it
+        // actually guards.
         new(AdminAppointmentsAll, "Everyone's appointments", "Admin", "admin",
             "The whole team's calendar: every broker's appointments in one view, and opening another person's day.",
             AppointmentAdvisorRoles),

@@ -107,4 +107,15 @@ public sealed class ReportsAccessTests
                     $"the screen says a broker is refused {path}, but the API answered {(int)response.StatusCode}");
         }
     }
+
+    [Fact]
+    public async Task The_catalogue_holds_no_switch_that_cannot_change_anything()
+    {
+        using var api = new Api(_factory);
+        var catalogue = await (await api.GetAsync("/api/admin/permissions/catalogue", _factory.OperatorToken)).BodyAsync();
+
+        // The plan screen's only route is the snapshot the front reads for every staff role, so a switch over it would
+        // change nothing. It was in the catalogue and was removed rather than left reading as a permission.
+        Assert.DoesNotContain("admin.billing", catalogue.GetRawText());
+    }
 }
