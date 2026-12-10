@@ -9,8 +9,13 @@ namespace Enhance.Api.Features.Reports;
 public sealed record ReportKpi(string Key, string Label, string Value, string? Hint);
 public sealed record PropertyPerformanceDto(Guid Id, string Title, string City, string Status, decimal Price,
     string Currency, int Leads, int ClosedLeads, string? Agent);
+/// <summary>
+/// One person's row. <paramref name="Projects"/> counts the developments their units belong to, so a row says what
+/// they work on as well as how much: a broker on four units in two compounds is not the same as one on four
+/// standalone villas, and the screen had no way to tell them apart.
+/// </summary>
 public sealed record UserPerformanceDto(Guid Id, string Name, string? Email, string Role, int Properties,
-    int Leads, int ClosedLeads, decimal ClosedValue, int Score);
+    int Projects, int Leads, int ClosedLeads, decimal ClosedValue, int Score);
 public sealed record MonthPointDto(string Month, int Leads, int Closed, decimal ClosedValue);
 public sealed record StatusCountDto(string Status, int Count);
 /// <summary>A point on the back office map. <paramref name="IsExact"/> is false when the record has no
@@ -100,7 +105,8 @@ public static class ReportEndpoints
                 var myLeads = mine.SelectMany(p => p.Leads).ToList();
                 var closed = myLeads.Where(l => l.Status == LeadStatus.Closed).ToList();
                 var closedValue = mine.Where(p => p.Status == ListingStatus.Sold).Sum(p => p.Price);
-                return new UserPerformanceDto(u.Id, u.FullName, u.Email, RoleOf(u.Id), mine.Count,
+                var projects = mine.Where(p => p.ProjectId is not null).Select(p => p.ProjectId!.Value).Distinct().Count();
+                return new UserPerformanceDto(u.Id, u.FullName, u.Email, RoleOf(u.Id), mine.Count, projects,
                     myLeads.Count, closed.Count, closedValue, mine.Count * 3 + myLeads.Count * 2 + closed.Count * 5);
             }).ToList();
 
@@ -113,23 +119,49 @@ public static class ReportEndpoints
             var closedLeads = leads.Count(l => l.Status == LeadStatus.Closed);
             var conversion = leads.Count == 0 ? 0 : Math.Round(closedLeads * 100.0 / leads.Count, 1);
 
+            // One person's own report says one number for their units. The row the leaderboard shows is built from the
+            // same set, and the figure beside it is read back off that row, so a screen cannot show "8 properties"
+            // over a row that says the person works on none.
+            var readerRow = perUser.FirstOrDefault(u => u.Id == me);
+            var readerProperties = own && readerRow is not null ? readerRow.Properties : properties.Count;
+            // The published units in the reader's own scope, from the same set the rest of the report is built on.
+            var readerPublished = own
+                ? published.Count(p => properties.Any(unit => unit.Id == p.Id && unit.AgentId == me))
+                : published.Count;
+
             var kpis = new List<ReportKpi>
             {
                 new("soldValue", "Sold value", soldValue.ToString("N0"), "Sum of properties marked sold"),
                 new("pipelineValue", "Available pipeline", pipelineValue.ToString("N0"), "Sum of available listings"),
                 new("leads", "Enquiries", leads.Count.ToString(), $"{leads.Count(l => l.Status == LeadStatus.New)} new"),
                 new("conversion", "Enquiry to closed", $"{conversion}%", $"{closedLeads} closed"),
-                new("properties", "Properties", properties.Count.ToString(), $"{published.Count} published"),
-                new("avgPrice", "Average price", (published.Count == 0 ? 0 : published.Average(p => p.Price)).ToString("N0"), "Published listings"),
-                new("users", "Team", users.Count.ToString(), $"{users.Count(u => u.IsActive)} active")
+                new("properties", "Properties", readerProperties.ToString(), $"{readerPublished} published"),
+                new("avgPrice", "Average price", (published.Count == 0 ? 0 : published.Average(p => p.Price)).ToString("N0"), "Published listings")
             };
+            // A person's own report is their own book: a headcount beside it counted the reader as "1, 0 active",
+            // which is not a number about their work. The team row belongs to the team's report.
+            if (!own)
+                kpis.Add(new("users", "Team", users.Count.ToString(), $"{users.Count(u => u.IsActive)} active"));
 
-            var monthly = leads
-                .GroupBy(l => new DateTimeOffset(l.CreatedAt.Year, l.CreatedAt.Month, 1, 0, 0, 0, TimeSpan.Zero))
-                .OrderBy(g => g.Key).TakeLast(6)
-                .Select(g => new MonthPointDto(g.Key.ToString("yyyy-MM"), g.Count(),
-                    g.Count(l => l.Status == LeadStatus.Closed),
-                    properties.Where(p => p.Status == ListingStatus.Sold).Sum(p => p.Price)))
+            // The money a month closed is the contracts signed in it, which carry the date they were signed. Adding up
+            // every sold unit in the workspace put the same total against every month, so the chart could not move.
+            var signedQuery = db.Contracts.AsNoTracking().Where(c => c.Status == ContractStatus.Signed);
+            if (own) signedQuery = signedQuery.Where(c => c.OwnerId == me);
+            var signed = await signedQuery.Select(c => new { c.IssueDate, c.TotalAmount }).ToListAsync(ct);
+
+            var months = leads.Select(l => new DateTimeOffset(l.CreatedAt.Year, l.CreatedAt.Month, 1, 0, 0, 0, TimeSpan.Zero))
+                .Concat(signed.Select(c => new DateTimeOffset(c.IssueDate.Year, c.IssueDate.Month, 1, 0, 0, 0, TimeSpan.Zero)))
+                .Distinct().OrderBy(month => month).TakeLast(6).ToList();
+
+            var monthly = months
+                .Select(month =>
+                {
+                    var inMonth = leads.Where(l => l.CreatedAt.Year == month.Year && l.CreatedAt.Month == month.Month).ToList();
+                    return new MonthPointDto(month.ToString("yyyy-MM"), inMonth.Count,
+                        inMonth.Count(l => l.Status == LeadStatus.Closed),
+                        signed.Where(c => c.IssueDate.Year == month.Year && c.IssueDate.Month == month.Month)
+                            .Sum(c => c.TotalAmount));
+                })
                 .ToList();
 
             var byStatus = Enum.GetValues<LeadStatus>()

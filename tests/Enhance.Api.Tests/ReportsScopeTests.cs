@@ -1,5 +1,9 @@
 using System.Globalization;
 using System.Net;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using Xunit;
 
@@ -77,7 +81,10 @@ public sealed class ReportsScopeTests
         Assert.Equal(1_000_000m, Kpi(first, "soldValue"));
         Assert.Equal(0m, Kpi(first, "pipelineValue"));
         Assert.Equal(1_000_000m, Kpi(first, "avgPrice"));
-        Assert.Equal(1, Kpi(first, "users"));
+        // A person's report is their own book: no headcount sits beside it. The team row belongs to the team's
+        // report, where it counts people other than the reader.
+        Assert.DoesNotContain(first.GetProperty("kpis").EnumerateArray(),
+            kpi => kpi.GetProperty("key").GetString() == "users");
         Assert.Equal($"Scope sold {tag}", Assert.Single(first.GetProperty("bestSelling").EnumerateArray())
             .GetProperty("title").GetString());
 
@@ -104,6 +111,7 @@ public sealed class ReportsScopeTests
         var admin = await (await api.GetAsync("/api/admin/reports", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
 
         Assert.Equal("workspace", manager.GetProperty("scope").GetString());
+        Assert.True(Kpi(manager, "users") >= 1, "the team's report still counts the team");
         Assert.True(Kpi(manager, "properties") >= 3, "a manager's count covers everyone's units");
         Assert.True(Kpi(manager, "soldValue") > Kpi(first, "soldValue"), "the aggregate holds more sold value than one broker");
         Assert.True(Kpi(manager, "pipelineValue") > Kpi(second, "pipelineValue"));
@@ -118,5 +126,72 @@ public sealed class ReportsScopeTests
         // The broker is still refused the team's set; their own report is the one they hold.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.GetAsync("/api/admin/reports", firstToken, ApiFactory.AlphaSlug)).StatusCode);
+    }
+
+    /// <summary>
+    /// The two numbers the dashboard review caught: a month's closed value is the money signed in that month, not
+    /// every sold unit in the workspace added up again, and a person's row says which developments they work on.
+    /// </summary>
+    [Fact]
+    public async Task Each_month_closes_what_was_signed_in_it_and_a_person_row_names_their_projects()
+    {
+        using var api = new Api(_factory);
+        var me = await (await api.GetAsync("/api/auth/me", _factory.SalesToken, ApiFactory.AlphaSlug)).BodyAsync();
+        var brokerId = me.GetProperty("id").GetGuid();
+        var tag = Guid.NewGuid().ToString("N")[..6];
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var project = new Project
+            {
+                TenantId = _factory.AlphaTenantId, Name = $"Month project {tag}", Slug = $"month-project-{tag}",
+                City = "Cairo", District = "New Cairo"
+            };
+            db.Projects.Add(project);
+            await db.SaveChangesAsync();
+
+            var property = new Property
+            {
+                TenantId = _factory.AlphaTenantId, Slug = $"month-unit-{tag}", Title = $"Month unit {tag}",
+                City = "Cairo", District = "New Cairo", Price = 1_000_000m, Currency = "EGP",
+                Status = ListingStatus.Available, AgentId = brokerId, ProjectId = project.Id
+            };
+            db.Properties.Add(property);
+            await db.SaveChangesAsync();
+
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            foreach (var (monthsAgo, amount) in new[] { (2, 1_500_000m), (1, 4_250_000m) })
+            {
+                db.Contracts.Add(new Contract
+                {
+                    TenantId = _factory.AlphaTenantId, ReferenceNumber = $"M-{tag}-{monthsAgo}",
+                    PropertyId = property.Id, OwnerId = brokerId, CreatedByUserId = brokerId, Type = ContractType.Sale,
+                    Status = ContractStatus.Signed, IssueDate = today.AddMonths(-monthsAgo),
+                    SellerName = "Enhance", BuyerName = $"Buyer {monthsAgo}", TotalAmount = amount, Currency = "EGP"
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var report = await (await api.GetAsync("/api/admin/reports/mine", _factory.SalesToken, ApiFactory.AlphaSlug))
+            .BodyAsync();
+
+        // Two months, two different sums: the defect was one workspace-wide total repeated against every month.
+        var months = report.GetProperty("monthly").EnumerateArray()
+            .ToDictionary(row => row.GetProperty("month").GetString()!, row => row.GetProperty("closedValue").GetDecimal());
+        var lastMonth = DateOnly.FromDateTime(DateTime.UtcNow).AddMonths(-1).ToString("yyyy-MM");
+        var twoMonthsAgo = DateOnly.FromDateTime(DateTime.UtcNow).AddMonths(-2).ToString("yyyy-MM");
+        Assert.Equal(4_250_000m, months[lastMonth]);
+        Assert.Equal(1_500_000m, months[twoMonthsAgo]);
+
+        // The figure and the row are the same number: the report says one thing about one person's units.
+        var reader = report.GetProperty("leaderboard").EnumerateArray()
+            .Concat(report.GetProperty("topUsers").EnumerateArray())
+            .First(user => user.GetProperty("id").GetGuid() == brokerId);
+        Assert.Equal(Kpi(report, "properties"), reader.GetProperty("properties").GetInt32());
+
+        // And the person's row counts the development their units belong to.
+        Assert.True(reader.GetProperty("projects").GetInt32() >= 1);
     }
 }
