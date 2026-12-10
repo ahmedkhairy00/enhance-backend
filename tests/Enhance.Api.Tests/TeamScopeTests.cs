@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Enhance.Api.Data;
@@ -216,6 +217,31 @@ public sealed class TeamScopeTests
         await db.SaveChangesAsync();
         return contract.Id;
     }
+
+    /// <summary>An enquiry with the dates the chart reads: when it arrived and when it closed.</summary>
+    private async Task<Guid> SeedClosedLeadAsync(Fixture workspace, DateTimeOffset createdAt, DateTimeOffset closedAt)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var lead = new Lead
+        {
+            TenantId = workspace.TenantId,
+            Name = "Chart closed",
+            Email = $"closed-{Guid.NewGuid():N}@example.com",
+            Source = "test",
+            Status = LeadStatus.Closed,
+            CreatedAt = createdAt,
+            ClosedAt = closedAt
+        };
+        db.Leads.Add(lead);
+        await db.SaveChangesAsync();
+        return lead.Id;
+    }
+
+    private static string Kpi(JsonElement report, string key) =>
+        report.GetProperty("kpis").EnumerateArray()
+            .First(kpi => kpi.GetProperty("key").GetString() == key).GetProperty("value").GetString()!;
 
     private static List<Guid> Leads(JsonElement body) =>
         body.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
@@ -629,5 +655,131 @@ public sealed class TeamScopeTests
         Assert.Contains(brokerBsContract, adminList);
         Assert.Equal(HttpStatusCode.OK,
             (await api.GetAsync($"/api/admin/contracts/{brokerBsContract}", workspace.Token, workspace.Slug)).StatusCode);
+    }
+    [Fact]
+    public async Task The_reports_and_the_overview_count_the_team_and_the_admin_gets_a_row_per_team()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var teamA = await TeamAsync(api, workspace, "Report A", workspace.ManagerA);
+        var teamB = await TeamAsync(api, workspace, "Report B", workspace.ManagerB);
+        await MoveAsync(api, workspace, workspace.BrokerA, teamA);
+        await MoveAsync(api, workspace, workspace.BrokerB, teamB);
+
+        var unitA = await UnitAsync(api, workspace, workspace.BrokerA, "Report unit A");
+        var unitB = await UnitAsync(api, workspace, workspace.BrokerB, "Report unit B");
+        await SeedLeadAsync(workspace, workspace.BrokerA, unitA, "Report customer A");
+        await SeedLeadAsync(workspace, workspace.BrokerB, unitB, "Report customer B");
+
+        // The manager's report is their team's, and says so.
+        var reports = await (await api.GetAsync("/api/admin/reports", workspace.ManagerAToken, workspace.Slug)).BodyAsync();
+        Assert.Equal("team", reports.GetProperty("scope").GetString());
+
+        var unitsOnTheMap = reports.GetProperty("map").EnumerateArray()
+            .Where(point => point.GetProperty("kind").GetString() == "property")
+            .Select(point => point.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(unitA, unitsOnTheMap);
+        Assert.DoesNotContain(unitB, unitsOnTheMap);
+
+        var leaderboard = reports.GetProperty("leaderboard").EnumerateArray()
+            .Select(row => row.GetProperty("id").GetGuid()).ToList();
+        Assert.Contains(workspace.BrokerA, leaderboard);
+        Assert.DoesNotContain(workspace.BrokerB, leaderboard);
+
+        // A comparison of one team says nothing, so the manager's payload carries no rows for it.
+        Assert.Empty(reports.GetProperty("teams").EnumerateArray());
+
+        // The overview counts the same team: fewer units than the workspace, and more than none.
+        var overview = await (await api.GetAsync("/api/admin/overview", workspace.ManagerAToken, workspace.Slug)).BodyAsync();
+        Assert.Equal("team", overview.GetProperty("scope").GetString());
+        Assert.True(overview.GetProperty("properties").GetInt32() >= 1);
+        Assert.Equal(2, overview.GetProperty("users").GetInt32());
+
+        var adminOverview = await (await api.GetAsync("/api/admin/overview", workspace.Token, workspace.Slug)).BodyAsync();
+        Assert.Equal("workspace", adminOverview.GetProperty("scope").GetString());
+        Assert.True(adminOverview.GetProperty("properties").GetInt32() > overview.GetProperty("properties").GetInt32(),
+            "the admin still reads every unit in the workspace");
+
+        // The admin's report carries one row per team: the units they work and the enquiries they own.
+        var adminReports = await (await api.GetAsync("/api/admin/reports", workspace.Token, workspace.Slug)).BodyAsync();
+        var teams = adminReports.GetProperty("teams").EnumerateArray()
+            .Select(row => new
+            {
+                Id = row.GetProperty("id").GetGuid(),
+                Name = row.GetProperty("name").GetString(),
+                Manager = row.GetProperty("manager").GetString(),
+                Units = row.GetProperty("units").GetInt32(),
+                Leads = row.GetProperty("leads").GetInt32()
+            })
+            .ToList();
+
+        var rowA = teams.Single(row => row.Id == teamA);
+        var rowB = teams.Single(row => row.Id == teamB);
+        Assert.Equal("Report A", rowA.Name);
+        Assert.Equal("Scope manager-a", rowA.Manager);
+        Assert.True(rowA.Units >= 1 && rowB.Units >= 1);
+        Assert.True(rowA.Leads >= 1 && rowB.Leads >= 1);
+        // The team's row on the admin's dashboard and the team's own report agree about how many units it works.
+        Assert.Equal(Kpi(reports, "properties"), rowA.Units.ToString());
+    }
+
+    /// <summary>The Monday an ISO week label such as 2026-W50 stands for.</summary>
+    private static DateOnly WeekStart(string label) =>
+        DateOnly.FromDateTime(ISOWeek.ToDateTime(
+            int.Parse(label[..4], CultureInfo.InvariantCulture),
+            int.Parse(label.Substring(6), CultureInfo.InvariantCulture), DayOfWeek.Monday));
+
+    [Fact]
+    public async Task The_chart_has_a_day_and_a_week_series_beside_the_month()
+    {
+        using var api = new Api(_factory);
+        var workspace = await FixtureAsync(api);
+
+        var now = DateTimeOffset.UtcNow;
+        await SeedLeadAsync(workspace, null, null, "Chart customer");
+        // Closed today, opened three months ago: the chart credits the close to today, not to the month it arrived in.
+        await SeedClosedLeadAsync(workspace, now.AddMonths(-3), now);
+
+        var reports = await (await api.GetAsync("/api/admin/reports", workspace.Token, workspace.Slug)).BodyAsync();
+        var series = reports.GetProperty("series");
+        var daily = series.GetProperty("daily").EnumerateArray().ToList();
+        var weekly = series.GetProperty("weekly").EnumerateArray().ToList();
+        var monthly = series.GetProperty("monthly").EnumerateArray().ToList();
+
+        // A fixed window with every bucket present: a quiet day is a zero, not a gap.
+        Assert.Equal(90, daily.Count);
+        Assert.Equal(12, weekly.Count);
+        Assert.Equal(reports.GetProperty("monthly").GetArrayLength(), monthly.Count);
+
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        Assert.Equal(today.ToString("yyyy-MM-dd"), daily[^1].GetProperty("period").GetString());
+        Assert.True(daily[^1].GetProperty("leads").GetInt32() >= 1);
+        Assert.True(daily[^1].GetProperty("closed").GetInt32() >= 1);
+
+        var monday = today.ToDateTime(TimeOnly.MinValue);
+        var week = $"{ISOWeek.GetYear(monday)}-W{ISOWeek.GetWeekOfYear(monday):00}";
+        Assert.Equal(week, weekly[^1].GetProperty("period").GetString());
+        Assert.True(weekly[^1].GetProperty("leads").GetInt32() >= 1);
+        Assert.True(weekly[^1].GetProperty("closed").GetInt32() >= 1);
+
+        // The days run on without a break, and the week series is the last twelve Mondays.
+        for (var index = 1; index < daily.Count; index++)
+            Assert.Equal(
+                DateOnly.ParseExact(daily[index - 1].GetProperty("period").GetString()!, "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture).AddDays(1),
+                DateOnly.ParseExact(daily[index].GetProperty("period").GetString()!, "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture));
+        for (var index = 1; index < weekly.Count; index++)
+            Assert.Equal(7, WeekStart(weekly[index].GetProperty("period").GetString()!).DayNumber -
+                WeekStart(weekly[index - 1].GetProperty("period").GetString()!).DayNumber);
+
+        // The same three readings at the month grain: the close lands in this month, not the one it arrived in.
+        var thisMonth = today.ToString("yyyy-MM");
+        var opened = DateOnly.FromDateTime(now.AddMonths(-3).UtcDateTime).ToString("yyyy-MM");
+        Assert.True(monthly.Single(row => row.GetProperty("period").GetString() == thisMonth)
+            .GetProperty("closed").GetInt32() >= 1);
+        Assert.Equal(0, monthly.Single(row => row.GetProperty("period").GetString() == opened)
+            .GetProperty("closed").GetInt32());
     }
 }

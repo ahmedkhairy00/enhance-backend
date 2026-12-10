@@ -202,8 +202,27 @@ public sealed class TeamAdminTests
             managerBoard.GetProperty("items")[0].GetProperty("id").GetGuid());
         Assert.True(adminBoard.GetProperty("total").GetInt32() >= managerBoard.GetProperty("total").GetInt32());
 
-        // And the reports still call the manager's set the workspace's.
+        // And the reports follow the same boundary now: the manager's set is their team's, not the workspace's. This
+        // test pinned the opposite while step two left the reports workspace-wide on purpose; step four is where the
+        // numbers moved onto the team, so the assertion moves with them.
         var reports = await (await api.GetAsync("/api/admin/reports", managerToken, ApiFactory.AlphaSlug)).BodyAsync();
-        Assert.Equal("workspace", reports.GetProperty("scope").GetString());
+        Assert.Equal("team", reports.GetProperty("scope").GetString());
+        Assert.Equal("1", Kpi(reports, "leads"));
+
+        var overview = await (await api.GetAsync("/api/admin/overview", managerToken, ApiFactory.AlphaSlug)).BodyAsync();
+        Assert.Equal("team", overview.GetProperty("scope").GetString());
+        Assert.Equal(1, overview.GetProperty("leads").GetInt32());
+        // The people beside those numbers are the team, not the workspace.
+        Assert.Equal(2, overview.GetProperty("users").GetInt32());
+
+        // The admin still reads the workspace, and gets the per-team comparison the dashboard shows beside it.
+        var adminReports = await (await api.GetAsync("/api/admin/reports", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
+        Assert.Equal("workspace", adminReports.GetProperty("scope").GetString());
+        Assert.Contains(adminReports.GetProperty("teams").EnumerateArray(),
+            row => row.GetProperty("id").GetGuid() == team.GetProperty("id").GetGuid());
     }
+
+    private static string Kpi(System.Text.Json.JsonElement report, string key) =>
+        report.GetProperty("kpis").EnumerateArray()
+            .First(kpi => kpi.GetProperty("key").GetString() == key).GetProperty("value").GetString()!;
 }

@@ -6,6 +6,7 @@ using Enhance.Api.Domain.Validation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Teams;
 
 namespace Enhance.Api.Features.Admin;
 
@@ -41,33 +42,49 @@ public static class AdminEndpoints
     {
         var admin = app.MapGroup("/admin").WithTags("Admin").RequireAuthorization("Admin");
 
-        // The dashboard is for everyone who can open the back office, but the numbers are scoped: an admin or a
-        // manager reads the whole workspace, and a salesperson or an editor reads their own book. A screen that
-        // refuses the person whose numbers it shows is a broken screen, and a screen that shows a salesperson the
-        // whole team's figures is a leak. Scope says which one the caller is looking at.
+        // The dashboard is for everyone who can open the back office, but the numbers are scoped by the same boundary
+        // every other screen asks: an admin reads the workspace, a manager reads the team they run, a broker their own
+        // book. A screen that refuses the person whose numbers it shows is a broken screen, and a screen that shows a
+        // salesperson the whole team's figures is a leak. Scope says which one the caller is looking at.
         app.MapGet("/admin/overview", async (AppDbContext db, ITenantInfo tenantInfo, ClaimsPrincipal user, CancellationToken ct) =>
         {
-            var isManager = user.IsInRole("Admin") || user.IsInRole("Manager");
-            var me = Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed) ? parsed : Guid.Empty;
+            var access = await TeamScope.ResolveAsync(db, user, ct);
+            if (access is null) return ApiResults.Forbidden();
 
-            var properties = isManager ? db.Properties : db.Properties.Where(p => p.AgentId == me);
-            var leads = isManager ? db.Leads : db.Leads.Where(l => l.OwnerId == me);
+            var scope = !access.SeesMoreThanSelf ? "mine" : access.SeesAll ? "workspace" : "team";
+            var visible = scope == "workspace"
+                ? null
+                : scope == "team" ? access.VisibleUserIds : new HashSet<Guid> { access.ViewerId };
+
+            var properties = db.Properties.AsQueryable();
+            var leads = db.Leads.AsQueryable();
+            var users = db.Users.AsQueryable();
+            if (visible is not null)
+            {
+                properties = properties.Where(p => p.AgentId != null && visible.Contains(p.AgentId.Value));
+                leads = leads.Where(l => l.OwnerId != null && visible.Contains(l.OwnerId.Value));
+                users = users.Where(u => visible.Contains(u.Id));
+            }
+
+            // The back office's own assets - the projects, the media library, the campaigns, the translations - are the
+            // workspace's, so they stay out of a broker's overview; the people beside them are the caller's team.
+            var wide = access.SeesMoreThanSelf;
 
             var overview = new AdminOverviewDto(
                 await properties.CountAsync(ct),
                 await properties.CountAsync(p => p.IsPublished, ct),
-                isManager ? await db.Projects.CountAsync(ct) : 0,
+                wide ? await db.Projects.CountAsync(ct) : 0,
                 await leads.CountAsync(ct),
                 await leads.CountAsync(l => l.Status == LeadStatus.New),
-                isManager ? await db.Users.CountAsync(ct) : 0,
-                isManager ? await db.Users.CountAsync(u => u.IsActive, ct) : 0,
-                isManager ? await db.MediaAssets.CountAsync(ct) : 0,
-                isManager ? await db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0 : 0,
-                isManager ? await db.EmailCampaigns.CountAsync(ct) : 0,
-                isManager ? await db.Translations.CountAsync(ct) : 0,
+                wide ? await users.CountAsync(ct) : 0,
+                wide ? await users.CountAsync(u => u.IsActive, ct) : 0,
+                wide ? await db.MediaAssets.CountAsync(ct) : 0,
+                wide ? await db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0 : 0,
+                wide ? await db.EmailCampaigns.CountAsync(ct) : 0,
+                wide ? await db.Translations.CountAsync(ct) : 0,
                 tenantInfo.Slug,
                 user.IsInRole("PlatformOwner") ? await db.Tenants.CountAsync(t => t.IsActive, ct) : 1,
-                isManager ? "workspace" : "mine");
+                scope);
             return Results.Ok(overview);
         })
         .RequireAuthorization("Staff")
