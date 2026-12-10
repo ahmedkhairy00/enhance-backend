@@ -176,6 +176,48 @@ public static class PlatformEndpoints
         .WithName("PlatformSetWorkspaceAdmin")
         .RequireAuthorization("PlatformOwner");
 
+        // The plan switch for one workspace. The pilot is billed by hand, so this is the only way a plan or a
+        // status changes: there is no payment provider, no invoice and no dunning behind it on purpose.
+        platform.MapPut("/workspaces/{id:guid}/subscription", async (Guid id, Enhance.Api.Features.Billing.ChangePlanRequest request,
+            AppDbContext db, CancellationToken ct) =>
+        {
+            var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (tenant is null) return ApiResults.NotFound("Workspace not found.");
+
+            var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == request.PlanCode, ct);
+            if (plan is null) return ApiResults.NotFound($"Plan '{request.PlanCode}' not found.");
+
+            var subscription = await db.Subscriptions.IgnoreQueryFilters()
+                .Where(s => s.TenantId == id)
+                .OrderByDescending(s => s.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+            if (subscription is null)
+            {
+                // The console is not inside the workspace it is changing, so the tenant is named here rather than
+                // taken from the caller's own binding.
+                subscription = new Subscription { TenantId = id, PlanId = plan.Id };
+                db.Subscriptions.Add(subscription);
+            }
+
+            subscription.PlanId = plan.Id;
+            subscription.Amount = subscription.Currency == "USD" ? plan.PriceUsd : plan.PriceEgp;
+            subscription.Status = Enum.TryParse<SubscriptionStatus>(request.Status, true, out var status)
+                ? status
+                : SubscriptionStatus.Active;
+            subscription.CurrentPeriodStart = DateTimeOffset.UtcNow;
+            subscription.CurrentPeriodEnd = DateTimeOffset.UtcNow.AddMonths(Math.Max(1, plan.IntervalMonths));
+            subscription.UpdatedAt = DateTimeOffset.UtcNow;
+            subscription.CanceledAt = subscription.Status == SubscriptionStatus.Canceled ? DateTimeOffset.UtcNow : null;
+
+            // The workspace keeps its own copy of the plan name, and the console list reads it.
+            tenant.Plan = plan.Code;
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { workspaceId = id, plan = plan.Code, subscription.Status, subscription.CurrentPeriodEnd });
+        })
+        .WithName("PlatformChangeWorkspacePlan")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+
         return app;
     }
 

@@ -33,35 +33,10 @@ public static class BillingEndpoints
         .WithName("GetSubscription")
         .RequireAuthorization("Staff");
 
-        var admin = app.MapGroup("/admin/billing").WithTags("Admin: Billing").RequireAuthorization("Admin")
-            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.billing"));
-
-        admin.MapPut("/subscription", async (ChangePlanRequest request, AppDbContext db, CancellationToken ct) =>
-        {
-            var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == request.PlanCode, ct);
-            if (plan is null) return ApiResults.NotFound($"Plan '{request.PlanCode}' not found.");
-
-            var subscription = await db.Subscriptions.OrderByDescending(s => s.CreatedAt).FirstOrDefaultAsync(ct);
-            if (subscription is null)
-            {
-                subscription = new Subscription { PlanId = plan.Id };
-                db.Subscriptions.Add(subscription);
-            }
-
-            subscription.PlanId = plan.Id;
-            subscription.Amount = subscription.Currency == "USD" ? plan.PriceUsd : plan.PriceEgp;
-            subscription.Status = Enum.TryParse<SubscriptionStatus>(request.Status, true, out var status)
-                ? status
-                : SubscriptionStatus.Active;
-            subscription.CurrentPeriodStart = DateTimeOffset.UtcNow;
-            subscription.CurrentPeriodEnd = DateTimeOffset.UtcNow.AddMonths(Math.Max(1, plan.IntervalMonths));
-            subscription.UpdatedAt = DateTimeOffset.UtcNow;
-            if (subscription.Status == SubscriptionStatus.Canceled) subscription.CanceledAt = DateTimeOffset.UtcNow;
-
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new { subscription.Id, plan = plan.Code, subscription.Status, subscription.CurrentPeriodEnd });
-        })
-        .WithName("ChangePlan");
+        // A plan or a status is the platform console's call, not the workspace's: an Admin who could put their
+        // own workspace on any plan with no payment and no approval is a change nobody agreed to. The switch now
+        // lives at PUT /api/platform/workspaces/{id}/subscription behind the console grant, and reading the
+        // subscription stays here so a workspace still sees what it is on.
 
         return app;
     }

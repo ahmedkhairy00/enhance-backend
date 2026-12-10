@@ -34,7 +34,8 @@ public static class RouteManifest
     {
         new("GET", "/api/admin/appointments/", Auth.Staff, "/api/admin/appointments"),
         new("GET", "/api/admin/audiences", Auth.Manager, "/api/admin/audiences"),
-        new("PUT", "/api/admin/billing/subscription", Auth.Admin, "/api/admin/billing/subscription"),
+        new("PUT", "/api/platform/workspaces/{id:guid}/subscription", Auth.Platform,
+            "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/subscription"),
         new("GET", "/api/admin/campaigns/", Auth.Manager, "/api/admin/campaigns"),
         new("POST", "/api/admin/campaigns/", Auth.Manager, "/api/admin/campaigns"),
         new("DELETE", "/api/admin/campaigns/{id:guid}", Auth.Manager, "/api/admin/campaigns/11111111-2222-3333-4444-555555555555"),
