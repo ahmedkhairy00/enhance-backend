@@ -5,6 +5,7 @@ using Enhance.Api.Infrastructure.Media;
 using Enhance.Api.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Enhance.Api.Features.Permissions;
 
 namespace Enhance.Api.Features.Media;
 
@@ -19,7 +20,7 @@ public static class MediaEndpoints
     public static IEndpointRouteBuilder MapMediaEndpoints(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Staff")
-            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.media"));
+            .RequireComponent("admin.media");
 
         admin.MapPost("/", async (HttpContext http, AppDbContext db, MediaService mediaService,
             IStorageService storage, IOptions<MediaOptions> options,

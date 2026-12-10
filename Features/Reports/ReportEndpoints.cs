@@ -32,7 +32,7 @@ public static class ReportEndpoints
         // row on the leaderboard.
         var reports = app.MapGroup("/admin/reports").WithTags("Admin: Reports")
             .RequireAuthorization("Staff")
-            .AddEndpointFilter(ComponentGuard.Require("admin.reports"));
+            .RequireComponent("admin.reports");
 
         reports.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {

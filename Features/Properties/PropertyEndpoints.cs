@@ -4,6 +4,7 @@ using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Infrastructure.Storage;
 using Enhance.Api.Features.Media;
+using Enhance.Api.Features.Permissions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Enhance.Api.Features.Properties;
@@ -83,7 +84,7 @@ public static class PropertyEndpoints
         .AllowAnonymous();
 
         var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Admin")
-            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.properties"));
+            .RequireComponent("admin.properties");
 
         admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1, int pageSize = 20) =>
         {

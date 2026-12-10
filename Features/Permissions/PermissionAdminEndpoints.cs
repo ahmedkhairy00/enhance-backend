@@ -4,6 +4,7 @@ using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using Enhance.Api.Features.Permissions;
 
 namespace Enhance.Api.Features.Permissions;
 
@@ -49,7 +50,7 @@ public static class PermissionAdminEndpoints
     public static IEndpointRouteBuilder MapPermissionAdminEndpoints(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin")
-            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.permissions"));
+            .RequireComponent("admin.permissions");
 
         // The catalogue is what this caller may hand out. A console component appears only for someone who holds
         // it, so a workspace admin never sees a switch they would be refused for using.

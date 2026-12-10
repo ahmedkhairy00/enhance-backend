@@ -2,14 +2,17 @@
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using Enhance.Api.Features.Permissions;
 
 namespace Enhance.Api.Features.Permissions;
 
 public sealed record ComponentStateDto(string Key, string Label, string Group, string Description, bool Visible, string Source);
-public sealed record MyPermissionsDto(string? Role, IReadOnlyList<ComponentStateDto> Components);
+public sealed record MyPermissionsDto(string? Role, IReadOnlyList<ComponentStateDto> Components,
+    IReadOnlyList<RouteAccessDto> Routes);
 public sealed record PermissionOverrideDto(Guid Id, string ComponentKey, string? RoleName, Guid? UserId, string? UserEmail, bool IsVisible, DateTimeOffset UpdatedAt);
 public sealed record SetPermissionRequest(string ComponentKey, string? RoleName, Guid? UserId, bool IsVisible);
 
@@ -18,8 +21,8 @@ public static class PermissionEndpoints
     public static IEndpointRouteBuilder MapPermissionEndpoints(this IEndpointRouteBuilder app)
     {
         // Resolution endpoint: the frontend asks once after sign in and hides what comes back false.
-        app.MapGet("/permissions/me", async (ClaimsPrincipal principal, AppDbContext db,
-            UserManager<AppUser> users, CancellationToken ct) =>
+        app.MapGet("/permissions/me", async (ClaimsPrincipal principal, AppDbContext db, HttpContext http,
+            IAuthorizationService authorization, UserManager<AppUser> users, CancellationToken ct) =>
         {
             Guid? userId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
             var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
@@ -32,13 +35,19 @@ public static class PermissionEndpoints
                     state.Visible, state.Source);
             }).ToList();
 
-            return Results.Ok(new MyPermissionsDto(roles.FirstOrDefault(), result));
+            // What this person may actually read, route by route, from the policies the routes themselves carry.
+            // A signed out caller gets the components alone: the list of routes is for somebody who has an account.
+            var routes = principal.Identity?.IsAuthenticated == true
+                ? await RouteAccess.ForAsync(http, principal, db, authorization, ct)
+                : Array.Empty<RouteAccessDto>();
+
+            return Results.Ok(new MyPermissionsDto(roles.FirstOrDefault(), result, routes));
         })
         .WithName("GetMyPermissions")
         .AllowAnonymous();
 
         var admin = app.MapGroup("/admin/permissions").WithTags("Admin: Permissions").RequireAuthorization("Admin")
-            .AddEndpointFilter(ComponentGuard.Require("admin.permissions"));
+            .RequireComponent("admin.permissions");
 
         // `subject` is role:Sales or user:<id>. With it, the server resolves each component's visibility
         // (person override, then role, then visible) so the screen displays the same answer the API enforces.

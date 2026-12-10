@@ -9,6 +9,7 @@ using Enhance.Api.Infrastructure.Storage;
 using Enhance.Api.Infrastructure.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Enhance.Api.Features.Permissions;
 
 namespace Enhance.Api.Features.Email;
 
@@ -50,7 +51,7 @@ public static class CampaignEndpoints
         // answers to the Manager policy (Admin or Manager). Sales, Editors and Customers stay out: a campaign speaks
         // for the company to its own customers, which is not a salesperson's decision to make.
         var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Manager")
-            .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.campaigns"));
+            .RequireComponent("admin.campaigns");
 
         admin.MapGet("/", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 20) =>
         {

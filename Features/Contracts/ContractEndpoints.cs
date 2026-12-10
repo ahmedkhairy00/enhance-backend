@@ -37,7 +37,7 @@ public static class ContractEndpoints
         var contracts = app.MapGroup("/admin/contracts")
             .WithTags("Admin: Contracts")
             .RequireAuthorization("Staff")
-            .AddEndpointFilter(ComponentGuard.Require(ComponentRegistry.AdminContracts));
+            .RequireComponent(ComponentRegistry.AdminContracts);
 
         // ---------------------------------------------------------------- the record
 

@@ -11,8 +11,28 @@ namespace Enhance.Api.Features.Permissions;
 /// The default is on for every module except the console, so an existing workspace behaves exactly as before until
 /// someone deliberately switches something off.
 /// </summary>
+/// <summary>
+/// The component a route answers to, as metadata rather than only as a filter. The guard below enforces it; this
+/// is how /api/permissions/me can say which routes this person may reach without keeping a second list of routes
+/// and components that could drift from the guard.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
+public sealed class RequiresComponentAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+}
+
 public static class ComponentGuard
 {
+    /// <summary>The guard and its declaration in one call, so a route cannot carry one without the other.</summary>
+    public static TBuilder RequireComponent<TBuilder>(this TBuilder builder, string componentKey)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        builder.AddEndpointFilter(Require(componentKey));
+        builder.WithMetadata(new RequiresComponentAttribute(componentKey));
+        return builder;
+    }
+
     public static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Require(string componentKey) =>
         async (context, next) =>
         {

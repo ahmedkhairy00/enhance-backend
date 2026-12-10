@@ -5,6 +5,7 @@ using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Enhance.Api.Features.Permissions;
 
 namespace Enhance.Api.Features.Admin;
 
@@ -67,7 +68,7 @@ public static class AdminEndpoints
             return Results.Ok(overview);
         })
         .RequireAuthorization("Staff")
-        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.overview"))
+        .RequireComponent("admin.overview")
         .WithName("AdminOverview");
 
         admin.MapGet("/users", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25) =>
@@ -85,7 +86,7 @@ public static class AdminEndpoints
                 RoleLabels.Of(roles.Where(r => r.UserId == u.Id).Select(r => r.Role ?? string.Empty)))).ToList();
             return Results.Ok(new PagedResult<AdminUserDto>(mapped, currentPage, size, total));
         })
-        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
+        .RequireComponent("admin.users");
 
         admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
             ILookupNormalizer lookup, Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements,
@@ -134,7 +135,7 @@ public static class AdminEndpoints
             await users.AddToRoleAsync(user, role);
             return Results.Created($"/api/admin/users/{user.Id}", new { user.Id, user.Email, role });
         })
-        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
+        .RequireComponent("admin.users");
 
         admin.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users,
             AppDbContext db, CancellationToken ct) =>
@@ -147,7 +148,7 @@ public static class AdminEndpoints
             await users.UpdateAsync(user);
             return Results.NoContent();
         })
-        .AddEndpointFilter(Enhance.Api.Features.Permissions.ComponentGuard.Require("admin.users"));
+        .RequireComponent("admin.users");
 
         admin.MapGet("/tenants", async (AppDbContext db, UserManager<AppUser> users, ClaimsPrincipal user, CancellationToken ct) =>
         {

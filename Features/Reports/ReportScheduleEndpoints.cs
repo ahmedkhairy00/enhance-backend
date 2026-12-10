@@ -31,7 +31,7 @@ public static class ReportScheduleEndpoints
     {
         var schedule = app.MapGroup("/admin/reports/schedule").WithTags("Admin: Report schedule")
             .RequireAuthorization("Admin")
-            .AddEndpointFilter(ComponentGuard.Require("admin.reports"));
+            .RequireComponent("admin.reports");
 
         schedule.MapGet("/", async (AppDbContext db, IConfiguration config, CancellationToken ct) =>
         {
