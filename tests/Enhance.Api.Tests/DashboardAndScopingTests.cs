@@ -40,9 +40,23 @@ public sealed class DashboardAndScopingTests
         Assert.Equal(HttpStatusCode.OK, overview.StatusCode);
         Assert.Equal(scope, (await overview.BodyAsync()).GetProperty("scope").GetString());
 
-        var reports = await api.GetAsync("/api/admin/reports", token, ApiFactory.AlphaSlug);
-        Assert.Equal(HttpStatusCode.OK, reports.StatusCode);
-        Assert.Equal(scope, (await reports.BodyAsync()).GetProperty("scope").GetString());
+        // The team's report set is a Manager's read; everybody else reads their own book on the broker route.
+        var teamReport = await api.GetAsync("/api/admin/reports", token, ApiFactory.AlphaSlug);
+        if (scope == "workspace")
+        {
+            Assert.Equal(HttpStatusCode.OK, teamReport.StatusCode);
+            Assert.Equal(scope, (await teamReport.BodyAsync()).GetProperty("scope").GetString());
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, teamReport.StatusCode);
+        }
+
+        // The broker route is always the caller's own book, whatever their role: an Admin who opens it reads their
+        // own numbers, not the workspace's.
+        var mine = await api.GetAsync("/api/admin/reports/mine", token, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        Assert.Equal("mine", (await mine.BodyAsync()).GetProperty("scope").GetString());
     }
 
     [Fact]

@@ -32,6 +32,13 @@ public static class ComponentRegistry
     /// hands over the catalogue without handing over the workspace. It is one switch because it is one question, and
     /// a grant cannot widen a route whose policy refuses the caller.
     /// </summary>
+    /// <summary>
+    /// A person's own numbers, as opposed to the team's: their listings, their enquiries and their row. Separate from
+    /// the team report because the two are different amounts of trust - a broker reads their own book, a Manager reads
+    /// the workspace - and one switch covering both would have to answer for whichever is wider.
+    /// </summary>
+    public const string AdminReportsMine = "admin.reports.mine";
+
     public const string AdminListings = "admin.listings";
 
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
@@ -52,7 +59,13 @@ public static class ComponentRegistry
     public const string AdminAppointmentsAll = "admin.appointments.all";
 
     /// <summary>The roles that hold the team calendar without a row saying so: the two that run the desk.</summary>
-    public static readonly IReadOnlyList<string> AppointmentAdvisorRoles = ["Admin", "Manager"];
+    /// <summary>The roles a back-office policy names: the console's own two.</summary>
+    public static readonly IReadOnlyList<string> ManagerRoles = ["Admin", "Manager"];
+
+    /// <summary>The roles the Staff policy names: everyone who works in the console, brokers and editors included.</summary>
+    public static readonly IReadOnlyList<string> StaffRoles = ["Admin", "Manager", "Sales", "Editor"];
+
+    public static readonly IReadOnlyList<string> AppointmentAdvisorRoles = ManagerRoles;
 
     public const string PlatformWorkspaces = "platform.workspaces";
     public const string PlatformCreate = "platform.create";
@@ -86,19 +99,22 @@ public static class ComponentRegistry
         new("site.cta", "Call to action", "Public site", "public-site", "The closing band that asks for a brief."),
         new("site.lead_form", "Enquiry form", "Public site", "public-site", "The form that creates a lead."),
         new("site.whatsapp", "WhatsApp button", "Public site", "public-site", "Floating WhatsApp contact button."),
-        new("admin.overview", "Admin overview", "Admin", "admin", "Counters on the dashboard."),
-        new("admin.reports", "Reports", "Admin", "admin", "Best and worst selling, top users and the sales leaderboard."),
-        new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary."),
-        new("admin.properties", "Properties", "Admin", "admin", "The property list and editor."),
-        new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list."),
-        new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending."),
-        new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF."),
-        new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles."),
+        new("admin.overview", "Admin overview", "Admin", "admin", "Counters on the dashboard.", StaffRoles),
+        new("admin.reports", "Reports", "Admin", "admin", "Best and worst selling, top users and the sales leaderboard.", ManagerRoles),
+        new(AdminReportsMine, "My reports", "Admin", "admin",
+            "The signed-in person's own numbers: their listings, their enquiries and their own row on the board.",
+            StaffRoles),
+        new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary.", ManagerRoles),
+        new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
+        new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
+        new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
+        new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", StaffRoles),
+        new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles.", ["Admin"]),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
             "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",
             ["Admin"]),
-        new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen."),
-        new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades."),
+        new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen.", ["Admin"]),
+        new("admin.billing", "Plan and subscription", "Admin", "admin", "Current plan, limits and upgrades.", StaffRoles),
         new(AdminAppointmentsAll, "Everyone's appointments", "Admin", "admin",
             "The whole team's calendar: every broker's appointments in one view, and opening another person's day.",
             AppointmentAdvisorRoles),

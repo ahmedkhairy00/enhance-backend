@@ -30,13 +30,38 @@ public static class ReportEndpoints
         // Every role that can open the dashboard may read these numbers, scoped the same way the overview is: an
         // admin or a manager sees the workspace, a salesperson or an editor sees their own book and only their own
         // row on the leaderboard.
+        // The report set is the whole team's numbers - sold value, the pipeline, the leaderboard, who is busiest - so
+        // it is a Manager's read, not a broker's. A person's own book is a different report on a different route.
         var reports = app.MapGroup("/admin/reports").WithTags("Admin: Reports")
-            .RequireAuthorization("Staff")
+            .RequireAuthorization("Manager")
             .RequireComponent("admin.reports");
 
         reports.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+            Results.Ok(await BuildAsync(db, principal, personalOnly: false, ct)))
+        .WithName("GetReports");
+
+        // A broker's own numbers, in the same shape as the team report: their listings, their enquiries, their row on
+        // the board. The team's set above stays a Manager's read; this is the screen a broker keeps.
+        app.MapGroup("/admin/reports/mine").WithTags("Admin: Reports")
+            .RequireAuthorization("Staff")
+            .RequireComponent(ComponentRegistry.AdminReportsMine)
+            .MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+                Results.Ok(await BuildAsync(db, principal, personalOnly: true, ct)))
+            .WithName("GetMyReports");
+
+
+        return app;
+    }
+
+        /// <summary>
+        /// The report set, scoped to the person asking: a Manager reads the workspace, everybody else reads their own
+        /// book. <paramref name="personalOnly"/> is what the broker route passes, so an Admin opening their own report
+        /// gets their own numbers rather than the workspace's.
+        /// </summary>
+        private static async Task<ReportsDto> BuildAsync(AppDbContext db, ClaimsPrincipal principal, bool personalOnly,
+            CancellationToken ct)
         {
-            var isManager = principal.IsInRole("Admin") || principal.IsInRole("Manager");
+            var isManager = !personalOnly && (principal.IsInRole("Admin") || principal.IsInRole("Manager"));
             var me = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed) ? parsed : Guid.Empty;
 
             var propertyQuery = db.Properties.AsNoTracking().Include(p => p.Leads).Include(p => p.Agent).AsQueryable();
@@ -126,13 +151,10 @@ public static class ReportEndpoints
                     point.Value.Lat, point.Value.Lng, point.Value.IsExact, property.Status.ToString(), property.Price, property.Currency));
             }
 
-            return Results.Ok(new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus, map,
-                isManager ? "workspace" : "mine"));
-        })
-        .WithName("GetReports");
+            return new ReportsDto(kpis, best, worst, topUsers, leaderboard, monthly, byStatus, map,
+                isManager ? "workspace" : "mine");
+        }
 
-        return app;
-    }
 }
 
 

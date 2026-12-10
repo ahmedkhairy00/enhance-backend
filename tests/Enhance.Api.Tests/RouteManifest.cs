@@ -126,6 +126,7 @@ public static class RouteManifest
         new("GET", "/api/public/unsubscribe", Auth.Anonymous, "/api/public/unsubscribe"),
         new("GET", "/api/viewings/availability", Auth.Anonymous, "/api/viewings/availability"),
         new("GET", "/api/admin/reports/", Auth.Manager, "/api/admin/reports"),
+        new("GET", "/api/admin/reports/mine", Auth.Staff, "/api/admin/reports/mine"),
         new("GET", "/api/admin/reports/schedule", Auth.Admin, "/api/admin/reports/schedule"),
         new("PUT", "/api/admin/reports/schedule", Auth.Admin, "/api/admin/reports/schedule"),
         new("GET", "/api/admin/reports/schedule/preview", Auth.Admin, "/api/admin/reports/schedule/preview"),
