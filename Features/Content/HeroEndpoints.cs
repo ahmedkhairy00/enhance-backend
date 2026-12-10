@@ -166,11 +166,33 @@ public static class HeroEndpoints
                 }
             }
 
+            // The composed sections the front sends back are checked here, before anything is written, so a bad one
+            // is refused as a whole request rather than half applied.
+            var seeds = request.SeedSections ?? Array.Empty<HeroSeedSectionInput>();
+            if (seeds.Count > 20) return ApiResults.BadRequest("seedSections holds at most 20 sections.");
+            var seedKinds = new SectionKind[seeds.Count];
+            for (var i = 0; i < seeds.Count; i++)
+            {
+                var seed = seeds[i];
+                if (string.IsNullOrWhiteSpace(seed.Key)) return ApiResults.BadRequest($"seedSections[{i}] needs a key.");
+                if (!Enum.TryParse<SectionKind>(seed.Kind, true, out seedKinds[i]))
+                    return ApiResults.BadRequest($"seedSections[{i}].kind '{seed.Kind}' is not a section kind.");
+                if (seed.Items is { Count: > 40 }) return ApiResults.BadRequest($"seedSections[{i}] holds at most 40 items.");
+            }
+
             var section = await LoadAsync(db, ct);
+            SitePage? emptyPage = null;
             if (section is null)
             {
                 var page = await db.SitePages.OrderBy(p => p.Slug).FirstOrDefaultAsync(ct);
                 if (page is null) return ApiResults.BadRequest("The site has no page to hold a hero yet.");
+
+                // Read fresh, immediately before this request writes: the composed page is only worth writing into a
+                // page that has nothing in it. A page that already has a section keeps exactly what it has, which is
+                // also what makes the array idempotent - the hero this call creates is a section, so the next save
+                // finds one and writes nothing.
+                if (seeds.Count > 0 && !await db.SiteSections.AnyAsync(s => s.PageId == page.Id, ct)) emptyPage = page;
+
                 section = new SiteSection { PageId = page.Id, Key = HeroKey, Kind = SectionKind.Hero, SortOrder = 0 };
                 db.SiteSections.Add(section);
                 await db.SaveChangesAsync(ct);
@@ -206,6 +228,58 @@ public static class HeroEndpoints
             }
             db.SectionItems.AddRange(fresh);
 
+            // The composed page the front was rendering, written only into a page that was empty a moment ago. The hero
+            // itself is skipped: this request has just written one, and the page must not end up with two.
+            var seeded = 0;
+            if (emptyPage is not null)
+            {
+                var seedOrder = 1;
+                for (var i = 0; i < seeds.Count; i++)
+                {
+                    var seed = seeds[i];
+                    if (seedKinds[i] == SectionKind.Hero || string.Equals(seed.Key!.Trim(), HeroKey, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var added = new SiteSection
+                    {
+                        TenantId = section.TenantId,
+                        PageId = emptyPage.Id,
+                        Key = seed.Key!.Trim(),
+                        Kind = seedKinds[i],
+                        Eyebrow = seed.Eyebrow,
+                        Title = seed.Title ?? string.Empty,
+                        Subtitle = seed.Subtitle,
+                        Body = seed.Body,
+                        ImageUrl = seed.ImageUrl,
+                        ActionLabel = seed.ActionLabel,
+                        ActionUrl = seed.ActionUrl,
+                        DataJson = seed.DataJson,
+                        SortOrder = seedOrder++,
+                        IsPublished = true
+                    };
+
+                    var itemOrder = 1;
+                    foreach (var item in seed.Items ?? Array.Empty<HeroSeedItemInput>())
+                    {
+                        added.Items.Add(new SectionItem
+                        {
+                            TenantId = section.TenantId,
+                            Title = item.Title ?? string.Empty,
+                            Body = item.Body,
+                            Label = item.Label,
+                            Value = item.Value,
+                            Icon = item.Icon,
+                            ImageUrl = item.ImageUrl,
+                            Url = item.Url,
+                            SortOrder = itemOrder++
+                        });
+                    }
+
+                    db.SiteSections.Add(added);
+                    seeded++;
+                }
+            }
+
             if (request.Translations is not null)
             {
                 foreach (var (code, text) in request.Translations)
@@ -219,7 +293,7 @@ public static class HeroEndpoints
             }
 
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { saved = true, sectionId = section.Id, slides = slides.Count });
+            return Results.Ok(new { saved = true, sectionId = section.Id, slides = slides.Count, seeded });
         })
         .WithName("UpdateHeroAdmin");
 
@@ -314,6 +388,33 @@ public sealed record HeroDto(
 
 public sealed record HeroSlideInput(string ImageUrl, string? Caption);
 
+/// <summary>
+/// One section of a composed page as the front sends it back. The shape is the public page's own section shape
+/// (<see cref="SectionDto"/>), so the front posts what it is already rendering without translating it: an <c>id</c>
+/// or any other field it carries is simply ignored here.
+/// </summary>
+public sealed record HeroSeedSectionInput(
+    string? Key,
+    string? Kind,
+    string? Eyebrow,
+    string? Title,
+    string? Subtitle,
+    string? Body,
+    string? ImageUrl,
+    string? ActionLabel,
+    string? ActionUrl,
+    IReadOnlyList<HeroSeedItemInput>? Items = null,
+    string? DataJson = null);
+
+public sealed record HeroSeedItemInput(string? Title, string? Body, string? Label, string? Value, string? Icon,
+    string? ImageUrl, string? Url);
+
+/// <summary>
+/// What the hero screen saves. <paramref name="SeedSections"/> is the composed page the front is rendering, sent on a
+/// hero save so a brand new workspace keeps it: it is written only when the page the hero lands on has no sections at
+/// all, read from the database immediately before this request writes. After that first save the page always holds at
+/// least the hero, so a later save finds sections and writes nothing. Null or empty behaves exactly as before.
+/// </summary>
 public sealed record HeroUpdateRequest(
     string? Eyebrow,
     string Headline,
@@ -327,4 +428,5 @@ public sealed record HeroUpdateRequest(
     bool? IsPublished,
     IReadOnlyList<HeroSlideInput>? Slides,
     IReadOnlyDictionary<string, HeroTextDto>? Translations,
-    string? Type = null);
+    string? Type = null,
+    IReadOnlyList<HeroSeedSectionInput>? SeedSections = null);

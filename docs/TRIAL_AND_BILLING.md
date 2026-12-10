@@ -45,5 +45,6 @@ Against a fresh database on 2026-12-08:
 
 ## Still open
 
-The screens: the signup form on the public site and a trial banner in the admin that says how many days are left
-and offers the upgrade. The API and the rule are in place; the UI is the next slice.
+The signup screen exists (the front's `src/app/pages/signup`) and the API and the rule above are in place and
+proven. What is not built is the trial banner in the admin: nothing yet tells the owner how many days are left, or
+offers the upgrade before the trial turns the workspace read-only.
