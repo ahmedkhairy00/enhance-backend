@@ -95,6 +95,7 @@ public static class RouteManifest
         new("GET", "/api/admin/users", Auth.Admin, "/api/admin/users"),
         new("POST", "/api/admin/users", Auth.Admin, "/api/admin/users"),
         new("PATCH", "/api/admin/users/{id:guid}/active", Auth.Admin, "/api/admin/users/11111111-2222-3333-4444-555555555555/active"),
+        new("PATCH", "/api/admin/users/{id:guid}/email", Auth.Admin, "/api/admin/users/11111111-2222-3333-4444-555555555555/email"),
         new("POST", "/api/admin/users/{id:guid}/handover", Auth.Admin, "/api/admin/users/11111111-2222-3333-4444-555555555555/handover"),
         new("POST", "/api/admin/users/{id:guid}/avatar", Auth.Admin, "/api/admin/users/11111111-2222-3333-4444-555555555555/avatar"),
         new("POST", "/api/viewings/", Auth.Anonymous, "/api/viewings"),

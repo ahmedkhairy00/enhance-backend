@@ -21,6 +21,8 @@ public sealed record CreateUserRequest(string Email, string FullName, string Pas
 
 public sealed record SetActiveRequest(bool IsActive);
 
+public sealed record ChangeUserEmailRequest(string Email);
+
 public sealed record TenantDto(Guid Id, string Slug, string Name, string? PrimaryDomain, bool UsesDedicatedDatabase, string Plan, bool IsActive);
 
 public sealed record AudienceRoleCountDto(string Role, int Count);
@@ -136,6 +138,45 @@ public static class AdminEndpoints
             return Results.Created($"/api/admin/users/{user.Id}", new { user.Id, user.Email, role });
         })
         .RequireComponent("admin.users");
+
+        // An address is this person's login name, so a typo in it used to be permanent: nothing in the application
+        // could correct one, and the only way out was a second account. It is one route behind the same door as the
+        // other user mutations, and it answers the uniqueness question the create route already answers: the account
+        // table is shared by every workspace, so an address is unique across the platform, not just inside this one.
+        // It writes the address and the user name behind it, and nothing else: the role, the workspace, the active
+        // flag and the sessions are left exactly as they were, so the owner cannot be moved out of the workspace by
+        // a rename and a signed in person is not thrown out by a typo fix.
+        admin.MapPatch("/users/{id:guid}/email", async (Guid id, ChangeUserEmailRequest request, UserManager<AppUser> users,
+            AppDbContext db, ILookupNormalizer lookup, CancellationToken ct) =>
+        {
+            var user = await users.FindByIdAsync(id.ToString());
+            if (user is null) return ApiResults.NotFound("User not found.");
+
+            var errors = new FieldErrors().Email("email", request.Email);
+            if (errors.Any) return errors.Problem();
+
+            var trimmed = request.Email.Trim();
+            var normalized = lookup.NormalizeEmail(trimmed) ?? trimmed.ToUpperInvariant();
+
+            if (await db.Users.IgnoreQueryFilters().AnyAsync(
+                    u => u.Id != id && (u.NormalizedEmail == normalized || u.NormalizedUserName == normalized), ct))
+                return new FieldErrors().Custom("email", true, "That email already has an account on the platform.").Problem();
+
+            if (string.Equals(user.NormalizedEmail, normalized, StringComparison.Ordinal))
+                return Results.Ok(new { user.Id, user.Email });
+
+            var setEmail = await users.SetEmailAsync(user, trimmed);
+            if (!setEmail.Succeeded)
+                return ApiResults.BadRequest(string.Join(" ", setEmail.Errors.Select(e => e.Description)));
+
+            var setUserName = await users.SetUserNameAsync(user, trimmed);
+            if (!setUserName.Succeeded)
+                return ApiResults.BadRequest(string.Join(" ", setUserName.Errors.Select(e => e.Description)));
+
+            return Results.Ok(new { user.Id, user.Email });
+        })
+        .RequireComponent("admin.users")
+        .WithName("ChangeUserEmail");
 
         admin.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users,
             AppDbContext db, CancellationToken ct) =>
