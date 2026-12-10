@@ -35,9 +35,49 @@ public enum PhoneProblem
 /// country the number belongs to when that is known, and <c>NationalDigits</c> is how many digits follow its calling
 /// code, which is the number the refusal is about.
 /// </summary>
-public readonly record struct PhoneParse(string? Number, PhoneProblem Problem, PhoneCountry? Country, int NationalDigits)
+public readonly record struct PhoneParse(string? Number, PhoneProblem Problem, PhoneCountry? Country, int NationalDigits,
+    string? TypedCountry = null)
 {
     public bool Ok => Problem == PhoneProblem.None && Number is not null;
+
+    /// <summary>
+    /// The stable name of the rule that was broken, for a screen that writes its own sentence. These names are part of
+    /// the API: a screen matches on them, so they do not change with the wording of the message.
+    /// </summary>
+    public string Code => Problem switch
+    {
+        PhoneProblem.NoCountryCode => "no_country_code",
+        PhoneProblem.NotANumber => "not_a_number",
+        PhoneProblem.WrongLength => "bad_length",
+        PhoneProblem.WrongLengthForCountry => "wrong_length",
+        PhoneProblem.NotThatCountry => "wrong_country",
+        PhoneProblem.UnknownCountry => "unknown_country",
+        _ => "invalid_phone"
+    };
+
+    /// <summary>
+    /// The values the sentence needs: a country as its two letter code and its dialling code, a length as the numbers
+    /// a country's plan allows and the length that arrived. Never a country's name, because the screen already has a
+    /// name for every country in the language it is written in and should use that one.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> Params => Problem switch
+    {
+        PhoneProblem.WrongLength => new Dictionary<string, object?> { ["min"] = 8, ["max"] = 15 },
+        PhoneProblem.WrongLengthForCountry => new Dictionary<string, object?>
+        {
+            ["country"] = Country!.Code,
+            ["dialCode"] = "+" + Country.CallingCode,
+            ["expected"] = Country.NationalLengths,
+            ["actual"] = NationalDigits
+        },
+        PhoneProblem.NotThatCountry => new Dictionary<string, object?>
+        {
+            ["country"] = Country!.Code,
+            ["dialCode"] = "+" + Country.CallingCode
+        },
+        PhoneProblem.UnknownCountry => new Dictionary<string, object?> { ["country"] = TypedCountry },
+        _ => new Dictionary<string, object?>()
+    };
 
     /// <summary>
     /// The refusal, in words a person can act on: what was wrong with the value, and what a right one looks like.
@@ -53,10 +93,10 @@ public readonly record struct PhoneParse(string? Number, PhoneProblem Problem, P
         PhoneProblem.WrongLength =>
             $"{field} must be a country code followed by 8 to 15 digits, for example +20 100 000 0000.",
         PhoneProblem.WrongLengthForCountry =>
-            $"{field} is not a valid {Country!.Name} number: after +{Country.CallingCode} a {Country.Name} number has " +
+            $"{field} is not a valid number for {Country!.Name}: after +{Country.CallingCode} a number there has " +
             $"{Country.Lengths} digits, and this one has {NationalDigits}.",
         PhoneProblem.NotThatCountry =>
-            $"{field} is not a {Country!.Name} number: a {Country.Name} number starts with +{Country.CallingCode}.",
+            $"{field} is not a number for {Country!.Name}: numbers there start with +{Country.CallingCode}.",
         PhoneProblem.UnknownCountry =>
             "country must be a two letter country code this application knows, for example EG.",
         _ => $"{field} is not a valid phone number."
@@ -95,7 +135,8 @@ public static class PhoneNumbers
         if (!string.IsNullOrWhiteSpace(country))
         {
             named = PhoneCountries.Of(country);
-            if (named is null) return new PhoneParse(null, PhoneProblem.UnknownCountry, null, 0);
+            if (named is null)
+                return new PhoneParse(null, PhoneProblem.UnknownCountry, null, 0, country.Trim().ToUpperInvariant());
         }
 
         if (string.IsNullOrWhiteSpace(value)) return new PhoneParse(null, PhoneProblem.Missing, named, 0);

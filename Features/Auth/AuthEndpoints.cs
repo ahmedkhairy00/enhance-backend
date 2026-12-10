@@ -160,7 +160,12 @@ public static class AuthEndpoints
             if (!parsed.Ok)
             {
                 var field = parsed.Problem == PhoneProblem.UnknownCountry ? "country" : "phone";
-                return new FieldErrors().Custom(field, true, parsed.Message(field)).Problem();
+                return new FieldErrors()
+                    .Custom(field, true, parsed.Message(field))
+                    // The same refusal in a form a screen can write itself: the code names the rule, the parameters
+                    // are the values behind it, and errors keeps the English sentence for logs and old clients.
+                    .Code(field, parsed.Code, parsed.Params)
+                    .Problem();
             }
 
             var saved = await users.SetPhoneNumberAsync(user, parsed.Number);

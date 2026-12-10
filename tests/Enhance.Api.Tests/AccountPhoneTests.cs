@@ -144,6 +144,74 @@ public sealed class AccountPhoneTests
     /// member each would be eight seats on a plan that sells a fixed number of them, and the workspace in this
     /// harness already runs close to its limit.
     /// </summary>
+    /// <summary>
+    /// A screen that is not written in English needs the refusal as a rule and its values, not as our sentence: it
+    /// writes "a Saudi Arabia number needs 9 digits after +966 and this one has 8" itself, in Arabic, from these.
+    /// </summary>
+    [Theory]
+    [InlineData("01000000000", null, "phone", "no_country_code")]
+    [InlineData("050123456", "SA", "phone", "wrong_length")]
+    [InlineData("+971501234567", "EG", "phone", "wrong_country")]
+    [InlineData("+201000000000", "ZZ", "country", "unknown_country")]
+    [InlineData("call me", null, "phone", "not_a_number")]
+    [InlineData("+1234567", null, "phone", "bad_length")]
+    public async Task Every_refusal_carries_a_code_beside_the_sentence(string typed, string? country, string field, string code)
+    {
+        using var api = new Api(_factory);
+        var (_, token) = await MemberAsync(api);
+
+        var refused = await api.PatchAsync("/api/auth/phone", new { phone = typed, country }, token);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        var body = await refused.BodyAsync();
+
+        // The sentence is still there, on the field it is about, word for word what it was.
+        Assert.True(body.GetProperty("errors").TryGetProperty(field, out var sentences));
+        Assert.False(string.IsNullOrWhiteSpace(sentences[0].GetString()));
+
+        var entry = body.GetProperty("errorCodes").GetProperty(field);
+        Assert.Equal(code, entry.GetProperty("code").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Object, entry.GetProperty("params").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_wrong_length_code_carries_the_country_its_dialling_code_and_both_lengths()
+    {
+        using var api = new Api(_factory);
+        var (_, token) = await MemberAsync(api);
+
+        var refused = await api.PatchAsync("/api/auth/phone", new { phone = "050123456", country = "SA" }, token);
+        var body = await refused.BodyAsync();
+        Assert.Contains("Saudi Arabia", body.GetProperty("errors").GetProperty("phone")[0].GetString());
+
+        var parameters = body.GetProperty("errorCodes").GetProperty("phone").GetProperty("params");
+        Assert.Equal("SA", parameters.GetProperty("country").GetString());
+        Assert.Equal("+966", parameters.GetProperty("dialCode").GetString());
+        // Every length the country's plan allows, so a screen can say "9" or "9 or 10" without knowing the plan.
+        Assert.Equal(1, parameters.GetProperty("expected").GetArrayLength());
+        Assert.Equal(9, parameters.GetProperty("expected")[0].GetInt32());
+        Assert.Equal(8, parameters.GetProperty("actual").GetInt32());
+
+        // A country whose plan has two lengths says both.
+        var egypt = await api.PatchAsync("/api/auth/phone", new { phone = "+20123456", country = "EG" }, token);
+        var egyptParams = (await egypt.BodyAsync()).GetProperty("errorCodes").GetProperty("phone").GetProperty("params");
+        Assert.Equal(2, egyptParams.GetProperty("expected").GetArrayLength());
+        Assert.Equal(9, egyptParams.GetProperty("expected")[0].GetInt32());
+        Assert.Equal(10, egyptParams.GetProperty("expected")[1].GetInt32());
+        Assert.Equal(6, egyptParams.GetProperty("actual").GetInt32());
+    }
+
+    /// <summary>A field error with no code behind it answers exactly as it always did: this is an addition, not a change.</summary>
+    [Fact]
+    public async Task A_field_error_with_no_code_keeps_the_shape_it_had()
+    {
+        using var api = new Api(_factory);
+        var response = await api.PostAsync("/api/auth/login", new { email = "", password = "" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.BodyAsync();
+        Assert.True(body.GetProperty("errors").TryGetProperty("email", out _));
+        Assert.False(body.TryGetProperty("errorCodes", out _));
+    }
+
     private async Task<(string Email, string Token)> MemberAsync(Api api)
     {
         if (_member is null)
