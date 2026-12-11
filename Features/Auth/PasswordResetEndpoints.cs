@@ -20,6 +20,9 @@ public sealed record PasswordResetRequestDto(string? Email, string? Language);
 public sealed record PasswordCodeRequestDto(string? Token);
 public sealed record PasswordResetRedeemDto(string? Token, string? Code, string? NewPassword);
 
+/// <summary>Setting a password from a provisioning link: the token, and nothing else.</summary>
+public sealed record SetPasswordDto(string? Token, string? NewPassword);
+
 /// <summary>
 /// Getting back in without an administrator. Three routes and one row, in that order:
 ///
@@ -117,6 +120,50 @@ public static class PasswordResetEndpoints
         .WithName("PasswordResetCode")
         .AllowAnonymous()
         .RequireRateLimiting("passwordCode");
+
+        // The link the operator's provisioning sends lands here. It is the same row and the same rules as a reset, with
+        // one difference that is the whole reason it exists: there is no code on it, so a person setting a password for
+        // the first time is not asked for a second factor they have never had. A row that carries a code is refused
+        // here, which is what keeps the ordinary reset two-step.
+        group.MapPost("/set", async (SetPasswordDto request, AppDbContext db, UserManager<AppUser> users,
+            CancellationToken ct) =>
+        {
+            var raw = (request.Token ?? string.Empty).Trim();
+            var password = request.NewPassword ?? string.Empty;
+            if (raw.Length == 0) return ApiResults.BadRequest("token is required.");
+            if (password.Length < 8) return ApiResults.BadRequest("password must be at least 8 characters.");
+
+            var hash = OneTimeSecret.Hash(raw);
+            var now = DateTimeOffset.UtcNow;
+            var row = await db.PasswordResetTokens.FirstOrDefaultAsync(t =>
+                t.TokenHash == hash && t.CodeHash == null && t.UsedAt == null && t.SupersededAt == null && t.ExpiresAt > now, ct);
+            if (row is null) return ApiResults.BadRequest("That link is not valid, or it has expired. Ask for a new one.");
+
+            var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == row.UserId, ct);
+            if (user is null) return ApiResults.BadRequest("That link is not valid, or it has expired. Ask for a new one.");
+            if (!user.IsActive) return ApiResults.Forbidden("This account is switched off.");
+
+            foreach (var validator in users.PasswordValidators)
+            {
+                var checkedResult = await validator.ValidateAsync(users, user, password);
+                if (!checkedResult.Succeeded)
+                    return ApiResults.BadRequest(string.Join(" ", checkedResult.Errors.Select(e => e.Description)));
+            }
+
+            // The password is written first and the link spent after it, so a failure leaves the link usable.
+            user.PasswordHash = users.PasswordHasher.HashPassword(user, password);
+            row.UsedAt = now;
+
+            var others = await db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.Id != row.Id && t.UsedAt == null && t.SupersededAt == null)
+                .ToListAsync(ct);
+            foreach (var other in others) other.SupersededAt = now;
+
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("SetPassword")
+        .AllowAnonymous();
 
         group.MapPost("/reset", async (PasswordResetRedeemDto request, PasswordResetService reset, CancellationToken ct) =>
         {

@@ -22,7 +22,10 @@ public enum Auth
     Admin,
 
     /// <summary>A platform console component: signed in, then the component decides.</summary>
-    Platform
+    Platform,
+
+    /// <summary>An owner's own routes: a signed token carrying the owner claim, which no workspace token carries.</summary>
+    Owner
 }
 
 /// <summary>
@@ -35,6 +38,12 @@ public static class RouteManifest
 {
     public static readonly Route[] All =
     {
+        new("POST", "/api/auth/password/set", Auth.Anonymous, "/api/auth/password/set"),
+        new("POST", "/api/owner/auth/signup", Auth.Anonymous, "/api/owner/auth/signup"),
+        new("POST", "/api/owner/auth/signin", Auth.Anonymous, "/api/owner/auth/signin"),
+        new("GET", "/api/owner/auth/me", Auth.Owner, "/api/owner/auth/me"),
+        new("POST", "/api/owner/auth/password/request", Auth.Anonymous, "/api/owner/auth/password/request"),
+        new("POST", "/api/owner/auth/password/reset", Auth.Anonymous, "/api/owner/auth/password/reset"),
         new("POST", "/api/auth/password/request", Auth.Anonymous, "/api/auth/password/request"),
         new("GET", "/api/auth/password/reset/{token}", Auth.Anonymous, "/api/auth/password/reset/abcdefghijklmnop"),
         new("POST", "/api/auth/password/code", Auth.Anonymous, "/api/auth/password/code"),
@@ -155,6 +164,7 @@ public static class RouteManifest
         new("PUT", "/api/platform/workspaces/{id:guid}/admin", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/admin"),
         new("GET", "/api/platform/workspaces", Auth.Platform, "/api/platform/workspaces"),
         new("POST", "/api/platform/workspaces", Auth.Platform, "/api/platform/workspaces"),
+        new("POST", "/api/platform/workspaces/provision", Auth.Platform, "/api/platform/workspaces/provision"),
         new("PATCH", "/api/platform/workspaces/{id:guid}/active", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/active"),
         new("PATCH", "/api/platform/workspaces/{id:guid}/licence", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555/licence"),
         new("DELETE", "/api/platform/workspaces/{id:guid}", Auth.Platform, "/api/platform/workspaces/11111111-2222-3333-4444-555555555555"),

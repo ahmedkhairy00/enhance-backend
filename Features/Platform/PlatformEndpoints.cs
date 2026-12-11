@@ -4,7 +4,10 @@ using Enhance.Api.Domain.Validation;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
 using Enhance.Api.Features.Tenancy;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using Enhance.Api.Infrastructure.Email;
 using System.Security.Claims;
 
 namespace Enhance.Api.Features.Platform;
@@ -44,6 +47,10 @@ public sealed record SetWorkspaceAdminRequest(Guid UserId, string? PreviousRole)
 /// What an operator records about one company's licence. <paramref name="Verified"/> is the decision; leaving it out
 /// edits the descriptive fields alone, which is why a number cannot change under a live verification that way.
 /// </summary>
+/// <summary>The operator's provisioning request: a company, the address of the person who will run it, and whether the
+/// platform has already checked that company's broker licence.</summary>
+public sealed record ProvisionWorkspaceRequest(string? CompanyName, string? AdminEmail, bool? Licence = null);
+
 public sealed record SetWorkspaceLicenceRequest(string? LicenceNumber = null, string? LicenceAuthority = null,
     bool? Verified = null, string? Note = null);
 
@@ -158,6 +165,80 @@ public static class PlatformEndpoints
             }
         })
         .WithName("PlatformCreateWorkspace")
+        .AddEndpointFilter(Requires(ComponentRegistry.PlatformCreate));
+
+        // The operator's provisioning door: a company name and an admin address, and the workspace plus its admin
+        // exist with a one-time link to set a password. No password travels in a mail and none is invented here for a
+        // person to be told; the account is created with a random one nobody knows and the link is the way in.
+        //
+        // Calling it twice for the same company returns the workspace that is already there rather than making a second
+        // one, because he runs this while a customer is watching.
+        platform.MapPost("/workspaces/provision", async (ProvisionWorkspaceRequest request, AppDbContext db,
+            WorkspaceFactory factory, UserManager<AppUser> users, IEmailSender email, ClaimsPrincipal principal,
+            ILoggerFactory logs, CancellationToken ct) =>
+        {
+            var log = logs.CreateLogger("WorkspaceProvisioning");
+            var companyName = (request.CompanyName ?? string.Empty).Trim();
+            var adminEmail = (request.AdminEmail ?? string.Empty).Trim().ToLowerInvariant();
+            if (companyName.Length < 2) return ApiResults.BadRequest("companyName is required.");
+            if (!adminEmail.Contains('@') || adminEmail.Length < 5)
+                return ApiResults.BadRequest("adminEmail must be an address.");
+
+            var existing = await db.Tenants.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.DeletedAt == null && t.Name.ToLower() == companyName.ToLower(), ct);
+            if (existing is not null)
+                return Results.Ok(new
+                {
+                    created = false,
+                    workspaceId = existing.Id,
+                    slug = existing.Slug,
+                    adminEmail,
+                    emailSent = false,
+                    setPasswordUrl = (string?)null
+                });
+
+            // A random password nobody is told: the admin cannot sign in with it, and the link below is the only way in.
+            var placeholder = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+            var result = await factory.CreateAsync(
+                [new WorkspaceRow(companyName, companyName, adminEmail, placeholder, null)], null, false, ct);
+            var outcome = result.Results.FirstOrDefault();
+            if (outcome is null || outcome.Status != "created")
+                return ApiResults.Conflict(outcome?.Reason ?? "That email already has an account.");
+
+            var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Slug == outcome.Slug, ct);
+            if (tenant is null) return ApiResults.Conflict("The workspace was created but could not be read back.");
+
+            if (request.Licence == true)
+            {
+                var row = await db.Tenants.FirstAsync(t => t.Id == tenant.Id, ct);
+                row.LicenceVerifiedAt = DateTimeOffset.UtcNow;
+                row.LicenceVerifiedByUserId = Guid.TryParse(
+                    principal.FindFirstValue(System.Security.Claims.ClaimTypes.NameIdentifier), out var operatorId)
+                    ? operatorId : null;
+                row.LicenceVerifiedNote = "Recorded when the workspace was provisioned.";
+                await db.SaveChangesAsync(ct);
+            }
+
+            // Across workspaces on purpose: the person the operator just made lives in the new workspace, and the
+            // request that made it carries the operator's own. A filtered lookup would answer "no such user" for the
+            // account it created a line earlier.
+            var admin = await db.Users.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(u => u.Email == adminEmail && u.DeletedAt == null, ct);
+            var setPasswordUrl = admin is null ? null : await IssueSetPasswordAsync(db, admin, email, log, ct);
+
+            return Results.Created($"/api/platform/workspaces/{tenant.Id}", new
+            {
+                created = true,
+                workspaceId = tenant.Id,
+                slug = tenant.Slug,
+                adminEmail,
+                emailSent = setPasswordUrl is null,
+                // Only when the mail could not be sent: a link the operator can copy beats a demo that dies on a
+                // missing mail setting. When it was sent, the link is in the mail and nowhere else.
+                setPasswordUrl
+            });
+        })
+        .WithName("PlatformProvisionWorkspace")
         .AddEndpointFilter(Requires(ComponentRegistry.PlatformCreate));
 
         platform.MapPatch("/workspaces/{id:guid}/active", async (Guid id, SetWorkspaceActiveRequest request,
@@ -419,4 +500,53 @@ public static class PlatformEndpoints
 
         return await next(context);
     };
+
+    /// <summary>
+    /// A one-time link to set a password, for an account that has never had one a person knows. It is a row in the same
+    /// table the reset flow uses, with no code on it: that is what tells the set-password route this link needs no second
+    /// factor, while an ordinary reset link still does. Returns null when the mail went out, or the path when it did not,
+    /// so the operator can copy it instead of the demo dying on a missing mail setting.
+    /// </summary>
+    private static async Task<string?> IssueSetPasswordAsync(AppDbContext db, AppUser user, IEmailSender email,
+        ILogger log, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var raw = Enhance.Api.Features.Auth.OneTimeSecret.NewToken();
+
+        var live = await db.PasswordResetTokens
+            .Where(t => t.UserId == user.Id && t.UsedAt == null && t.SupersededAt == null)
+            .ToListAsync(ct);
+        foreach (var previous in live) previous.SupersededAt = now;
+
+        db.PasswordResetTokens.Add(new PasswordResetToken
+        {
+            TenantId = user.TenantId,
+            UserId = user.Id,
+            TokenHash = Enhance.Api.Features.Auth.OneTimeSecret.Hash(raw),
+            CreatedAt = now,
+            ExpiresAt = now.AddMinutes(Enhance.Api.Features.Auth.PasswordResetEndpoints.TokenMinutes)
+        });
+        await db.SaveChangesAsync(ct);
+
+        var path = $"/reset/{raw}";
+        try
+        {
+            await email.SendAsync(new EmailMessage(
+                user.Email ?? string.Empty,
+                user.FullName,
+                "Set your password",
+                $"<p>Set the password for your workspace. The link works once, within "
+                + $"{Enhance.Api.Features.Auth.PasswordResetEndpoints.TokenMinutes} minutes.</p>"
+                + $"<p><a href=\"{path}\">Set my password</a></p>",
+                $"Set your password here, once, within "
+                + $"{Enhance.Api.Features.Auth.PasswordResetEndpoints.TokenMinutes} minutes: {path}"), ct);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Set-password mail could not be sent for {UserId}", user.Id);
+            return path;
+        }
+    }
+
 }

@@ -70,6 +70,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<UnitAppointment> UnitAppointments => Set<UnitAppointment>();
     public DbSet<AppointmentDecision> AppointmentDecisions => Set<AppointmentDecision>();
     public DbSet<UnitEnquiry> UnitEnquiries => Set<UnitEnquiry>();
+    public DbSet<OwnerPasswordResetToken> OwnerPasswordResetTokens => Set<OwnerPasswordResetToken>();
 
     public override int SaveChanges()
     {

@@ -52,7 +52,8 @@ public sealed class RouteManifestPolicyTests
     public static TheoryData<string, string, Auth, string> ProtectedRoutes()
     {
         var data = new TheoryData<string, string, Auth, string>();
-        foreach (var route in RouteManifest.All.Where(row => row.Auth != Auth.Anonymous))
+        // An owner token is not one the factory holds, so those rows are proven over HTTP in OwnerAuthTests instead.
+        foreach (var route in RouteManifest.All.Where(row => row.Auth is not (Auth.Anonymous or Auth.Owner)))
             data.Add(route.Method, route.Sample, route.Auth, $"{route.Method} {route.Template} ({route.Auth})");
         return data;
     }
@@ -134,6 +135,8 @@ public sealed class RouteManifestPolicyTests
         "Manager" => Auth.Manager,
         "Admin" => Auth.Admin,
         "PlatformOwner" => Auth.Platform,
+        // An owner's own routes: a signed token carrying the owner claim, which no workspace token carries.
+        "owner" => Auth.Owner,
         _ => null
     };
 
