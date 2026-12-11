@@ -137,10 +137,23 @@ public static class PropertyEndpoints
         });
 
         admin.MapPost("/", async (PropertyUpsertRequest request, AppDbContext db,
-            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements, CancellationToken ct) =>
+            Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements,
+            Enhance.Api.Features.Ownership.UnitRegister register,
+            Enhance.Api.Infrastructure.Tenancy.TenantContext tenant, CancellationToken ct) =>
         {
             var validation = Validate(request);
             if (validation is not null) return validation;
+
+            // The appointment is the permission, so the only units a listing may point at are the ones this company
+            // holds a live appointment on. The picker hides the rest; this refuses the id when it arrives from
+            // somewhere else.
+            Enhance.Api.Features.Ownership.UnitRegister.LinkTarget? link = null;
+            if (request.UnitId is { } wanted)
+            {
+                var target = await register.LinkTargetAsync(tenant.TenantId, wanted, DateTimeOffset.UtcNow, ct);
+                if (!target.Ok) return ApiResults.Conflict(target.Refusal!.Message);
+                link = target.Value;
+            }
 
             var limitReached = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Properties, 1, ct);
             if (limitReached is not null) return ApiResults.Forbidden(limitReached);
@@ -157,8 +170,6 @@ public static class PropertyEndpoints
                 Type = Enum.TryParse<PropertyType>(request.Type, true, out var type) ? type : PropertyType.Apartment,
                 Category = PropertyCategories.Normalize(request.Category),
                 Status = Enum.TryParse<ListingStatus>(request.Status, true, out var status) ? status : ListingStatus.Draft,
-                Price = request.Price,
-                Currency = string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency,
                 Bedrooms = request.Bedrooms,
                 Bathrooms = request.Bathrooms,
                 AreaSqm = request.AreaSqm,
@@ -172,7 +183,11 @@ public static class PropertyEndpoints
                 ProjectId = request.ProjectId,
                 AgentId = request.AgentId,
                 IsPublished = request.IsPublished,
-                IsFeatured = request.IsFeatured
+                IsFeatured = request.IsFeatured,
+                // The owner's number is the fact: a listing attached to a unit carries it from the moment it is attached.
+                UnitId = link?.UnitId,
+                Price = link?.AskingPrice ?? request.Price,
+                Currency = link?.Currency ?? (string.IsNullOrWhiteSpace(request.Currency) ? "EGP" : request.Currency)
             };
 
             if (request.Features is { Length: > 0 })
@@ -246,6 +261,26 @@ public static class PropertyEndpoints
             property.AgentId = request.AgentId;
             property.IsPublished = request.IsPublished;
             property.IsFeatured = request.IsFeatured;
+
+            // Attaching, changing or clearing the unit. Clearing touches nothing else: the listing keeps the price and
+            // the publication state it had, because unlinking is a decision about the link and not about the advert.
+            // Attaching carries the owner's number onto the listing, because that number is the fact it shows.
+            if (request.UnitId != property.UnitId)
+            {
+                if (request.UnitId is { } wanted)
+                {
+                    var target = await register.LinkTargetAsync(tenant.TenantId, wanted, DateTimeOffset.UtcNow, ct);
+                    if (!target.Ok) return ApiResults.Conflict(target.Refusal!.Message);
+
+                    property.UnitId = target.Value!.UnitId;
+                    property.Price = target.Value.AskingPrice;
+                    property.Currency = target.Value.Currency;
+                }
+                else
+                {
+                    property.UnitId = null;
+                }
+            }
             property.UpdatedAt = DateTimeOffset.UtcNow;
 
             if (!string.IsNullOrWhiteSpace(request.Slug) && request.Slug != property.Slug)
