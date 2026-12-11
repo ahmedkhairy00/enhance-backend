@@ -121,7 +121,15 @@ public static class AdminEndpoints
                 .Length("fullName", request.FullName ?? request.Email, RuleSet.NameMin, RuleSet.NameMax)
                 .Length("password", request.Password, RuleSet.PasswordMin, RuleSet.PasswordMax)
                 .In("role", role, RuleSet.Roles)
-                .Custom("jobTitle", request.JobTitle is { Length: > 80 }, "jobTitle must be at most 80 characters.");
+                .Custom("jobTitle", request.JobTitle is { Length: > 80 }, "jobTitle must be at most 80 characters.")
+                // The machine-readable half: a screen composes its own words from these, in its own language.
+                .Code("email", "user.email_invalid")
+                .Code("fullName", "user.full_name_length",
+                    new Dictionary<string, object?> { ["min"] = RuleSet.NameMin, ["max"] = RuleSet.NameMax })
+                .Code("password", "user.password_length",
+                    new Dictionary<string, object?> { ["min"] = RuleSet.PasswordMin, ["max"] = RuleSet.PasswordMax })
+                .Code("role", "user.role_invalid", new Dictionary<string, object?> { ["allowed"] = RuleSet.Roles })
+                .Code("jobTitle", "user.job_title_length", new Dictionary<string, object?> { ["max"] = 80 });
             if (errors.Any) return errors.Problem();
 
             // A workspace has one Admin, its owner, who creates the managers and sets what each may see. A second
@@ -129,12 +137,14 @@ public static class AdminEndpoints
             // about who is in charge.
             if (string.Equals(role, Features.Tenancy.WorkspaceOwner.Role, StringComparison.OrdinalIgnoreCase))
                 return new FieldErrors().Custom("role", true,
-                    "A workspace has one Admin, its owner. Invite this person as a Manager and set their permissions from the permission screen.").Problem();
+                        "A workspace has one Admin, its owner. Invite this person as a Manager and set their permissions from the permission screen.")
+                    .Code("role", "role.admin_exists").Problem();
 
             // A person is a seat, and a plan says how many seats it sells. Without this an expired or small plan
             // could keep adding people forever, which is the trial that never ends.
             var seatLimit = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Users, 1, ct);
-            if (seatLimit is not null) return ApiResults.Forbidden(seatLimit);
+            if (seatLimit is not null)
+                return ApiResults.Forbidden(seatLimit, "plan.users_limit");
 
             // The account table is shared by every workspace, so an email is unique across the platform, not just
             // inside this one. Identity's own check only sees this workspace (every user query is tenant filtered),
@@ -143,7 +153,8 @@ public static class AdminEndpoints
             var normalized = lookup.NormalizeEmail(request.Email.Trim()) ?? request.Email.Trim().ToUpperInvariant();
             if (await db.Users.IgnoreQueryFilters().AnyAsync(
                     u => u.NormalizedEmail == normalized || u.NormalizedUserName == normalized, ct))
-                return new FieldErrors().Custom("email", true, "That email already has an account on the platform.").Problem();
+                return new FieldErrors().Custom("email", true, "That email already has an account on the platform.")
+                    .Code("email", "user.email_taken").Problem();
 
             var user = new AppUser
             {
@@ -173,7 +184,7 @@ public static class AdminEndpoints
             var user = await users.FindByIdAsync(id.ToString());
             if (user is null) return ApiResults.NotFound("User not found.");
 
-            var errors = new FieldErrors().Email("email", request.Email);
+            var errors = new FieldErrors().Email("email", request.Email).Code("email", "user.email_invalid");
             if (errors.Any) return errors.Problem();
 
             var trimmed = request.Email.Trim();
@@ -181,7 +192,8 @@ public static class AdminEndpoints
 
             if (await db.Users.IgnoreQueryFilters().AnyAsync(
                     u => u.Id != id && (u.NormalizedEmail == normalized || u.NormalizedUserName == normalized), ct))
-                return new FieldErrors().Custom("email", true, "That email already has an account on the platform.").Problem();
+                return new FieldErrors().Custom("email", true, "That email already has an account on the platform.")
+                    .Code("email", "user.email_taken").Problem();
 
             if (string.Equals(user.NormalizedEmail, normalized, StringComparison.Ordinal))
                 return Results.Ok(new { user.Id, user.Email });
