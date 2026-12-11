@@ -50,6 +50,14 @@ public static class SchemaPatches
         ("EmailCampaigns", "AudienceRole", "TEXT", "nvarchar(40)"),
         // Removing a workspace is a mark on the row, not a delete of it: the slug stops resolving and the console
         // lists it as deleted, and nothing inside it is touched.
+        // The company's own mark, shown on its public page. Null on every workspace that has not uploaded one, so
+        // nothing that reads the page today changes until somebody uploads a logo.
+        ("Tenants", "LogoUrl", "TEXT", "nvarchar(600)"),
+        // The company's published details. Empty on every workspace that has not filled them, and the public page omits
+        // an empty one rather than printing a blank row.
+        ("Tenants", "PublicPhone", "TEXT", "nvarchar(40)"),
+        ("Tenants", "PublicEmail", "TEXT", "nvarchar(200)"),
+        ("Tenants", "PublicAddress", "TEXT", "nvarchar(300)"),
         ("Tenants", "DeletedAt", "TEXT", "datetimeoffset"),
         ("Tenants", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         // The team a person works in. Null on every account that existed before teams, which is a real answer: no

@@ -103,6 +103,10 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasIndex(x => x.Slug).IsUnique();
             e.Property(x => x.Name).HasMaxLength(200).IsRequired();
             e.Property(x => x.PrimaryDomain).HasMaxLength(200);
+            e.Property(x => x.LogoUrl).HasMaxLength(600);
+            e.Property(x => x.PublicPhone).HasMaxLength(40);
+            e.Property(x => x.PublicEmail).HasMaxLength(200);
+            e.Property(x => x.PublicAddress).HasMaxLength(300);
             e.Property(x => x.ConnectionString).HasMaxLength(1000);
             e.Property(x => x.Plan).HasMaxLength(40);
             // The licence a company must hold before an owner may appoint it. Null on every workspace that existed

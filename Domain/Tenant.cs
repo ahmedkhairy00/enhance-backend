@@ -13,6 +13,20 @@ public class Tenant
     public string Slug { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? PrimaryDomain { get; set; }
+
+    /// <summary>
+    /// The company's own mark, as its public page shows it. Null on every workspace that has not uploaded one, and a
+    /// null here means the page falls back to the platform mark rather than showing a broken image.
+    /// </summary>
+    public string? LogoUrl { get; set; }
+
+    /// <summary>
+    /// The company's own published details: the number a customer calls, the address they write to and where the desk
+    /// is. All three are the company's to publish, so the public page shows whichever are filled and omits the rest.
+    /// </summary>
+    public string? PublicPhone { get; set; }
+    public string? PublicEmail { get; set; }
+    public string? PublicAddress { get; set; }
     public string? ConnectionString { get; set; }
     public string Plan { get; set; } = "standard";
     public bool IsActive { get; set; } = true;
