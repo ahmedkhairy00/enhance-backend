@@ -486,6 +486,7 @@ api.MapAuthEndpoints();
 api.MapOwnerAuthEndpoints();
 api.MapOwnerUnitEndpoints();
 api.MapUnitAccessEndpoints();
+api.MapOwnerPriceEndpoints();
 api.MapPasswordResetEndpoints();
 api.MapSignupEndpoints();
 api.MapTenantBulkEndpoints();

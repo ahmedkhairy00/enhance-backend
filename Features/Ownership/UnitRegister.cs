@@ -132,6 +132,16 @@ public sealed class UnitRegister
         CrossBoundary.UnitForCompanyAsync(_db, tenantId, unitId, now, _options, ct);
 
     /// <summary>
+    /// The owner's current number, so a company's screen can compare what it holds against what the owner set. Read
+    /// past the filter for the price only: the number is the one thing about an appointed unit a company may hold.
+    /// </summary>
+    public Task<decimal?> AskingPriceAsync(Guid unitId, CancellationToken ct = default) =>
+        _db.OwnerUnits.IgnoreQueryFilters().AsNoTracking()
+            .Where(u => u.Id == unitId && u.DeletedAt == null)
+            .Select(u => (decimal?)u.AskingPrice)
+            .FirstOrDefaultAsync(ct);
+
+    /// <summary>
     /// Whether this company may publish a listing for this unit right now. The publish rule is one question and it is
     /// asked here, so an endpoint that publishes and the sweep that unpublishes cannot answer it differently.
     /// </summary>
