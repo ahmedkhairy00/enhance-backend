@@ -79,7 +79,19 @@ public static class TeamEndpoints
                 IsActive = request.IsActive ?? true
             };
             db.Teams.Add(team);
-            await db.SaveChangesAsync(ct);
+            // A unique index is a guarantee, not a message. The checks above catch the ordinary cases; this catches the
+            // ones they cannot see, including a database still carrying an index the model no longer declares. A person
+            // who can trigger it gets a conflict they can act on, never a 500.
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                return ApiResults.Conflict(
+                    $"'{name}' could not be saved: this workspace already has a team by that name, or a rule this database "
+                    + "still enforces for its manager. Reload the list and try again.");
+            }
 
             var created = await db.Teams.AsNoTracking().Include(t => t.Manager).FirstAsync(t => t.Id == team.Id, ct);
             return Results.Created($"/api/admin/teams/{team.Id}", ToDto(created, await MembersAsync(db, ct)));
@@ -108,7 +120,16 @@ public static class TeamEndpoints
             team.ManagerUserId = request.ManagerUserId;
             if (request.IsActive is { } active) team.IsActive = active;
             team.UpdatedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                return ApiResults.Conflict(
+                    $"'{name}' could not be saved: this workspace already has a team by that name, or a rule this database "
+                    + "still enforces for its manager. Reload the list and try again.");
+            }
 
             var saved = await db.Teams.AsNoTracking().Include(t => t.Manager).FirstAsync(t => t.Id == team.Id, ct);
             return Results.Ok(ToDto(saved, await MembersAsync(db, ct)));

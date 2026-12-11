@@ -1,4 +1,8 @@
 using System.Net;
+using Enhance.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using Xunit;
 
@@ -144,6 +148,60 @@ public sealed class TeamAdminTests
         api.TrackTeam((await west.BodyAsync()).GetProperty("id").GetGuid());
         Assert.Equal(HttpStatusCode.BadRequest,
             (await api.PostAsync("/api/admin/teams", Body("   "), _factory.OperatorToken, ApiFactory.AlphaSlug)).StatusCode);
+    }
+
+    /// <summary>
+    /// The bug a database created before the model changed carried: a unique index on the manager that counted deleted
+    /// teams too, so a removed team kept its manager out of the next one, and the write answered 500. The endpoint's
+    /// rule is one live team per manager; the index behind it has to say the same thing.
+    /// </summary>
+    [Fact]
+    public async Task A_database_still_carrying_the_old_manager_index_is_repaired_and_frees_its_manager()
+    {
+        using var api = new Api(_factory);
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var (managerId, _, _) = await PersonAsync(api, "Manager", "repair" + tag);
+
+        // The index a database created before the model changed carries: unique on the pair, over every row, deleted
+        // teams included. It is narrowed to this one manager so it can be created on a database that other tests share,
+        // which does not change what it enforces for him.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.ExecuteSqlRawAsync("DROP INDEX IF EXISTS \"IX_Teams_TenantId_ManagerUserId\"");
+            await db.Database.ExecuteSqlRawAsync(
+                "CREATE UNIQUE INDEX \"IX_Teams_TenantId_ManagerUserId\" ON \"Teams\" (\"TenantId\", \"ManagerUserId\") "
+                + $"WHERE \"ManagerUserId\" LIKE '{managerId}'");
+        }
+
+        // With that index, a removed team keeps its manager out of the next one.
+        var first = await CreateTeamAsync(api, $"Old {tag}", managerId);
+        var firstId = first.GetProperty("id").GetGuid();
+        api.TrackTeam(firstId);
+        Assert.True((await api.DeleteAsync($"/api/admin/teams/{firstId}", _factory.OperatorToken, ApiFactory.AlphaSlug))
+            .IsSuccessStatusCode);
+
+        // A conflict with a sentence, not a server error, even before the repair has run.
+        var blocked = await api.PostAsync("/api/admin/teams", Body($"New {tag}", managerId), _factory.OperatorToken,
+            ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+
+        // The repair at start turns the index into the shape the model declares.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("schema-repair");
+            await SchemaPatches.ApplyAsync(db, logger);
+            var sql = await db.Database
+                .SqlQueryRaw<string>("SELECT sql AS Value FROM sqlite_master WHERE type = 'index' AND name = 'IX_Teams_TenantId_ManagerUserId'")
+                .SingleAsync();
+            Assert.Contains("UNIQUE", sql);
+            Assert.Contains("DeletedAt", sql);
+        }
+
+        // And the manager can take the next team.
+        var second = await CreateTeamAsync(api, $"New {tag}", managerId);
+        api.TrackTeam(second.GetProperty("id").GetGuid());
     }
 
     [Theory]
