@@ -274,6 +274,8 @@ public sealed class OwnerPriceTests
         Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
         var body = await decided.BodyAsync();
         Assert.False(body.GetProperty("accepted").GetBoolean());
+        // The client reads the decision from the status, not from the fact that it was answered at all.
+        Assert.Equal("Declined", body.GetProperty("status").GetString());
         Assert.Contains("has not moved", body.GetProperty("message").GetString()!);
 
         var one = await api.GetAsync($"/api/owner/units/{unitId}", token);

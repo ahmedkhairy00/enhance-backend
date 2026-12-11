@@ -106,14 +106,22 @@ public static class OwnerPriceEndpoints
 
             var outcome = await prices.DecideAsync(ownerId, id, request.Accept, request.Note, DateTimeOffset.UtcNow, ct);
             if (outcome.Ok)
-                return Results.Ok(new { id, accepted = true, price = outcome.Value!.Price, at = outcome.Value.RecordedAt });
+                return Results.Ok(new
+                {
+                    id, status = PriceChangeRequestStatus.Accepted.ToString(), accepted = true,
+                    price = outcome.Value!.Price, at = outcome.Value.RecordedAt
+                });
 
             // A declined request comes back from the book as a refusal that says the price did not move, because
             // nothing was appended. The decline itself did happen, so it is answered as the decision it is and the
             // refusal's sentence is carried as the message. Left as the book has it: the rule is not mine to change.
             var row = await db.UnitPriceChangeRequests.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
             if (row is { Status: PriceChangeRequestStatus.Declined })
-                return Results.Ok(new { id, accepted = false, message = outcome.Refusal!.Message, at = row.DecidedAt });
+                return Results.Ok(new
+                {
+                    id, status = row.Status.ToString(), accepted = false,
+                    message = outcome.Refusal!.Message, at = row.DecidedAt
+                });
 
             return OwnerUnitEndpoints.Refused(outcome.Refusal!);
         })
