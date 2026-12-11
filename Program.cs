@@ -51,6 +51,10 @@ var config = builder.Configuration;
 builder.Services.AddSingleton<Enhance.Api.Data.StartupState>();
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
+// The other principal in the application: a person who owns a flat and works with several companies. Separate from
+// the tenant on purpose, and empty on every request until an owner token fills it.
+builder.Services.AddScoped<OwnerContext>();
+builder.Services.AddScoped<IOwnerContext>(sp => sp.GetRequiredService<OwnerContext>());
 builder.Services.AddScoped<TenantStore>();
 
 builder.Services.AddDbContext<AppDbContext>((sp, options) =>
@@ -90,6 +94,8 @@ builder.Services.AddIdentityCore<AppUser>(o =>
 .AddDefaultTokenProviders();
 
 builder.Services.Configure<JwtOptions>(config.GetSection("Jwt"));
+// The market's own rules for the owner side: appointment length, the cap on companies per unit, the nudge window.
+builder.Services.Configure<OwnershipOptions>(config.GetSection("Ownership"));
 builder.Services.Configure<StorageOptions>(config.GetSection("Storage"));
 builder.Services.Configure<MediaOptions>(config.GetSection("Media"));
 builder.Services.Configure<EmailOptions>(config.GetSection("Email"));
@@ -157,6 +163,12 @@ builder.Services.AddAuthorization(options =>
 
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<PasswordResetService>();
+builder.Services.AddScoped<Enhance.Api.Features.Ownership.UnitRegister>();
+builder.Services.AddScoped<Enhance.Api.Features.Ownership.PriceBook>();
+builder.Services.AddScoped<Enhance.Api.Features.Ownership.AppointmentBook>();
+builder.Services.AddScoped<Enhance.Api.Features.Ownership.OfferBook>();
+builder.Services.AddScoped<Enhance.Api.Features.Ownership.LeadClaimBook>();
+builder.Services.AddScoped<Enhance.Api.Features.Ownership.ExpirySweep>();
 builder.Services.AddScoped<Enhance.Api.Features.Tenancy.WorkspaceFactory>();
 builder.Services.AddScoped<Enhance.Api.Infrastructure.Subscriptions.EntitlementService>();
 builder.Services.AddScoped<LanguageCatalog>();

@@ -35,3 +35,37 @@ public enum ContractType { Sale = 1, Rent = 2, Commercial = 3 }
 
 /// <summary>Draft while it is being written, Issued when it goes to the parties, Signed when they signed, Cancelled when it is void.</summary>
 public enum ContractStatus { Draft = 0, Issued = 1, Signed = 2, Cancelled = 3 }
+
+// The owner side of the market. See Domain/Ownership.cs for why these tables carry no TenantId.
+
+/// <summary>An owner is usable only once a person at the platform has seen his deed and his ID.</summary>
+public enum OwnerVerificationStatus { Unverified = 0, PendingReview = 1, Verified = 2, Rejected = 3 }
+
+public enum OwnerDocumentKind { TitleDeed = 0, DeveloperContract = 1, NationalId = 2 }
+
+public enum OwnerDocumentStatus { Submitted = 0, Accepted = 1, Rejected = 2 }
+
+/// <summary>Which half of the identity rule produced the unit's dedup key: project/building/number, or address/area.</summary>
+public enum UnitIdentitySource { UnitNumber = 0, Address = 1 }
+
+public enum UnitVerificationStatus { Unverified = 0, PendingReview = 1, Verified = 2, Rejected = 3 }
+
+/// <summary>OwnerSet is the owner moving his own number; BrokerRequestAccepted is the same move after a broker asked for it.</summary>
+public enum PriceEventSource { OwnerSet = 0, BrokerRequestAccepted = 1 }
+
+public enum PriceChangeRequestStatus { Pending = 0, Accepted = 1, Declined = 2, Withdrawn = 3 }
+
+public enum DiscountOfferStatus { Active = 0, Expired = 1, Withdrawn = 2 }
+
+/// <summary>Exclusive means no other company may hold a live appointment on the unit at the same time.</summary>
+public enum AppointmentMode { Exclusive = 0, Shared = 1 }
+
+public enum AppointmentStatus { AwaitingOwnerApproval = 0, Active = 1, Declined = 2, Expired = 3, Withdrawn = 4 }
+
+/// <summary>Where an appointment sits against its clock, which is a fact about time and not about the status column.</summary>
+public enum AppointmentPhase { NotStarted = 0, Running = 1, Nudging = 2, Lapsed = 3 }
+
+public enum AppointmentDecisionKind { Approved = 0, Declined = 1, Withdrawn = 2 }
+
+/// <summary>Who took the decision. A company may withdraw its own appointment; only the owner may approve one.</summary>
+public enum AppointmentActor { Owner = 0, Company = 1 }

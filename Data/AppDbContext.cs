@@ -10,13 +10,22 @@ namespace Enhance.Api.Data;
 public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
 {
     private readonly ITenantContext _tenant;
+    private readonly IOwnerContext? _owner;
 
-    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenant) : base(options)
+    public AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenant, IOwnerContext? owner = null)
+        : base(options)
     {
         _tenant = tenant;
+        _owner = owner;
     }
 
     public Guid CurrentTenantId => _tenant.TenantId;
+
+    /// <summary>
+    /// The owner a request belongs to, or empty. Read by the owner-side query filters only, and those filters treat
+    /// empty as "nothing" rather than as "everything": see <see cref="OwnershipModel.ConfigureOwnershipFilters"/>.
+    /// </summary>
+    public Guid CurrentOwnerAccountId => _owner?.OwnerAccountId ?? Guid.Empty;
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
 
@@ -48,6 +57,19 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<ComponentPermission> ComponentPermissions => Set<ComponentPermission>();
     public DbSet<UploadSession> UploadSessions => Set<UploadSession>();
     public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+
+    // The owner side of the market: the flat, the price it is offered at, the private discount, and the appointments
+    // that let a company advertise it. None of these carries a TenantId; see Domain/Ownership.cs.
+    public DbSet<OwnerAccount> OwnerAccounts => Set<OwnerAccount>();
+    public DbSet<OwnerDocument> OwnerDocuments => Set<OwnerDocument>();
+    public DbSet<OwnerUnit> OwnerUnits => Set<OwnerUnit>();
+    public DbSet<UnitPriceEvent> UnitPriceEvents => Set<UnitPriceEvent>();
+    public DbSet<UnitPriceChangeRequest> UnitPriceChangeRequests => Set<UnitPriceChangeRequest>();
+    public DbSet<UnitDiscountOffer> UnitDiscountOffers => Set<UnitDiscountOffer>();
+    public DbSet<UnitPhoto> UnitPhotos => Set<UnitPhoto>();
+    public DbSet<UnitAppointment> UnitAppointments => Set<UnitAppointment>();
+    public DbSet<AppointmentDecision> AppointmentDecisions => Set<AppointmentDecision>();
+    public DbSet<UnitEnquiry> UnitEnquiries => Set<UnitEnquiry>();
 
     public override int SaveChanges()
     {
@@ -83,6 +105,11 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.PrimaryDomain).HasMaxLength(200);
             e.Property(x => x.ConnectionString).HasMaxLength(1000);
             e.Property(x => x.Plan).HasMaxLength(40);
+            // The licence a company must hold before an owner may appoint it. Null on every workspace that existed
+            // before this column, which is why the appointment rule reads it and the publish rule does not.
+            e.Property(x => x.LicenceNumber).HasMaxLength(80);
+            e.Property(x => x.LicenceAuthority).HasMaxLength(160);
+            e.Property(x => x.LicenceVerifiedNote).HasMaxLength(500);
         });
 
         b.Entity<AppUser>(e =>
@@ -148,6 +175,16 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasIndex(x => new { x.TenantId, x.Category });
             e.HasIndex(x => new { x.Status, x.IsPublished });
             e.HasIndex(x => x.City);
+            // The unit this listing advertises, when it advertises one. Null means a listing the company wrote about a
+            // flat it did not take from an owner, which is every listing that existed before appointments; those keep
+            // their own price and behave exactly as they did. A linked listing's price is a projection of the owner's
+            // asking price and no company endpoint may write it.
+            //
+            // There is deliberately no navigation property to OwnerUnit. The unit is filtered to its owner, so a company
+            // context would silently read null through an Include; every company read of a unit goes through
+            // UnitRegister, which checks the appointment first. A navigation here would invite the shortcut.
+            e.HasIndex(x => x.UnitId);
+            e.HasOne<OwnerUnit>().WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Project).WithMany(x => x.Properties).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Agent).WithMany(x => x.Properties).HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.SetNull);
             e.HasMany(x => x.Features).WithOne(x => x.Property).HasForeignKey(x => x.PropertyId).OnDelete(DeleteBehavior.Cascade);
@@ -435,34 +472,49 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.HasIndex(x => new { x.Status, x.UpdatedAt });
         });
 
+        // The owner side: its own tables, its own configuration and its own filters, in one file. Called before the
+        // provider-specific conversion below so the new columns are converted with the rest.
+        b.ConfigureOwnership();
+
         // Tenant isolation and soft delete: one filter per table, applied here and nowhere else. A marked row is
         // invisible to every query in the application; only IgnoreQueryFilters in the admin restore path sees it.
-        b.Entity<AppUser>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<Property>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<PropertyFeature>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Project>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<Developer>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<Team>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<MediaAsset>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<MediaVariant>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Lead>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<EmailCampaign>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<EmailRecipient>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<EmailSuppression>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<SitePage>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<SiteSection>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<SectionItem>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<SiteSetting>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<NavItem>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Translation>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Subscription>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<ComponentPermission>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<UploadSession>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<PasswordResetToken>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Viewing>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<Contract>().HasQueryFilter(e => e.DeletedAt == null && (CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
-        b.Entity<ContractTemplate>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
-        b.Entity<ContractDocument>().HasQueryFilter(e => CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        //
+        // The empty tenant widens a table to every workspace, and that is load-bearing: the seeder, the login handler
+        // and the platform console all run with no workspace chosen. It was safe while every authenticated request
+        // arrived with a workspace, because the only tenant-less callers were the platform's own startup code. The
+        // owner is the first principal that is signed in and has no workspace at all, and for him the widening would
+        // hand every company's listings to a page about his own flat. So the widening now needs the owner to be empty
+        // as well: `CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty` is the platform's own
+        // context, and it is the only one that reads across workspaces without saying so.
+        b.Entity<AppUser>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<Property>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<PropertyFeature>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Project>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<Developer>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<Team>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<MediaAsset>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<MediaVariant>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Lead>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<EmailCampaign>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<EmailRecipient>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<EmailSuppression>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SitePage>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SiteSection>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SectionItem>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<SiteSetting>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<NavItem>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Translation>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Subscription>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<ComponentPermission>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<UploadSession>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<PasswordResetToken>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Viewing>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<Contract>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<ContractTemplate>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+        b.Entity<ContractDocument>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
+
+        // The owner filters, which fail closed where these fail open. Written in Data/OwnershipModel.cs.
+        b.ConfigureOwnershipFilters(this);
 
         // SQLite has no native DateTimeOffset ordering; store it as a sortable binary value in development.
         if (Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
