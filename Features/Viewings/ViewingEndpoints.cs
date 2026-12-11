@@ -80,7 +80,12 @@ public static class ViewingEndpoints
                 .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
                 .Email("email", request.Email)
                 .Phone("phone", request.Phone)
-                .Custom("notes", request.Notes is { Length: > RuleSet.MessageMax }, $"notes must be at most {RuleSet.MessageMax} characters.");
+                .Custom("notes", request.Notes is { Length: > RuleSet.MessageMax }, $"notes must be at most {RuleSet.MessageMax} characters.")
+                .Code("name", "viewing.name_length",
+                    new Dictionary<string, object?> { ["min"] = RuleSet.NameMin, ["max"] = RuleSet.NameMax })
+                .Code("email", "viewing.email_invalid")
+                .Code("phone", "viewing.phone_invalid")
+                .Code("notes", "viewing.notes_length", new Dictionary<string, object?> { ["max"] = RuleSet.MessageMax });
             if (errors.Any) return errors.Problem();
 
             // Same honeypot as the enquiry form: a bot that fills the hidden field gets a quiet ok and no booking.
@@ -89,16 +94,20 @@ public static class ViewingEndpoints
             var property = await db.Properties.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == request.PropertyId && p.IsPublished, ct);
             if (property is null)
-                return new FieldErrors().Custom("propertyId", true, "propertyId must be a property that is on the market.").Problem();
+                return new FieldErrors().Custom("propertyId", true, "propertyId must be a property that is on the market.")
+                    .Code("propertyId", "viewing.property_unavailable").Problem();
 
             var start = request.StartsAt.ToUniversalTime();
             if (!schedule.IsSlotStart(start))
-                return new FieldErrors().Custom("startsAt", true, "Pick one of the offered times.").Problem();
+                return new FieldErrors().Custom("startsAt", true, "Pick one of the offered times.")
+                    .Code("startsAt", "viewing.slot_not_offered").Problem();
             if (start < schedule.Earliest)
-                return new FieldErrors().Custom("startsAt", true, $"A viewing needs at least {schedule.LeadTimeHours} hours notice.").Problem();
+                return new FieldErrors().Custom("startsAt", true, $"A viewing needs at least {schedule.LeadTimeHours} hours notice.")
+                    .Code("startsAt", "viewing.lead_time", new Dictionary<string, object?> { ["hours"] = schedule.LeadTimeHours }).Problem();
             var lastDay = schedule.FirstDay.AddDays(schedule.DaysAhead - 1);
             if (start >= schedule.DayEndUtc(lastDay))
-                return new FieldErrors().Custom("startsAt", true, "That date is too far ahead.").Problem();
+                return new FieldErrors().Custom("startsAt", true, "That date is too far ahead.")
+                    .Code("startsAt", "viewing.too_far_ahead", new Dictionary<string, object?> { ["days"] = schedule.DaysAhead }).Problem();
 
             var end = start.AddMinutes(schedule.SlotMinutes);
             var (owner, reason) = await routing.PickOwnerAsync(property.Id, property.ProjectId, ct);
