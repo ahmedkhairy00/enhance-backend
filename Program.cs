@@ -16,6 +16,7 @@ using Enhance.Api.Features.Match;
 using Enhance.Api.Features.Media;
 using Enhance.Api.Features.Properties;
 using Enhance.Api.Features.Owner;
+using Enhance.Api.Features.Ownership;
 using Enhance.Api.Features.Projects;
 using Enhance.Api.Features.Developers;
 using Enhance.Api.Features.Permissions;
@@ -483,6 +484,8 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 
 api.MapAuthEndpoints();
 api.MapOwnerAuthEndpoints();
+api.MapOwnerUnitEndpoints();
+api.MapUnitAccessEndpoints();
 api.MapPasswordResetEndpoints();
 api.MapSignupEndpoints();
 api.MapTenantBulkEndpoints();
