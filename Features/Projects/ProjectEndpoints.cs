@@ -180,7 +180,12 @@ public static class ProjectEndpoints
             var errors = new FieldErrors()
                 .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
                 .Length("city", request.City, RuleSet.NameMin, RuleSet.NameMax)
-                .Custom("description", request.Description is { Length: > 4000 }, "description must be at most 4000 characters.");
+                .Custom("description", request.Description is { Length: > 4000 }, "description must be at most 4000 characters.")
+                .Code("name", "project.name_length",
+                    new Dictionary<string, object?> { ["min"] = RuleSet.NameMin, ["max"] = RuleSet.NameMax })
+                .Code("city", "project.city_length",
+                    new Dictionary<string, object?> { ["min"] = RuleSet.NameMin, ["max"] = RuleSet.NameMax })
+                .Code("description", "project.description_length", new Dictionary<string, object?> { ["max"] = 4000 });
             if (errors.Any) return errors.Problem();
 
             project.Name = request.Name!.Trim();
