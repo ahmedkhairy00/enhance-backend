@@ -399,7 +399,9 @@ var app = builder.Build();
 
 
 var storageOptions = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value;
-var storagePublicUrl = storageOptions.PublicBaseUrl.TrimEnd('/');
+// Trimmed, not just stripped of the trailing slash: a value pasted into a host panel with a trailing space or a
+// newline builds a URL no browser or mail client can open, and that failure looks identical to a missing file.
+var storagePublicUrl = storageOptions.PublicBaseUrl.Trim().TrimEnd('/');
 
 // The mark in the header of every email is served from the media route, so it has to exist where that route looks.
 // The repository ships it beside the site and the first start copies it into storage, because a database that has
@@ -407,21 +409,30 @@ var storagePublicUrl = storageOptions.PublicBaseUrl.TrimEnd('/');
 // there: a broken image in the first thing every reader sees is worse than the wordmark on its own.
 const string markRelative = "brand/mark.png";
 var markUrl = $"{storagePublicUrl}/media/{markRelative}";
+// The mark is served with a week-long cache and mail clients proxy images through their own, so its address carries a
+// fingerprint of the bytes: a corrected file gets a new address in every message that follows it, and messages already
+// sent keep the address they were sent with.
+var shippedMark = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
+var markVersion = File.Exists(shippedMark)
+    ? await Enhance.Api.Infrastructure.Storage.BrandMarkFile.VersionAsync(shippedMark)
+    : null;
+var versionedMarkUrl = markVersion is null ? markUrl : $"{markUrl}?v={markVersion}";
+
 if (storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
-    if (!string.IsNullOrWhiteSpace(storagePublicUrl)) Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    if (Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(versionedMarkUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = versionedMarkUrl;
 }
 else
 {
     var markPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, storageOptions.LocalRoot, markRelative));
     var shipped = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
-    if (!File.Exists(markPath) && File.Exists(shipped))
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(markPath)!);
-        File.Copy(shipped, markPath);
-    }
-    if (File.Exists(markPath) && !string.IsNullOrWhiteSpace(storagePublicUrl))
-        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    // Compared by hash rather than by existence: a host that has started once already has an older mark on disk, and a
+    // copy-only-when-missing rule would leave it there for ever, so a corrected file would never reach it.
+    if (await Enhance.Api.Infrastructure.Storage.BrandMarkFile.EnsureAsync(shipped, markPath))
+        app.Logger.LogInformation("Brand mark updated from the build at {Path}", markPath);
+    if (File.Exists(markPath) && Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(versionedMarkUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = versionedMarkUrl;
 }
 if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
@@ -478,6 +489,9 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 {
     status = startup.Problems.Count == 0 ? "ok" : "degraded",
     problems = startup.Problems,
+    // The exact string every email header will put in its img src, so "the logo is broken" can be checked against
+    // what this process really built rather than against what the panel says the setting is.
+    emailLogo = Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl,
     service = "enhance-api",
     version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0.0",
     timeUtc = DateTimeOffset.UtcNow

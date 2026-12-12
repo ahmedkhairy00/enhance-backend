@@ -300,7 +300,7 @@ public sealed class LeadRoutingService
               <tr><td><strong>Email</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Email)}</td></tr>
               <tr><td><strong>Phone</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Phone ?? "not given")}</td></tr>
               <tr><td><strong>Property</strong></td><td>{System.Net.WebUtility.HtmlEncode(propertyTitle ?? "general enquiry")}</td></tr>
-              <tr><td><strong>Why you</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.RoutingReason ?? "rotation")}</td></tr>
+              <tr><td><strong>Why you</strong></td><td>{System.Net.WebUtility.HtmlEncode(LeadRoutingService.For(lead.RoutingReason))}</td></tr>
               <tr><td><strong>Next step</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.NextStep ?? "Call the customer")}</td></tr>
               {AssistantRows(lead)}
             </table>
@@ -317,5 +317,38 @@ public sealed class LeadRoutingService
         {
             _log.LogWarning(ex, "Could not notify {Owner} about lead {Lead}", owner.Email, lead.Id);
         }
+    }
+
+    /// <summary>
+    /// The reason a person reads, as opposed to the one the board keeps. The stored reason names the rule that ran
+    /// ("Least loaded across the workspace (1 open)"); a broker opening his email wants a sentence about him, and a
+    /// rule that no longer exists - "No team owns it, so it goes to the admin" - must never be what he is shown.
+    /// </summary>
+    public static string For(string? reason)
+    {
+        var text = (reason ?? string.Empty).Trim();
+        if (text.Length == 0) return "The enquiry came to you from the workspace rotation.";
+
+        if (text.StartsWith("Owner of the project", StringComparison.OrdinalIgnoreCase))
+            return "You run the development this enquiry is about.";
+        if (text.StartsWith("Advisor on the property", StringComparison.OrdinalIgnoreCase))
+            return "You are the advisor on this property.";
+        if (text.Contains("Manager of the team", StringComparison.OrdinalIgnoreCase))
+            return "You manage the team that works this development.";
+        if (text.Contains("no broker free", StringComparison.OrdinalIgnoreCase))
+            return "No broker was free, so as the manager on duty it came to you.";
+        if (text.Contains("across the workspace", StringComparison.OrdinalIgnoreCase))
+            return "You have the fewest open enquiries in the workspace.";
+        if (text.Contains("No salesperson is available", StringComparison.OrdinalIgnoreCase))
+            return "Nobody else was free to take it, so it came to you.";
+        if (text.Contains("waiting for the admin", StringComparison.OrdinalIgnoreCase))
+            return "It is waiting to be handed to someone.";
+        if (text.Contains("No team member available", StringComparison.OrdinalIgnoreCase))
+            return "It came to you because nobody else was available.";
+        if (text.StartsWith("First in the rotation", StringComparison.OrdinalIgnoreCase))
+            return "It is your turn in the rotation.";
+
+        // A reason this build does not know: say the neutral truth rather than print an internal rule at a broker.
+        return "It came to you from the workspace rotation.";
     }
 }

@@ -38,7 +38,7 @@ public sealed class LocalStorageService : IStorageService
         return Task.CompletedTask;
     }
 
-    public string PublicUrl(string key) => $"{_options.PublicBaseUrl.TrimEnd('/')}/media/{key.TrimStart('/')}";
+    public string PublicUrl(string key) => $"{_options.PublicBaseUrl.Trim().TrimEnd('/')}/media/{key.TrimStart('/')}";
 
     public string RootPath => _root;
 }
