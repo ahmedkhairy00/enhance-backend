@@ -137,7 +137,7 @@ public static class ComponentRegistry
             StaffRoles),
         new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary.", ManagerRoles),
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
-        new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
+        new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", ManagerRoles),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
         new(AdminLeads, "Enquiries", "Admin", "admin",
             "The enquiry board and the routing board work is handed out from. A content role writes the site, not a customer's details.",

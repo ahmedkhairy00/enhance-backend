@@ -19,7 +19,8 @@ public static class MediaEndpoints
 
     public static IEndpointRouteBuilder MapMediaEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Staff")
+        // The library is part of the site's content: the same people who may change the page may change its pictures.
+        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Manager")
             .RequireComponent("admin.media");
 
         admin.MapPost("/", async (HttpContext http, AppDbContext db, MediaService mediaService,

@@ -92,7 +92,8 @@ public static class HeroEndpoints
         .WithName("GetHero")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+        // The front page slider is the site's face, so it follows the same rule as the rest of the site's content.
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
 
         admin.MapGet("/hero", async (AppDbContext db, LanguageCatalog languages, CancellationToken ct) =>
         {
