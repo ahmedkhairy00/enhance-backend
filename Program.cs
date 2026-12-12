@@ -221,6 +221,11 @@ else
 
 builder.Services.AddSingleton<ImagePipeline>();
 builder.Services.AddSingleton<FfmpegRunner>();
+// One HttpClient for the whole process: ImageKit is called once per upload, not once per request.
+builder.Services.AddSingleton<ImageKitUploader>(sp => new ImageKitUploader(
+    new HttpClient { Timeout = TimeSpan.FromSeconds(60) },
+    sp.GetRequiredService<IOptions<StorageOptions>>(),
+    sp.GetRequiredService<ILogger<ImageKitUploader>>()));
 builder.Services.AddScoped<MediaService>();
 builder.Services.AddSingleton<CampaignQueue>();
 builder.Services.AddHostedService<CampaignWorker>();

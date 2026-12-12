@@ -38,7 +38,12 @@ public sealed class LocalStorageService : IStorageService
         return Task.CompletedTask;
     }
 
-    public string PublicUrl(string key) => $"{_options.PublicBaseUrl.TrimEnd('/')}/media/{key.TrimStart('/')}";
+    public string PublicUrl(string key) =>
+        // A row may hold an address instead of a key: a file that ImageKit now serves keeps its own URL, and the row
+        // says so. Everything uploaded before that keeps a key and resolves here exactly as it always did.
+        key.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? key
+            : $"{_options.PublicBaseUrl.TrimEnd('/')}/media/{key.TrimStart('/')}";
 
     public string RootPath => _root;
 }

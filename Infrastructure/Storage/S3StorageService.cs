@@ -69,7 +69,10 @@ public sealed class S3StorageService : IStorageService, IDisposable
         await _client.DeleteObjectAsync(_options.Bucket, key, ct);
     }
 
-    public string PublicUrl(string key) => $"{_publicBaseUrl.TrimEnd('/')}/{key.TrimStart('/')}";
+    public string PublicUrl(string key) =>
+        key.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? key
+            : $"{_publicBaseUrl.TrimEnd('/')}/{key.TrimStart('/')}";
 
     public void Dispose() => _client.Dispose();
 }
