@@ -199,13 +199,31 @@ public static class PropertyEndpoints
         })
         .WithName("SetPropertyVip");
 
-        admin.MapPut("/{id:guid}", async (Guid id, PropertyUpsertRequest request, AppDbContext db, CancellationToken ct) =>
+        admin.MapPut("/{id:guid}", async (Guid id, PropertyUpsertRequest request, AppDbContext db,
+            Enhance.Api.Features.Ownership.UnitRegister register,
+            Enhance.Api.Infrastructure.Tenancy.TenantContext tenant, CancellationToken ct) =>
         {
             var validation = Validate(request);
             if (validation is not null) return validation;
 
             var property = await db.Properties.Include(p => p.Features).FirstOrDefaultAsync(p => p.Id == id, ct);
             if (property is null) return ApiResults.NotFound("Property not found.");
+
+            // A listing linked to an owner's unit is not the company's number, and the appointment is the only
+            // permission to publish it. Both checks are skipped for a listing with no unit, which is every listing that
+            // existed before the owner side, so nothing that worked before is switched off by this.
+            if (property.UnitId is { } linkedUnit)
+            {
+                if (await register.AskingPriceAsync(linkedUnit, ct) is { } askingPrice && request.Price != askingPrice)
+                    return ApiResults.Conflict(
+                        $"The asking price of this unit is set by its owner, and it is {askingPrice:0.##} {property.Currency}. " +
+                        "Ask the owner for a change instead of editing it here.");
+
+                if (request.IsPublished && !property.IsPublished &&
+                    !await register.MayPublishAsync(tenant.TenantId, linkedUnit, DateTimeOffset.UtcNow, ct))
+                    return ApiResults.Conflict(
+                        "A unit is published while an appointment to it is live. Ask the owner to appoint you.");
+            }
 
             property.Title = request.Title.Trim();
             property.Description = request.Description;
