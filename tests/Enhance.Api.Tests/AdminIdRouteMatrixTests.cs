@@ -77,7 +77,7 @@ public sealed class AdminIdRouteMatrixTests
         var campaignId = campaign.IsSuccessStatusCode ? (await campaign.BodyAsync()).GetProperty("id").GetGuid() : Guid.Empty;
 
         var upload = await api.PostAsync("/api/admin/uploads",
-            new { fileName = "matrix.jpg", contentType = "image/jpeg", sizeBytes = 2048 }, userToken);
+            new { fileName = "matrix.jpg", contentType = "image/jpeg", sizeBytes = 2048 }, _factory.ManagerToken);
         var uploadId = (await upload.BodyAsync()).GetProperty("id").GetGuid();
 
         // The colleague is shared, so their diary fills up across cases: take the first opening that is still free

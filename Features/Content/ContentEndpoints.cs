@@ -96,7 +96,8 @@ public static class ContentEndpoints
         .WithName("GetContentPage")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+        // Editing the site's content is the workspace's job, not every staff member's.
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
 
         admin.MapGet("/pages/{slug}", async (string slug, AppDbContext db, CancellationToken ct) =>
         {

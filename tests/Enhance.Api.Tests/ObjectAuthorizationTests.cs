@@ -63,8 +63,10 @@ public sealed class ObjectAuthorizationTests
             viewingId = viewing.Id;
         }
 
+        // The media library is the site's content, so an upload session is a manager's object; a salesperson is
+        // refused at the door rather than at the row. Built by the manager, and still refused to the salesperson.
         var upload = await api.PostAsync("/api/admin/uploads",
-            new { fileName = "theirs.jpg", contentType = "image/jpeg", sizeBytes = 2048 }, token);
+            new { fileName = "theirs.jpg", contentType = "image/jpeg", sizeBytes = 2048 }, _factory.ManagerToken);
         Assert.True(upload.IsSuccessStatusCode, await upload.TextAsync());
         var uploadId = (await upload.BodyAsync()).GetProperty("id").GetGuid();
 
@@ -123,7 +125,8 @@ public sealed class ObjectAuthorizationTests
         AssertRefused(await api.DeleteAsync($"/api/admin/uploads/{colleague.UploadId}",
             _factory.SalesToken, ApiFactory.AlphaSlug), "DELETE upload session");
 
-        var still = await api.GetAsync($"/api/admin/uploads/{colleague.UploadId}", colleague.Token, ApiFactory.AlphaSlug);
+        // The manager who opened the session still reads it; only the door changed, not the row.
+        var still = await api.GetAsync($"/api/admin/uploads/{colleague.UploadId}", _factory.ManagerToken, ApiFactory.AlphaSlug);
         Assert.Equal(HttpStatusCode.OK, still.StatusCode);
         Assert.Equal("open", (await still.BodyAsync()).GetProperty("status").GetString(), ignoreCase: true);
     }
@@ -142,10 +145,16 @@ public sealed class ObjectAuthorizationTests
         // The property editor is Admin only, so a salesperson does not reach the detail at all.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.GetAsync($"/api/admin/properties/{colleague.PropertyId}", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
+        // The media library and the site settings are the site's content: a salesperson is refused at the door,
+        // and the manager who edits the site is let in. The catalogue reads below stay open to the workspace.
+        Assert.Equal(HttpStatusCode.Forbidden,
             (await api.GetAsync("/api/admin/media?pageSize=5", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
+        Assert.Equal(HttpStatusCode.Forbidden,
             (await api.GetAsync("/api/admin/content/settings", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync("/api/admin/media?pageSize=5", _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync("/api/admin/content/settings", _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
 
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.PutAsync($"/api/admin/properties/{colleague.PropertyId}", new
