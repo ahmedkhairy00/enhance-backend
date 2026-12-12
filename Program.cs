@@ -479,6 +479,9 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 {
     status = startup.Problems.Count == 0 ? "ok" : "degraded",
     problems = startup.Problems,
+    // The exact string every email header will put in its img src, so "the logo is broken" can be checked against
+    // what this process really built rather than against what the panel says the setting is.
+    emailLogo = Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl,
     service = "enhance-api",
     version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0.0",
     timeUtc = DateTimeOffset.UtcNow
