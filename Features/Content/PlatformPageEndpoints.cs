@@ -164,6 +164,7 @@ public static class PlatformPageEndpoints
             var byId = sections.ToDictionary(s => s.Id);
             var byKey = sections.ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<Guid>();
+            var payloadKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var resolved = new List<SiteSection?>();
 
             // Everything is checked before anything is written, so a bad field is refused as a whole request rather
@@ -205,6 +206,15 @@ public static class PlatformPageEndpoints
 
                 var sectionTextError = TextError(section.Translations, SectionFields, activeSet, $"{at}.translations");
                 if (sectionTextError is not null) return ApiResults.BadRequest(sectionTextError);
+
+                // One key, one block. Two blocks claiming the same key would make the second one an edit of the first,
+                // which is not what a whole-page payload can mean, and the unique index would refuse it halfway.
+                if (!string.IsNullOrWhiteSpace(section.Key))
+                {
+                    var key = section.Key.Trim();
+                    if (!payloadKeys.Add(key))
+                        return ApiResults.BadRequest($"{at}.key '{key}' appears twice in this payload.");
+                }
 
                 var items = section.Items ?? Array.Empty<PlatformPageItemInput>();
                 var itemIds = existing?.Items.Select(item => item.Id).ToHashSet() ?? new HashSet<Guid>();
@@ -299,6 +309,9 @@ public static class PlatformPageEndpoints
                     // A block the page did not have. Its key comes from the payload when it names one, and from its
                     // kind when it does not, the same way the console's add action chooses one.
                     var kindName = section.Kind!.Trim().ToLowerInvariant();
+                    // In a full-page replace the key is the block's identity, so a block whose key is new is the only
+                    // thing created here: a taken key was matched above and is an edit. Deriving a free key would put
+                    // hero-2 beside hero on a live page and look like it worked, which is worse than refusing.
                     row = new SiteSection
                     {
                         TenantId = page.TenantId,
@@ -414,7 +427,22 @@ public static class PlatformPageEndpoints
             }
 
             page.UpdatedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(ct);
+
+            // A write the database refuses is reported as the refusal it is, with the database's own words, so the next
+            // attempt says what is wrong instead of handing back a bare 500 nobody can act on. The transaction rolls
+            // back either way, so a failed page write leaves the page exactly as it was.
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException error)
+            {
+                await transaction.RollbackAsync(ct);
+                var reason = (error.InnerException?.Message ?? error.Message).Split('\n')[0].Trim();
+                return ApiResults.Coded(StatusCodes.Status409Conflict, "The page was not written",
+                    $"The database refused the page: {reason}. Nothing changed.", "page.writeRefused");
+            }
+
             await transaction.CommitAsync(ct);
 
             return Results.Ok(new
