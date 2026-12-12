@@ -256,6 +256,11 @@ public sealed class AdminIdRouteMatrixTests
 
         foreach (var (kind, name, token) in roles)
         {
+            // Switching an account off is the one row whose answer depends on the target rather than on the caller
+            // alone: a manager may do it for a sales account on his own team and for nothing else. This matrix does not
+            // model teams, so the three cases live in ManagerAddsPeopleTests instead of being relaxed here.
+            if (label == "person active" && kind == "managers") continue;
+
             var allowed = who switch
             {
                 "admin" => kind == "admin",
