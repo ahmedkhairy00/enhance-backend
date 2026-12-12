@@ -80,14 +80,14 @@ public static class MediaEndpoints
         })
         .WithName("UploadMedia");
 
-        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
+        admin.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, IMediaStore media, CancellationToken ct) =>
         {
             var asset = await db.MediaAssets.Include(m => m.Variants).FirstOrDefaultAsync(m => m.Id == id, ct);
             if (asset is null) return ApiResults.NotFound("Media not found.");
 
-            await storage.DeleteAsync(asset.StorageKey, ct);
-            foreach (var variant in asset.Variants) await storage.DeleteAsync(variant.StorageKey, ct);
-            if (!string.IsNullOrWhiteSpace(asset.PosterKey)) await storage.DeleteAsync(asset.PosterKey, ct);
+            await media.DeleteAsync(asset.StorageFileId, asset.StorageKey, ct);
+            foreach (var variant in asset.Variants) await media.DeleteAsync(variant.StorageFileId, variant.StorageKey, ct);
+            if (!string.IsNullOrWhiteSpace(asset.PosterKey)) await media.DeleteAsync(asset.PosterFileId, asset.PosterKey, ct);
 
             db.MediaAssets.Remove(asset);
             await db.SaveChangesAsync(ct);
