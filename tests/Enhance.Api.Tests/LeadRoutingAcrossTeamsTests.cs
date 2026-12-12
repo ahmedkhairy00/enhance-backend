@@ -1,0 +1,134 @@
+using System.Net;
+using System.Text.Json;
+using Xunit;
+
+namespace Enhance.Api.Tests;
+
+/// <summary>
+/// A workspace that has teams still has to give a workspace-level enquiry to a salesperson. The unit's team decides
+/// who owns an enquiry about a unit; an enquiry that names no unit has no team, and before this it went to the admin,
+/// which meant a workspace's own contact page handed every enquiry to its owner and the brokers got none.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class LeadRoutingAcrossTeamsTests
+{
+    private readonly ApiFactory _factory;
+
+    public LeadRoutingAcrossTeamsTests(ApiFactory factory) => _factory = factory;
+
+    private sealed record Workspace(Api Api, string OwnerToken, Guid OwnerId);
+
+    /// A workspace shaped like the live one: an owner, a manager, two brokers and two teams.
+    private async Task<(Workspace Workspace, string ManagerToken, List<(Guid Id, string Name)> Brokers)> HierarchyAsync()
+    {
+        var api = new Api(_factory);
+        var email = $"routing-{Guid.NewGuid():N}@routing.local";
+        var signup = await api.PostAsync("/api/auth/signup", new
+        {
+            companyName = "Routing Realty", fullName = "Routing Owner", email, password = ApiFactory.MemberPassword
+        });
+        Assert.True(signup.IsSuccessStatusCode, await signup.TextAsync());
+
+        var ownerToken = (await (await api.PostAsync("/api/auth/login",
+            new { email, password = ApiFactory.MemberPassword })).BodyAsync()).GetProperty("token").GetString()!;
+        var me = await (await api.GetAsync("/api/auth/me", ownerToken)).BodyAsync();
+        var ownerId = me.GetProperty("id").GetGuid();
+        var slug = me.GetProperty("tenant").GetProperty("slug").GetString()!;
+
+        async Task<(Guid Id, string Token, string Name)> PersonAsync(string role, string name)
+        {
+            var personEmail = $"routing-{Guid.NewGuid().ToString("N")[..8]}@routing.local";
+            var created = await api.PostAsync("/api/admin/users",
+                new { email = personEmail, fullName = name, password = ApiFactory.MemberPassword, role, jobTitle = "Broker" },
+                ownerToken, slug);
+            Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+            var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
+            var token = (await (await api.PostAsync("/api/auth/login",
+                new { email = personEmail, password = ApiFactory.MemberPassword })).BodyAsync())
+                .GetProperty("token").GetString()!;
+            return (id, token, name);
+        }
+
+        var manager = await PersonAsync("Manager", "Routing Manager");
+        var secondManager = await PersonAsync("Manager", "Routing Manager Two");
+        var first = await PersonAsync("Sales", "Broker One");
+        var second = await PersonAsync("Sales", "Broker Two");
+
+        // One person manages one team, which is why the live workspace has two managers for its two teams. The names
+        // carry a tag because the test database is shared and a team left behind by an earlier run would make the
+        // manager look like he already manages one.
+        Assert.NotEqual(manager.Id, secondManager.Id);
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        foreach (var (name, lead) in new[] { ($"North {tag}", (Guid?)manager.Id), ($"South {tag}", (Guid?)secondManager.Id) })
+        {
+            var team = await api.PostAsync("/api/admin/teams", new { name, managerUserId = lead }, ownerToken, slug);
+            Assert.True(team.IsSuccessStatusCode, await team.TextAsync());
+            api.TrackTeam((await team.BodyAsync()).GetProperty("id").GetGuid());
+        }
+
+        return (new Workspace(api, ownerToken, ownerId), manager.Token,
+            new List<(Guid, string)> { (first.Id, first.Name), (second.Id, second.Name) });
+    }
+
+    [Fact]
+    public async Task A_workspace_enquiry_goes_to_the_least_busy_broker_and_not_to_the_owner()
+    {
+        var (workspace, _, brokers) = await HierarchyAsync();
+        using var api = workspace.Api;
+        var me = await (await api.GetAsync("/api/auth/me", workspace.OwnerToken)).BodyAsync();
+        var slug = me.GetProperty("tenant").GetProperty("slug").GetString()!;
+
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        for (var i = 1; i <= 3; i++)
+        {
+            var submitted = await api.PostAsync("/api/leads", new
+            {
+                name = $"Visitor {i} {tag}", email = $"visitor{i}-{tag}@example.com",
+                phone = "+201000000001", message = "I would like to see the flat on the third floor.",
+                source = "website"
+            }, null, slug);
+            Assert.True(submitted.IsSuccessStatusCode, await submitted.TextAsync());
+        }
+
+        var listed = await (await api.GetAsync("/api/admin/leads?pageSize=100", workspace.OwnerToken, slug)).BodyAsync();
+        var mine = listed.GetProperty("items").EnumerateArray()
+            .Where(l => (l.GetProperty("name").GetString() ?? string.Empty).EndsWith(tag))
+            .Select(l => new
+            {
+                OwnerId = l.GetProperty("ownerId").GetString(),
+                Owner = l.GetProperty("ownerName").GetString(),
+                Reason = l.GetProperty("routingReason").GetString()
+            })
+            .ToList();
+
+        Assert.Equal(3, mine.Count);
+
+        // Not the owner, and not left in the pool.
+        Assert.DoesNotContain(mine, lead => lead.OwnerId == workspace.OwnerId.ToString());
+        Assert.DoesNotContain(mine, lead => lead.OwnerId is null);
+
+        // The two brokers between them, and the third to whichever is carrying fewer.
+        var counts = mine.GroupBy(lead => lead.OwnerId).ToDictionary(g => g.Key!, g => g.Count());
+        Assert.Equal(2, counts.Count);
+        Assert.All(counts.Keys, id => Assert.Contains(id, brokers.Select(b => b.Id.ToString())));
+        Assert.Equal(new[] { 1, 2 }, counts.Values.OrderBy(v => v).ToArray());
+
+        Assert.All(mine, lead => Assert.Contains("across the workspace", lead.Reason));
+    }
+
+    [Fact]
+    public async Task A_manager_may_read_the_screens_his_team_works_on()
+    {
+        var (workspace, managerToken, _) = await HierarchyAsync();
+        using var api = workspace.Api;
+        var slug = (await (await api.GetAsync("/api/auth/me", workspace.OwnerToken)).BodyAsync())
+            .GetProperty("tenant").GetProperty("slug").GetString()!;
+
+        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/teams", "/api/admin/users" })
+        {
+            var response = await api.GetAsync(path, managerToken, slug);
+            Assert.True(response.StatusCode == HttpStatusCode.OK,
+                $"A manager got {(int)response.StatusCode} from {path}: {await response.TextAsync()}");
+        }
+    }
+}

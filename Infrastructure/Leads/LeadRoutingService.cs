@@ -89,10 +89,18 @@ public sealed class LeadRoutingService
                 if (manager is not null) return (manager, "Manager of the team that owns the unit");
             }
 
-            // No team owns it, so it goes to the admin rather than to whichever desk happens to be free: one team's
-            // enquiry is not another team's work.
+            // No team owns it, which is what a workspace-level enquiry looks like: it names no unit, so it has no
+            // advisor's team and no development's team. It still belongs to a salesperson. Leaving it with the admin
+            // is how every enquiry from a workspace's own contact page ends up on the owner's desk while the brokers
+            // get none, so the least busy salesperson in the workspace is chosen across teams first.
+            var salesperson = await LeastLoadedAsync(await StaffAsync(null, excludeUserId, ct), ct);
+            if (salesperson is not null)
+                return (salesperson,
+                    Describe(salesperson, await OpenCountAsync(salesperson.Id, ct), "across the workspace"));
+
+            // Nobody sells in this workspace at all: the admin is the last resort, not the first.
             var admin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
-            if (admin is not null) return (admin, "No team owns it, so it goes to the admin");
+            if (admin is not null) return (admin, "No salesperson is available, so it goes to the admin");
 
             return (null, "Unowned: waiting for the admin to assign");
         }
