@@ -158,7 +158,9 @@ public static class ProjectEndpoints
             db.Projects.Add(project);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/projects/{project.Slug}", new { project.Id, project.Slug });
-        });
+        })
+        // Adding a development is the second ability an admin hands a manager while the owner is away.
+        .RequireComponent(ComponentRegistry.AdminProjectsCreate);
 
         // The VIP mark on a project, set on its own for the same reason as on a unit: a tick must not carry a form.
         admin.MapPatch("/{id:guid}/vip", async (Guid id, ProjectVipRequest request, AppDbContext db, CancellationToken ct) =>
