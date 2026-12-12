@@ -549,6 +549,27 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public async Task An_arabic_contract_writes_its_currency_and_its_dates_in_arabic()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var id = await CreateAsync(api, _factory.SalesToken);
+
+        var printed = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "ar" },
+            _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, printed.StatusCode);
+        var document = await printed.BodyAsync();
+        var body = document.GetProperty("body").GetString()!;
+
+        Assert.Equal("rtl", document.GetProperty("direction").GetString());
+        Assert.Contains("ج.م", body);
+        Assert.DoesNotContain("EGP", body);
+        // A month name in Arabic, not "January" inside an Arabic sentence.
+        Assert.DoesNotContain("January", body);
+
+    }
+
+    [Fact]
     public async Task A_contract_prints_the_wording_of_its_own_type()
     {
         using var api = new Api(_factory);

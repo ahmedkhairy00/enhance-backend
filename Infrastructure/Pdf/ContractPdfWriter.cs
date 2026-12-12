@@ -1,5 +1,6 @@
 using System.Globalization;
 using Enhance.Api.Domain;
+using Enhance.Api.Features.Contracts;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -114,8 +115,10 @@ public sealed class ContractPdfWriter
                             // printed a year later carries the same date as the one that was signed. It is written the
                             // same way on both pages, in the one form a reader cannot mistake: a month name and digits
                             // in the order the print view shows them.
+                            // The same culture the page's own dates are written in: an Arabic document does not carry an
+                            // English month and a Latin clock in its footer.
                             var stamp = document.CreatedAt.ToOffset(TimeSpan.FromHours(2))
-                                .ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture);
+                                .ToString("d MMMM yyyy HH:mm", ContractPlaceholders.DateCulture(rtl));
                             var label = rtl ? $"نسخة محفوظة · إصدار {document.ContractVersion}" : $"Frozen copy · version {document.ContractVersion}";
 
                             row.RelativeItem().Element(cell => Cell(cell, label, rtl, 8, Colors.Grey.Darken1));
