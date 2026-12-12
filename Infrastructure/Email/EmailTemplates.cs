@@ -54,7 +54,20 @@ public static class EmailTemplates
             : $@"<h1 style=""margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-weight:400;font-size:26px;line-height:1.25;color:{InkText}"">{WebUtility.HtmlEncode(heading)}</h1>";
 
         return $@"<!doctype html>
-<html lang=""en""><head><meta charset=""utf-8"" /><meta name=""viewport"" content=""width=device-width,initial-scale=1"" /></head>
+<html lang=""en""><head><meta charset=""utf-8"" /><meta name=""viewport"" content=""width=device-width,initial-scale=1"" />
+<style type=""text/css"">
+/* A brochure is read on a phone. Below 600px a unit card stacks: the photograph across the top, then the words,
+   then the link. The rules carry !important because the cells also carry inline styles, which win otherwise.
+   Clients that ignore media queries - desktop Outlook, some Android mail apps - keep the two-column card, which is
+   the layout that was already right on a wide screen. */
+@media only screen and (max-width:600px) {{
+  .unit-card, .unit-image, .unit-text {{ display:block !important; width:100% !important; max-width:100% !important; }}
+  .unit-image {{ padding:0 !important; }}
+  .unit-image img {{ width:100% !important; max-width:100% !important; height:auto !important; }}
+  .unit-text {{ padding:16px 18px !important; box-sizing:border-box !important; }}
+}}
+</style>
+</head>
 <body style=""margin:0;padding:0;background:{Cream};"">
   {preheaderBlock}
   <table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""background:{Cream};padding:32px 12px"">

@@ -176,11 +176,11 @@ public static class CampaignBlockRenderer
     {
         var image = listing.ImageUrl is null
             ? string.Empty
-            : $@"<td width=""176"" style=""vertical-align:top;padding:0""><img src=""{WebUtility.HtmlEncode(listing.ImageUrl)}"" alt=""{WebUtility.HtmlEncode(listing.Title)}"" width=""176"" style=""display:block;width:176px;max-width:176px;height:auto;border:0;outline:none;text-decoration:none"" /></td>";
+            : $@"<td class=""unit-image"" width=""176"" style=""vertical-align:top;padding:0""><img src=""{WebUtility.HtmlEncode(listing.ImageUrl)}"" alt=""{WebUtility.HtmlEncode(listing.Title)}"" width=""176"" style=""display:block;width:100%;max-width:176px;height:auto;border:0;outline:none;text-decoration:none"" /></td>";
 
-        return $@"<table role=""presentation"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""border:1px solid {EmailTemplates.Rule};margin:0 0 20px""><tr>
+        return $@"<table role=""presentation"" class=""unit-card"" width=""100%"" cellpadding=""0"" cellspacing=""0"" style=""border:1px solid {EmailTemplates.Rule};margin:0 0 20px""><tr>
   {image}
-  <td style=""padding:18px;vertical-align:top"">
+  <td class=""unit-text"" style=""padding:18px;vertical-align:top"">
     <p style=""margin:0 0 6px;font-family:{BodyFont};font-size:11px;letter-spacing:2px;text-transform:uppercase;color:{EmailTemplates.Gold}"">{WebUtility.HtmlEncode(listing.Place)}</p>
     <p style=""margin:0 0 6px;font-family:{HeadFont};font-size:19px;line-height:1.3;color:{EmailTemplates.InkText}"">{WebUtility.HtmlEncode(listing.Title)}</p>
     <p style=""margin:0 0 8px;font-family:{BodyFont};font-size:13px;line-height:1.6;color:{EmailTemplates.Muted}"">{WebUtility.HtmlEncode(listing.Facts)}</p>
