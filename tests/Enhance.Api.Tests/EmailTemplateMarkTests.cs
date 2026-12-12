@@ -35,12 +35,39 @@ public sealed class EmailTemplateMarkTests
         var before = EmailTemplates.LogoUrl;
         try
         {
-            EmailTemplates.LogoUrl = "http://localhost:5080/media/brand/mark.png";
+            EmailTemplates.LogoUrl = "https://enhance.example/media/brand/mark.png";
 
             var html = EmailTemplates.Wrap("Enhance", "A home worth the move", "<p>Body</p>", null, null);
 
-            Assert.Contains("src=\"http://localhost:5080/media/brand/mark.png\"", html);
+            Assert.Contains("src=\"https://enhance.example/media/brand/mark.png\"", html);
             Assert.Contains("alt=\"Enhance\"", html);
+        }
+        finally
+        {
+            EmailTemplates.LogoUrl = before;
+        }
+    }
+
+    /// <summary>
+    /// The failure a reader actually sees: a local address, or a path with no host, reaches the inbox as a broken
+    /// image with the alt text in a box. The header falls back to the wordmark instead.
+    /// </summary>
+    [Theory]
+    [InlineData("http://localhost:5080/media/brand/mark.png")]
+    [InlineData("http://127.0.0.1/media/brand/mark.png")]
+    [InlineData("/media/brand/mark.png")]
+    [InlineData("media/brand/mark.png")]
+    public void A_mark_a_mail_client_cannot_fetch_falls_back_to_the_wordmark(string url)
+    {
+        var before = EmailTemplates.LogoUrl;
+        try
+        {
+            EmailTemplates.LogoUrl = url;
+
+            var html = EmailTemplates.Wrap("Enhance", "A home worth the move", "<p>Body</p>", null, null);
+
+            Assert.DoesNotContain("<img", html, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("ENHANCE", html);
         }
         finally
         {

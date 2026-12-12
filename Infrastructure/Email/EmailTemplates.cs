@@ -12,6 +12,17 @@ public static class EmailTemplates
     public static string LogoUrl { get; set; } = string.Empty;
 
     /// <summary>
+    /// True when this is a picture a mail client can actually fetch: absolute, http or https, and not this machine.
+    /// A relative path or a localhost address reaches the reader as a broken image with the alt text in a small box,
+    /// which is worse than the wordmark it replaced, so the header falls back instead.
+    /// </summary>
+    public static bool IsFetchableMark(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+        && !uri.IsLoopback
+        && !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The palette every message the platform sends is drawn from. The campaign composer's blocks read these same
     /// constants, so a marketing email cannot drift away from the brand the enquiry emails already carry.
     /// </summary>
@@ -35,7 +46,7 @@ public static class EmailTemplates
             ? string.Empty
             : $"<p style=\"margin:18px 0 0;font-size:12px;color:{Muted}\">You receive this email because you contacted {brand}. <a href=\"{WebUtility.HtmlEncode(unsubscribeUrl)}\" style=\"color:{Muted}\">Unsubscribe</a>.</p>";
 
-        var mark = string.IsNullOrWhiteSpace(LogoUrl)
+        var mark = !IsFetchableMark(LogoUrl)
             ? $"<div style=\"font-family:Georgia,serif;font-size:22px;letter-spacing:6px;color:{Gold}\">{brand.ToUpperInvariant()}</div>"
             : $@"<img src=""{WebUtility.HtmlEncode(LogoUrl)}"" width=""40"" height=""40"" alt=""{brand}"" style=""display:block;border:0;outline:none;text-decoration:none"" />";
 

@@ -409,7 +409,8 @@ const string markRelative = "brand/mark.png";
 var markUrl = $"{storagePublicUrl}/media/{markRelative}";
 if (storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
-    if (!string.IsNullOrWhiteSpace(storagePublicUrl)) Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    if (Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(markUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
 }
 else
 {
@@ -420,7 +421,7 @@ else
         Directory.CreateDirectory(Path.GetDirectoryName(markPath)!);
         File.Copy(shipped, markPath);
     }
-    if (File.Exists(markPath) && !string.IsNullOrWhiteSpace(storagePublicUrl))
+    if (File.Exists(markPath) && Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(markUrl))
         Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
 }
 if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
