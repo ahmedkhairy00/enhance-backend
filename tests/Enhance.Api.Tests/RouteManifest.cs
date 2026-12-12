@@ -232,7 +232,7 @@ public static class RouteManifest
         new("GET", "/api/admin/viewings/", Auth.Staff, "/api/admin/viewings"),
         new("PUT", "/api/admin/viewings/{id:guid}/owner", Auth.Manager, "/api/admin/viewings/11111111-2222-3333-4444-555555555555/owner"),
         new("PATCH", "/api/admin/viewings/{id:guid}/status", Auth.Staff, "/api/admin/viewings/11111111-2222-3333-4444-555555555555/status"),
-        new("GET", "/api/billing/subscription", Auth.Staff, "/api/billing/subscription"),
+        new("GET", "/api/billing/subscription", Auth.Manager, "/api/billing/subscription"),
         new("POST", "/api/me/avatar", Auth.Staff, "/api/me/avatar"),
         new("GET", "/api/sales/workspace", Auth.Staff, "/api/sales/workspace"),
     };
