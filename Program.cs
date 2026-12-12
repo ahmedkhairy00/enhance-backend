@@ -490,6 +490,7 @@ api.MapOwnerPriceEndpoints();
 api.MapPasswordResetEndpoints();
 api.MapSignupEndpoints();
 api.MapTenantBulkEndpoints();
+api.MapTenantProfileEndpoints();
 api.MapPropertyEndpoints();
 api.MapProjectEndpoints();
 api.MapDeveloperEndpoints();
