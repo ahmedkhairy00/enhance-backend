@@ -15,36 +15,24 @@ public sealed class ListingsPermissionTests
     public ListingsPermissionTests(ApiFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task A_manager_holds_no_listings_until_the_grant_is_given()
+    public async Task A_manager_holds_the_catalogue_and_a_broker_does_not()
     {
         using var api = new Api(_factory);
 
+        // The catalogue is what a manager runs, so it is his by default now rather than only after a grant.
         foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/developers" })
-        {
-            var refused = await api.GetAsync(path, _factory.ManagerToken, ApiFactory.AlphaSlug);
-            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-            Assert.Contains("admin.listings", await refused.TextAsync());
-        }
+            Assert.Equal(HttpStatusCode.OK, (await api.GetAsync(path, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
 
-        var grant = await api.PutAsync("/api/admin/permissions/role/Manager/admin.listings",
-            new { isVisible = true }, _factory.OperatorToken);
-        Assert.True(grant.IsSuccessStatusCode, await grant.TextAsync());
-        try
-        {
-            foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/developers" })
-                Assert.Equal(HttpStatusCode.OK, (await api.GetAsync(path, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
-
-            // The grant is for listings only; the rest of the admin module stays shut for a plain Manager.
+        // A broker writes enquiries and shows flats; the catalogue is not his. The route's own policy refuses him
+        // before any component is consulted, so the refusal carries no component sentence.
+        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects" })
             Assert.Equal(HttpStatusCode.Forbidden,
-                (await api.GetAsync("/api/admin/users", _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
-        }
-        finally
-        {
-            await api.DeleteAsync("/api/admin/permissions/role/Manager/admin.listings", _factory.OperatorToken);
-        }
+                (await api.GetAsync(path, _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
 
+        // People stay the admin's: that route asks for the Admin role before any component is consulted, so a
+        // manager is refused whatever his switches say.
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await api.GetAsync("/api/admin/properties", _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
+            (await api.GetAsync("/api/admin/users", _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
     }
 
     [Fact]

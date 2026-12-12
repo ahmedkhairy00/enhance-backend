@@ -1,4 +1,5 @@
 using Enhance.Api.Common;
+using Enhance.Api.Features.Permissions;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -96,7 +97,8 @@ public static class ContentEndpoints
         .WithName("GetContentPage")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff")
+            .RequireComponent(ComponentRegistry.AdminContent);
 
         admin.MapGet("/pages/{slug}", async (string slug, AppDbContext db, CancellationToken ct) =>
         {

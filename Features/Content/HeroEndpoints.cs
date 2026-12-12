@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Enhance.Api.Features.Permissions;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
@@ -92,7 +93,8 @@ public static class HeroEndpoints
         .WithName("GetHero")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff")
+            .RequireComponent(ComponentRegistry.AdminContent);
 
         admin.MapGet("/hero", async (AppDbContext db, LanguageCatalog languages, CancellationToken ct) =>
         {

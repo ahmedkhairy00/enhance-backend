@@ -117,6 +117,26 @@ public sealed class LeadRoutingAcrossTeamsTests
     }
 
     [Fact]
+    public async Task A_broker_may_not_reach_the_site_editing_routes_and_a_manager_may()
+    {
+        using var api = new Api(_factory);
+        var paths = new[] { "/api/admin/content/settings", "/api/admin/content/hero", "/api/admin/content/pages" };
+
+        foreach (var (token, expected) in new[] { (_factory.SalesToken, false), (_factory.ManagerToken, true) })
+        {
+            var me = await (await api.GetAsync("/api/permissions/me", token, ApiFactory.AlphaSlug)).BodyAsync();
+            var routes = me.GetProperty("routes").EnumerateArray().ToList();
+            foreach (var path in paths)
+            {
+                var row = routes.FirstOrDefault(r => r.GetProperty("path").GetString() == path);
+                Assert.True(row.ValueKind != JsonValueKind.Undefined, $"{path} is not in the permissions answer");
+                Assert.Equal(expected, row.GetProperty("allowed").GetBoolean());
+                Assert.Equal(expected ? "allowed" : "component", row.GetProperty("because").GetString());
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_manager_may_read_the_screens_his_team_works_on()
     {
         var (workspace, managerToken, _) = await HierarchyAsync();
@@ -124,11 +144,17 @@ public sealed class LeadRoutingAcrossTeamsTests
         var slug = (await (await api.GetAsync("/api/auth/me", workspace.OwnerToken)).BodyAsync())
             .GetProperty("tenant").GetProperty("slug").GetString()!;
 
-        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/teams", "/api/admin/users" })
+        // The catalogue is a manager's by default now, so both of these answer 200.
+        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects" })
         {
             var response = await api.GetAsync(path, managerToken, slug);
             Assert.True(response.StatusCode == HttpStatusCode.OK,
                 $"A manager got {(int)response.StatusCode} from {path}: {await response.TextAsync()}");
         }
+
+        // Teams and people are still the admin's: those two groups ask for the Admin role, not only a component, so a
+        // manager is refused before the component is even consulted. Recorded here so the difference is not lost.
+        foreach (var path in new[] { "/api/admin/teams", "/api/admin/users" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await api.GetAsync(path, managerToken, slug)).StatusCode);
     }
 }
