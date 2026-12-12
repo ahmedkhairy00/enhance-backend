@@ -1,4 +1,5 @@
 using Enhance.Api.Common;
+using Enhance.Api.Features.Permissions;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +21,10 @@ public static class AdminContentEndpoints
 {
     public static IEndpointRouteBuilder MapAdminContentEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
+        // Both gates stand: the Manager policy is the role floor, and the component is what an admin can hand to
+        // somebody below it. Sales is refused by the policy, and the component can be granted or withdrawn.
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager")
+            .RequireComponent(ComponentRegistry.AdminContent);
 
         admin.MapGet("/settings", async (AppDbContext db, CancellationToken ct) =>
         {
