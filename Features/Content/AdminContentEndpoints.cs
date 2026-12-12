@@ -1,5 +1,4 @@
 using Enhance.Api.Common;
-using Enhance.Api.Features.Permissions;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -21,8 +20,7 @@ public static class AdminContentEndpoints
 {
     public static IEndpointRouteBuilder MapAdminContentEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff")
-            .RequireComponent(ComponentRegistry.AdminContent);
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
 
         admin.MapGet("/settings", async (AppDbContext db, CancellationToken ct) =>
         {
