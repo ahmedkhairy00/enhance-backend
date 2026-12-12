@@ -37,22 +37,45 @@ public static class TeamEndpoints
             .RequireAuthorization("Admin")
             .RequireComponent(ComponentRegistry.AdminTeams);
 
-        teams.MapGet("/", async (AppDbContext db, CancellationToken ct) =>
-        {
-            var rows = await db.Teams.AsNoTracking()
-                .Include(t => t.Manager)
-                .OrderBy(t => t.Name)
-                .ToListAsync(ct);
+        // Reading a team is the manager's: he runs one, and the whole point of teams is that he sees his own. The
+        // group above stays the admin's for creating, renaming and deleting, because that is structure, not work.
+        // Every read below is scoped to the caller through TeamScope, so a manager sees the team he manages and the
+        // team he is on, and never the workspace's other teams.
+        var teamsRead = app.MapGroup("/admin/teams").WithTags("Admin: Teams")
+            .RequireAuthorization("Manager")
+            .RequireComponent(ComponentRegistry.AdminTeams);
 
+        teamsRead.MapGet("/", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            var query = db.Teams.AsNoTracking().Include(t => t.Manager).AsQueryable();
+            if (access is { SeesAll: false })
+            {
+                var mine = await TeamScope.TeamOfUserAsync(db, access.ViewerId, ct);
+                var viewer = access.ViewerId;
+                query = query.Where(t => t.ManagerUserId == viewer || (mine != null && t.Id == mine));
+            }
+
+            var rows = await query.OrderBy(t => t.Name).ToListAsync(ct);
             var members = await MembersAsync(db, ct);
             return Results.Ok(rows.Select(t => ToDto(t, members)).ToList());
         })
         .WithName("ListTeams");
 
-        teams.MapGet("/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        teamsRead.MapGet("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var team = await db.Teams.AsNoTracking().Include(t => t.Manager).FirstOrDefaultAsync(t => t.Id == id, ct);
             if (team is null) return ApiResults.NotFound("Team not found.");
+
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is { SeesAll: false })
+            {
+                var mine = await TeamScope.TeamOfUserAsync(db, access.ViewerId, ct);
+                var visible = team.ManagerUserId == access.ViewerId || (mine is { } own && own == team.Id);
+                // Not "forbidden": a manager is not told that a team he may not read exists.
+                if (!visible) return ApiResults.NotFound("Team not found.");
+            }
+
             return Results.Ok(ToDto(team, await MembersAsync(db, ct)));
         })
         .WithName("GetTeam");

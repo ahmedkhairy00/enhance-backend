@@ -145,16 +145,32 @@ public sealed class LeadRoutingAcrossTeamsTests
             .GetProperty("tenant").GetProperty("slug").GetString()!;
 
         // The catalogue is a manager's by default now, so both of these answer 200.
-        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects" })
+        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/teams" })
         {
             var response = await api.GetAsync(path, managerToken, slug);
             Assert.True(response.StatusCode == HttpStatusCode.OK,
                 $"A manager got {(int)response.StatusCode} from {path}: {await response.TextAsync()}");
         }
 
-        // Teams and people are still the admin's: those two groups ask for the Admin role, not only a component, so a
-        // manager is refused before the component is even consulted. Recorded here so the difference is not lost.
-        foreach (var path in new[] { "/api/admin/teams", "/api/admin/users" })
-            Assert.Equal(HttpStatusCode.Forbidden, (await api.GetAsync(path, managerToken, slug)).StatusCode);
+        // His own team, and only his own: the read routes take the Manager policy and every row is scoped to the
+        // caller. The admin still sees both teams in the same workspace.
+        var managerTeams = await (await api.GetAsync("/api/admin/teams", managerToken, slug)).BodyAsync();
+        var managerNames = managerTeams.EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToList();
+        Assert.Single(managerNames);
+        Assert.StartsWith("North ", managerNames[0]);
+
+        var ownerTeams = await (await api.GetAsync("/api/admin/teams", workspace.OwnerToken, slug)).BodyAsync();
+        Assert.Equal(2, ownerTeams.GetArrayLength());
+
+        // A team he does not manage is not found rather than forbidden, so it does not confirm the team exists.
+        var otherTeamId = ownerTeams.EnumerateArray()
+            .First(t => (t.GetProperty("name").GetString() ?? string.Empty).StartsWith("South "))
+            .GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await api.GetAsync($"/api/admin/teams/{otherTeamId}", managerToken, slug)).StatusCode);
+
+        // People stay the admin's: that route asks for the Admin role before any component is consulted.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync("/api/admin/users", managerToken, slug)).StatusCode);
     }
 }
