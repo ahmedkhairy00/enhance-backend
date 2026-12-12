@@ -151,7 +151,7 @@ public sealed class PlatformPageReplaceTests
     }
 
     [Fact]
-    public async Task Two_blocks_claiming_the_same_key_are_refused_with_a_sentence()
+    public async Task A_second_block_claiming_a_taken_key_is_kept_under_a_free_one_and_the_answer_says_so()
     {
         using var api = new Api(_factory);
         var (hero, _, _) = await PageAsync(api);
@@ -178,11 +178,21 @@ public sealed class PlatformPageReplaceTests
             }
         };
 
-        var refused = await api.SendAsync(HttpMethod.Put, "/api/platform/page?mode=replace", payload,
+        var saved = await api.SendAsync(HttpMethod.Put, "/api/platform/page?mode=replace", payload,
             _factory.OperatorToken, ApiFactory.AlphaSlug);
 
-        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-        Assert.Contains("appears twice", (await refused.BodyAsync()).GetProperty("detail").GetString()!);
+        // Nothing in the payload is dropped and the save is not refused: the second block keeps its words under the
+        // nearest free key, and the answer names the move so the screen can show it.
+        Assert.True(saved.IsSuccessStatusCode, await saved.TextAsync());
+        var moved = Assert.Single((await saved.BodyAsync()).GetProperty("reassigned").EnumerateArray());
+        Assert.Equal(heroKey, moved.GetProperty("from").GetString());
+        Assert.Equal($"{heroKey}-2", moved.GetProperty("to").GetString());
+
+        var after = await api.GetAsync("/api/platform/page", _factory.OperatorToken, ApiFactory.AlphaSlug);
+        var sections = (await after.BodyAsync()).GetProperty("sections").EnumerateArray().ToList();
+        Assert.Contains(sections, s => s.GetProperty("key").GetString() == heroKey);
+        var second = Assert.Single(sections.Where(s => s.GetProperty("key").GetString() == $"{heroKey}-2"));
+        Assert.Equal("b", second.GetProperty("translations").GetProperty("en").GetProperty("title").GetString());
     }
 
     [Fact]
