@@ -48,6 +48,19 @@ public static class ComponentRegistry
     public const string AdminListings = "admin.listings";
 
     /// <summary>
+    /// Creating an account. It is a privilege rather than a role, on purpose: an admin hands it to a manager who is
+    /// hiring, and takes it back the same way. Creating is separate from reading the people list, because reading who
+    /// works here and deciding who may join are two different amounts of trust.
+    /// </summary>
+    public const string AdminAccountsCreate = "admin.accounts.create";
+
+    /// <summary>
+    /// Adding a development. The second of the two abilities an admin hands a manager while the owner is away, and it
+    /// is separate from the catalogue: adding a project is not editing somebody else's units.
+    /// </summary>
+    public const string AdminProjectsCreate = "admin.projects.create";
+
+    /// <summary>
     /// The workspace's own words on its own site: the page sections, the hero, the navigation and the translations
     /// behind them. Editing the site is the manager's job, not a broker's, so it is on for the two console roles and
     /// off for a Sales login until an admin grants it. The public site itself is not governed by this switch: a
@@ -157,6 +170,12 @@ public static class ComponentRegistry
         new(AdminTeams, "Teams", "Admin", "admin",
             "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ManagerRoles),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles.", ["Admin"]),
+        new(AdminProjectsCreate, "Add projects", "Admin", "admin",
+            "Adding a development to the catalogue. An admin grants it to a manager while the owner is away, and can take it back the same way.",
+            ["Admin"]),
+        new(AdminAccountsCreate, "Create accounts", "Admin", "admin",
+            "Adding a person to the workspace. An admin grants it to a manager who is hiring; the role he may hand out is always below his own.",
+            ["Admin"]),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
             "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it by default, because the catalogue is what he runs.",
             ManagerRoles),

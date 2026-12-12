@@ -42,6 +42,11 @@ public static class AdminEndpoints
     {
         var admin = app.MapGroup("/admin").WithTags("Admin").RequireAuthorization("Admin");
 
+        // People are a privilege rather than a role: reading who works here, and adding somebody, are two components an
+        // admin grants. So these two routes carry the Staff policy and let the components decide, which is what lets a
+        // manager who is hiring add a broker without being made an admin.
+        var people = app.MapGroup("/admin/users").WithTags("Admin: Users").RequireAuthorization("Staff");
+
         // The dashboard is for everyone who can open the back office, but the numbers are scoped by the same boundary
         // every other screen asks: an admin reads the workspace, a manager reads the team they run, a broker their own
         // book. A screen that refuses the person whose numbers it shows is a broken screen, and a screen that shows a
@@ -91,7 +96,7 @@ public static class AdminEndpoints
         .RequireComponent("admin.overview")
         .WithName("AdminOverview");
 
-        admin.MapGet("/users", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25) =>
+        people.MapGet("/", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25) =>
         {
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
             var total = await db.Users.CountAsync(ct);
@@ -111,9 +116,9 @@ public static class AdminEndpoints
         })
         .RequireComponent("admin.users");
 
-        admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
+        people.MapPost("/", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
             ILookupNormalizer lookup, Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements,
-            CancellationToken ct) =>
+            ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var role = string.IsNullOrWhiteSpace(request.Role) ? "Editor" : request.Role;
             var errors = new FieldErrors()
@@ -139,6 +144,25 @@ public static class AdminEndpoints
                 return new FieldErrors().Custom("role", true,
                         "A workspace has one Admin, its owner. Invite this person as a Manager and set their permissions from the permission screen.")
                     .Code("role", "role.admin_exists").Problem();
+
+            // Who may hand out what is written down, not inferred. A manager holding the create grant adds brokers and
+            // nothing else: an Editor is a content role he was not given the ability to add, and a Manager or an Admin
+            // is his own level or above. The rank ceiling below is the second line, so a mistake in the list still
+            // cannot mint a role above the caller.
+            var callerRoles = principal.FindAll(ClaimTypes.Role).Select(claim => claim.Value).ToList();
+            var creatable = Enhance.Api.Domain.Validation.RoleLabels.CreatableBy(callerRoles);
+            if (!creatable.Contains(role, StringComparer.OrdinalIgnoreCase))
+                return new FieldErrors().Custom("role", true,
+                        $"You can add a person in one of these roles: {string.Join(", ", creatable)}. {Enhance.Api.Domain.Validation.RoleLabels.Of(role)} is not one of them.")
+                    .Code("role", "role.not_creatable_by_you",
+                        new Dictionary<string, object?> { ["role"] = role, ["allowed"] = creatable })
+                    .Problem();
+            if (!Enhance.Api.Domain.Validation.RoleLabels.MayGrant(callerRoles, role))
+                return new FieldErrors().Custom("role", true,
+                        $"You can add a person in a role below your own. {Enhance.Api.Domain.Validation.RoleLabels.Of(role)} is not one of them.")
+                    .Code("role", "role.above_own",
+                        new Dictionary<string, object?> { ["role"] = role })
+                    .Problem();
 
             // A person is a seat, and a plan says how many seats it sells. Without this an expired or small plan
             // could keep adding people forever, which is the trial that never ends.
@@ -169,7 +193,8 @@ public static class AdminEndpoints
             await users.AddToRoleAsync(user, role);
             return Results.Created($"/api/admin/users/{user.Id}", new { user.Id, user.Email, role });
         })
-        .RequireComponent("admin.users");
+        .RequireComponent("admin.users")
+        .RequireComponent(ComponentRegistry.AdminAccountsCreate);
 
         // An address is this person's login name, so a typo in it used to be permanent: nothing in the application
         // could correct one, and the only way out was a second account. It is one route behind the same door as the
