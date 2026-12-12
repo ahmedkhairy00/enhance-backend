@@ -144,7 +144,7 @@ public static class ComponentRegistry
             AdvisorRoles),
         new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", AdvisorRoles),
         new(AdminTeams, "Teams", "Admin", "admin",
-            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ManagerRoles),
+            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ["Admin"]),
         new("admin.users", "Users and roles", "Admin", "admin",
             "Team members and their roles. A manager adds brokers and sales; only an admin adds a manager or an admin.", ManagerRoles),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
