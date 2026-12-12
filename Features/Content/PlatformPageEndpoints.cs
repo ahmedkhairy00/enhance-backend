@@ -427,7 +427,22 @@ public static class PlatformPageEndpoints
             }
 
             page.UpdatedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(ct);
+
+            // A write the database refuses is reported as the refusal it is, with the database's own words, so the next
+            // attempt says what is wrong instead of handing back a bare 500 nobody can act on. The transaction rolls
+            // back either way, so a failed page write leaves the page exactly as it was.
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException error)
+            {
+                await transaction.RollbackAsync(ct);
+                var reason = (error.InnerException?.Message ?? error.Message).Split('\n')[0].Trim();
+                return ApiResults.Coded(StatusCodes.Status409Conflict, "The page was not written",
+                    $"The database refused the page: {reason}. Nothing changed.", "page.writeRefused");
+            }
+
             await transaction.CommitAsync(ct);
 
             return Results.Ok(new
