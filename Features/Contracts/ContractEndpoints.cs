@@ -674,9 +674,28 @@ public static class ContractEndpoints
             .Include(c => c.Documents)
             .FirstOrDefaultAsync(c => c.Id == id, ct);
 
-    private static async Task<string> WorkspaceNameAsync(AppDbContext db, CancellationToken ct) =>
-        await db.SiteSettings.AsNoTracking().Where(s => s.Key == "brand.name").Select(s => s.Value).FirstOrDefaultAsync(ct)
-        ?? "Enhance";
+    /// <summary>
+    /// The name on the letterhead: the workspace's own, from the row that workspace is.
+    ///
+    /// The workspace's own name is the company the customer is dealing with, and every workspace has one from the day
+    /// it is created. The brand setting is a fallback and not the first answer, because it is seeded with the product's
+    /// own name: reading it first is how every letterhead came out saying "Enhance". The product's name is the last
+    /// resort, for a workspace whose row has no name at all.
+    /// </summary>
+    private static async Task<string> WorkspaceNameAsync(AppDbContext db, CancellationToken ct)
+    {
+        // The workspace's own name is the company the customer is dealing with, so it wins. The brand setting is the
+        // display name the console writes for the page, and it is only a fallback: it is seeded with the product's own
+        // name, which is exactly the value that used to end up on the letterhead of every contract.
+        var workspace = await db.Tenants.AsNoTracking()
+            .Where(t => t.Id == db.CurrentTenantId).Select(t => t.Name).FirstOrDefaultAsync(ct);
+        if (!string.IsNullOrWhiteSpace(workspace)) return workspace.Trim();
+
+        var brand = await db.SiteSettings.AsNoTracking()
+            .Where(s => s.Key == "brand.name").Select(s => s.Value).FirstOrDefaultAsync(ct);
+
+        return string.IsNullOrWhiteSpace(brand) ? "Enhance" : brand.Trim();
+    }
 
     private static string SafeFileName(string reference) =>
         string.Concat(reference.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '-' : ch)).Trim();
