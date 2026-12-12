@@ -33,6 +33,13 @@ public static class PlatformPageEndpoints
     /// <summary>The fields one item of a block carries.</summary>
     private static readonly string[] ItemFields = { "title", "body", "label", "value" };
 
+    /// <summary>
+    /// What an item accepts on the way in. An item's action is its label and its link, and a page written outside this
+    /// console names them actionLabel and actionUrl; both are stored in the columns the item already keeps for a label
+    /// and a link. The read path keeps the canonical names, so what comes back is what the console already expects.
+    /// </summary>
+    private static readonly string[] ItemInputFields = { "title", "body", "label", "value", "actionLabel", "actionUrl" };
+
     private static readonly Dictionary<string, SectionKind> Kinds = new(StringComparer.OrdinalIgnoreCase)
     {
         ["hero"] = SectionKind.Hero,
@@ -127,7 +134,7 @@ public static class PlatformPageEndpoints
         .RequireComponent(ComponentRegistry.PlatformContent);
 
         app.MapPut("/platform/page", async (PlatformPageRequest request, AppDbContext db, LanguageCatalog languages,
-            CancellationToken ct) =>
+            CancellationToken ct, string? mode = null) =>
         {
             var page = await LoadPageAsync(db, ct);
             if (page is null)
@@ -137,6 +144,14 @@ public static class PlatformPageEndpoints
             var active = (await languages.ActiveAsync(ct)).Select(l => l.Code).ToList();
             var activeSet = active.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
+
+            // mode=replace sends the whole page: every block on it, in order, whether or not it exists yet. The
+            // console's own mode is unchanged and still refuses an id that is not already on the page, so nothing the
+            // console does tonight behaves differently.
+            var replace = string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase);
+            if (replace && (request.AddBlock is not null || request.RemoveBlock is not null))
+                return ApiResults.BadRequest(
+                    "mode=replace sends the whole page: addBlock and removeBlock are not part of it.");
 
             var incoming = request.Sections ?? Array.Empty<PlatformPageSectionInput>();
             var actions = (request.AddBlock is null ? 0 : 1) + (request.RemoveBlock is null ? 0 : 1);
@@ -149,6 +164,7 @@ public static class PlatformPageEndpoints
             var byId = sections.ToDictionary(s => s.Id);
             var byKey = sections.ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<Guid>();
+            var resolved = new List<SiteSection?>();
 
             // Everything is checked before anything is written, so a bad field is refused as a whole request rather
             // than half applied: the page is one document and a half-saved document is worse than the old one.
@@ -157,13 +173,27 @@ public static class PlatformPageEndpoints
                 var section = incoming[i];
                 var at = $"sections[{i}]";
 
-                if (section.Id is null || !byId.TryGetValue(section.Id.Value, out var existing))
+                // A block is matched by its id when that id is one of ours. In replace mode a block whose id is new -
+                // a fresh guid, or an id written by something that is not this product - is matched by its key
+                // instead, and a block with neither is created. That is what lets a whole page go in as it is.
+                SiteSection? existing = null;
+                if (section.Id is { } rawId && Guid.TryParse(rawId, out var incomingId)
+                    && byId.TryGetValue(incomingId, out var byIdMatch))
+                    existing = byIdMatch;
+                else if (replace && !string.IsNullOrWhiteSpace(section.Key)
+                    && byKey.TryGetValue(section.Key.Trim(), out var byKeyMatch))
+                    existing = byKeyMatch;
+
+                if (existing is null && !replace)
                     return ApiResults.BadRequest($"{at}.id is not a block on this page.");
-                if (!seen.Add(existing.Id))
+                if (existing is not null && !seen.Add(existing.Id))
                     return ApiResults.BadRequest($"{at}.id appears twice.");
-                if (!string.IsNullOrWhiteSpace(section.Key)
+                if (existing is not null && !string.IsNullOrWhiteSpace(section.Key)
                     && !string.Equals(section.Key.Trim(), existing.Key, StringComparison.Ordinal))
                     return ApiResults.BadRequest($"{at}.key is read-only: this block is '{existing.Key}'.");
+                if (existing is null && string.IsNullOrWhiteSpace(section.Kind))
+                    return ApiResults.BadRequest($"{at}.kind is required for a block that is not on the page yet.");
+                resolved.Add(existing);
                 if (!string.IsNullOrWhiteSpace(section.Kind)
                     && !Kinds.TryGetValue(section.Kind.Trim(), out var kind))
                     return ApiResults.BadRequest(
@@ -177,13 +207,17 @@ public static class PlatformPageEndpoints
                 if (sectionTextError is not null) return ApiResults.BadRequest(sectionTextError);
 
                 var items = section.Items ?? Array.Empty<PlatformPageItemInput>();
-                var itemIds = existing.Items.Select(item => item.Id).ToHashSet();
+                var itemIds = existing?.Items.Select(item => item.Id).ToHashSet() ?? new HashSet<Guid>();
                 var seenItems = new HashSet<Guid>();
                 for (var j = 0; j < items.Count; j++)
                 {
                     var item = items[j];
                     var itemAt = $"{at}.items[{j}]";
-                    if (item.Id is not null && (!itemIds.Contains(item.Id.Value) || !seenItems.Add(item.Id.Value)))
+                    if (item.Id is { } rawItemId && Guid.TryParse(rawItemId, out var itemGuid)
+                        && itemIds.Contains(itemGuid) && !seenItems.Add(itemGuid))
+                        return ApiResults.BadRequest($"{itemAt}.id appears twice.");
+                    if (!replace && item.Id is { } strictItemId
+                        && (!Guid.TryParse(strictItemId, out var strictGuid) || !itemIds.Contains(strictGuid)))
                         return ApiResults.BadRequest($"{itemAt}.id is not an item of this block, or appears twice.");
 
                     var itemMediaError = MediaError(item.Media, $"{itemAt}.media");
@@ -191,7 +225,7 @@ public static class PlatformPageEndpoints
                     if (!string.IsNullOrWhiteSpace(item.Url) && !IsLink(item.Url))
                         return ApiResults.BadRequest($"{itemAt}.url must be a path, an anchor or an http(s) link.");
 
-                    var itemTextError = TextError(item.Translations, ItemFields, activeSet, $"{itemAt}.translations");
+                    var itemTextError = TextError(item.Translations, ItemInputFields, activeSet, $"{itemAt}.translations");
                     if (itemTextError is not null) return ApiResults.BadRequest(itemTextError);
                 }
             }
@@ -245,7 +279,7 @@ public static class PlatformPageEndpoints
                     return ApiResults.BadRequest(
                         "The last block cannot be removed: a page with no blocks has nothing to show. Add a block first.");
 
-                if (incoming.Any(section => section.Id == found.Id))
+                if (incoming.Any(section => Guid.TryParse(section.Id, out var sid) && sid == found.Id))
                     return ApiResults.BadRequest(
                         $"removeBlock.key '{found.Key}' is also in sections: one request cannot edit a block and remove it.");
 
@@ -255,9 +289,31 @@ public static class PlatformPageEndpoints
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
             var order = 0;
-            foreach (var section in incoming)
+            var created = new List<SiteSection>();
+            for (var i = 0; i < incoming.Count; i++)
             {
-                var row = byId[section.Id!.Value];
+                var section = incoming[i];
+                var row = resolved[i];
+                if (row is null)
+                {
+                    // A block the page did not have. Its key comes from the payload when it names one, and from its
+                    // kind when it does not, the same way the console's add action chooses one.
+                    var kindName = section.Kind!.Trim().ToLowerInvariant();
+                    row = new SiteSection
+                    {
+                        TenantId = page.TenantId,
+                        PageId = page.Id,
+                        Key = string.IsNullOrWhiteSpace(section.Key)
+                            ? UniqueKey(kindName, page.Sections.Select(s => s.Key))
+                            : section.Key.Trim().ToLowerInvariant(),
+                        Kind = Kinds[kindName],
+                        Title = string.Empty
+                    };
+                    page.Sections.Add(row);
+                    db.SiteSections.Add(row);
+                    created.Add(row);
+                }
+
                 row.SortOrder = order++;
                 row.IsPublished = section.IsVisible ?? true;
                 if (!string.IsNullOrWhiteSpace(section.Kind)) row.Kind = Kinds[section.Kind.Trim()];
@@ -266,6 +322,35 @@ public static class PlatformPageEndpoints
                 await WriteSectionTextAsync(db, row, section.Translations, defaultLanguage, ct);
 
                 await WriteItemsAsync(db, row, section.Items ?? Array.Empty<PlatformPageItemInput>(), defaultLanguage, ct);
+            }
+
+            // The other half of a whole-page replace: a block the payload does not carry goes. The hero stays, because
+            // it is the page's first screen and the words the page and its search listing are named from, and losing it
+            // silently would be worse than the replace failing.
+            var removedKeys = new List<string>();
+            if (replace)
+            {
+                foreach (var gone in sections.Where(row => !seen.Contains(row.Id) && !IsLocked(row)).ToList())
+                {
+                    removedKeys.Add(gone.Key);
+                    foreach (var item in gone.Items.ToList())
+                    {
+                        db.SectionItems.Remove(item);
+                        var itemKey = item.Id.ToString();
+                        db.Translations.RemoveRange(await db.Translations
+                            .Where(t => t.Namespace == ItemNamespace && t.EntityKey == itemKey).ToListAsync(ct));
+                    }
+
+                    var sectionKey = gone.Id.ToString();
+                    db.Translations.RemoveRange(await db.Translations
+                        .Where(t => t.Namespace == SectionNamespace && t.EntityKey == sectionKey).ToListAsync(ct));
+
+                    page.Sections.Remove(gone);
+                    db.SiteSections.Remove(gone);
+                }
+
+                var kept = page.Sections.OrderBy(s => s.SortOrder).ToList();
+                for (var i = 0; i < kept.Count; i++) kept[i].SortOrder = i;
             }
 
             SiteSection? added = null;
@@ -341,7 +426,10 @@ public static class PlatformPageEndpoints
                 added = added is null
                     ? null
                     : new { id = added.Id, key = added.Key, kind = KindName(added.Kind), sortOrder = added.SortOrder },
-                removed = removedKey
+                removed = removedKey,
+                // Only a replace answers these: what it made and what it took away.
+                created = created.Select(row => new { id = row.Id, key = row.Key, kind = KindName(row.Kind) }).ToList(),
+                removedKeys
             });
         })
         .WithName("UpdatePlatformPage")
@@ -431,18 +519,27 @@ public static class PlatformPageEndpoints
             foreach (var (field, value) in fields)
             {
                 var clean = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                // One name per column, whichever way the payload spells it.
+                var name = field.ToLowerInvariant() switch
+                {
+                    "actionlabel" => "label",
+                    "actionurl" => "url",
+                    var other => other
+                };
+
                 if (!isDefault)
                 {
-                    await UpsertAsync(db, code, ItemNamespace, key, field, clean, ct);
+                    await UpsertAsync(db, code, ItemNamespace, key, name, clean, ct);
                     continue;
                 }
 
-                switch (field.ToLowerInvariant())
+                switch (name)
                 {
                     case "title": row.Title = clean ?? string.Empty; break;
                     case "body": row.Body = clean; break;
                     case "label": row.Label = clean; break;
                     case "value": row.Value = clean; break;
+                    case "url": row.Url = clean; break;
                 }
             }
         }
@@ -462,7 +559,7 @@ public static class PlatformPageEndpoints
         foreach (var input in items)
         {
             SectionItem item;
-            if (input.Id is { } id && existing.TryGetValue(id, out var found))
+            if (input.Id is { } rawId && Guid.TryParse(rawId, out var id) && existing.TryGetValue(id, out var found))
             {
                 item = found;
                 kept.Add(id);
@@ -721,11 +818,11 @@ public static class PlatformPageEndpoints
 public sealed record PlatformPageMediaInput(string? Type, string? Url, string? PosterUrl);
 
 /// <summary>One item of a block as the console sends it. No id means a new item; a missing item means it is gone.</summary>
-public sealed record PlatformPageItemInput(Guid? Id, PlatformPageMediaInput? Media, string? Url = null,
+public sealed record PlatformPageItemInput(string? Id, PlatformPageMediaInput? Media, string? Url = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>>? Translations = null);
 
 /// <summary>One block as the console sends it. The block itself always exists; only its words, media and items change.</summary>
-public sealed record PlatformPageSectionInput(Guid? Id, string? Key = null, string? Kind = null, bool? IsVisible = null,
+public sealed record PlatformPageSectionInput(string? Id, string? Key = null, string? Kind = null, bool? IsVisible = null,
     PlatformPageMediaInput? Media = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string?>>? Translations = null,
     IReadOnlyList<PlatformPageItemInput>? Items = null);
