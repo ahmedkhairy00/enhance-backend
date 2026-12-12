@@ -121,16 +121,31 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<Team>(e =>
         {
             e.Property(x => x.Name).HasMaxLength(120).IsRequired();
-            // One team per name in a workspace, and one team per manager: the two facts the screen offers.
-            e.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
-            e.HasIndex(x => new { x.TenantId, x.ManagerUserId });
+            // One name per workspace among the teams that still exist: a deleted team's name is free again, which is what
+            // the screen promises when it says a removed team can be made again. A unique index without that filter turns
+            // a legitimate name into a failure nothing on the screen can explain, so the filter is part of the rule.
+            var sqliteProvider = Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+            var teamName = e.HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+            teamName.HasFilter(sqliteProvider ? "\"DeletedAt\" IS NULL" : "[DeletedAt] IS NULL");
+
+            // A manager holds one team at a time, which the endpoint refuses in words; the index is the guarantee behind
+            // it. Both halves have to ignore deleted teams: a removed team must not keep its manager out of the next one,
+            // which is exactly what an index without this filter did.
+            var teamManager = e.HasIndex(x => new { x.TenantId, x.ManagerUserId }).IsUnique();
+            teamManager.HasFilter(sqliteProvider
+                ? "\"ManagerUserId\" IS NOT NULL AND \"DeletedAt\" IS NULL"
+                : "[ManagerUserId] IS NOT NULL AND [DeletedAt] IS NULL");
             e.HasOne(x => x.Manager).WithMany().HasForeignKey(x => x.ManagerUserId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<Developer>(e =>
         {
             e.Property(x => x.Slug).HasMaxLength(160).IsRequired();
-            e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
+            // The same rule as a team's name: a deleted developer's slug is free again, so the index only covers live rows.
+            var developerSlug = e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
+            developerSlug.HasFilter(Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true
+                ? "\"DeletedAt\" IS NULL"
+                : "[DeletedAt] IS NULL");
             e.Property(x => x.Name).HasMaxLength(160).IsRequired();
             e.Property(x => x.Description).HasMaxLength(2000);
             e.Property(x => x.Website).HasMaxLength(300);

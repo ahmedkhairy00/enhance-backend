@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS "Developers" (
     "DeletedByUserId" TEXT NULL,
     "DeletedReason" TEXT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS "IX_Developers_TenantId_Slug" ON "Developers" ("TenantId", "Slug");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Developers_TenantId_Slug" ON "Developers" ("TenantId", "Slug") WHERE "DeletedAt" IS NULL;
 CREATE INDEX IF NOT EXISTS "IX_Projects_TenantId_DeveloperId" ON "Projects" ("TenantId", "DeveloperId");
 CREATE INDEX IF NOT EXISTS "IX_Properties_TenantId_Category" ON "Properties" ("TenantId", "Category");
 """;
@@ -105,7 +105,7 @@ BEGIN
         [DeletedByUserId] uniqueidentifier NULL,
         [DeletedReason] nvarchar(300) NULL
     );
-    CREATE UNIQUE INDEX [IX_Developers_TenantId_Slug] ON [Developers] ([TenantId], [Slug]);
+    CREATE UNIQUE INDEX [IX_Developers_TenantId_Slug] ON [Developers] ([TenantId], [Slug]) WHERE [DeletedAt] IS NULL;
     CREATE INDEX [IX_Projects_TenantId_DeveloperId] ON [Projects] ([TenantId], [DeveloperId]);
     CREATE INDEX [IX_Properties_TenantId_Category] ON [Properties] ([TenantId], [Category]);
 END
@@ -175,8 +175,8 @@ CREATE TABLE IF NOT EXISTS "Teams" (
     "DeletedByUserId" TEXT NULL,
     "DeletedReason" TEXT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS "IX_Teams_TenantId_Name" ON "Teams" ("TenantId", "Name");
-CREATE UNIQUE INDEX IF NOT EXISTS "IX_Teams_TenantId_ManagerUserId" ON "Teams" ("TenantId", "ManagerUserId") WHERE "ManagerUserId" IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Teams_TenantId_Name" ON "Teams" ("TenantId", "Name") WHERE "DeletedAt" IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_Teams_TenantId_ManagerUserId" ON "Teams" ("TenantId", "ManagerUserId") WHERE "ManagerUserId" IS NOT NULL AND "DeletedAt" IS NULL;
 CREATE INDEX IF NOT EXISTS "IX_AspNetUsers_TeamId" ON "AspNetUsers" ("TeamId");
 """;
 
@@ -195,8 +195,8 @@ BEGIN
         [DeletedByUserId] uniqueidentifier NULL,
         [DeletedReason] nvarchar(300) NULL
     );
-    CREATE UNIQUE INDEX [IX_Teams_TenantId_Name] ON [Teams] ([TenantId], [Name]);
-    CREATE UNIQUE INDEX [IX_Teams_TenantId_ManagerUserId] ON [Teams] ([TenantId], [ManagerUserId]) WHERE [ManagerUserId] IS NOT NULL;
+    CREATE UNIQUE INDEX [IX_Teams_TenantId_Name] ON [Teams] ([TenantId], [Name]) WHERE [DeletedAt] IS NULL;
+    CREATE UNIQUE INDEX [IX_Teams_TenantId_ManagerUserId] ON [Teams] ([TenantId], [ManagerUserId]) WHERE [ManagerUserId] IS NOT NULL AND [DeletedAt] IS NULL;
     CREATE INDEX [IX_AspNetUsers_TeamId] ON [AspNetUsers] ([TeamId]);
 END
 """;
@@ -535,6 +535,10 @@ END
             await db.Database.ExecuteSqlRawAsync(PasswordResetSqlServer, ct);
         }
 
+        // Indexes a database created before the model changed still carries in their old shape. Nothing drops a
+        // constraint because the model stopped declaring it, so the repair lives here, next to the tables it guards.
+        await RepairStaleUniqueIndexesAsync(db, sqlite, logger, ct);
+
         await EnsureContractTemplateTypeAsync(db, sqlite, logger, ct);
 
         // One advisor cannot hold two live appointments in the same slot. The index is the guarantee; the booking
@@ -573,4 +577,75 @@ END
         }
 #pragma warning restore EF1002
     }
+
+    /// <summary>
+    /// Unique indexes that outlive the rule they enforced. A team's manager used to be unique in a workspace and a
+    /// team's name still had to be unique even among deleted teams; the model now says a manager may hold more than one
+    /// team and that a deleted team's name is free again, but a database created before that keeps the stricter index
+    /// and the write fails with a 500 no screen explains. Each entry here is dropped and recreated in the shape the
+    /// model declares, and the whole method is a no-op on a database that already has it.
+    ///
+    /// Dropping an index cannot fail. Creating the filtered unique one cannot fail either: the unfiltered unique index
+    /// it replaces was stricter, so no live duplicate can exist to reject. That is why this needs no cleanup step.
+    /// </summary>
+    private static async Task RepairStaleUniqueIndexesAsync(AppDbContext db, bool sqlite, ILogger logger, CancellationToken ct)
+    {
+        // Index, table, unique, filtered by DeletedAt.
+        var wanted = new (string Index, string Table, bool Unique, bool Filtered)[]
+        {
+            ("IX_Teams_TenantId_ManagerUserId", "Teams", true, true),
+            ("IX_Teams_TenantId_Name", "Teams", true, true),
+            ("IX_Developers_TenantId_Slug", "Developers", true, true)
+        };
+
+#pragma warning disable EF1002 // every name below is a compile-time constant, never user input
+        foreach (var (index, table, unique, filtered) in wanted)
+        {
+            // The shape is read from the index's own definition rather than from a flag: two indexes can both be unique
+            // and both be partial and still enforce different rules, which is exactly the case here (the old one filters
+            // on the manager being set, the right one on the team not being deleted).
+            var definitions = sqlite
+                ? await db.Database
+                    .SqlQueryRaw<string>($"SELECT COALESCE(sql, '') AS Value FROM sqlite_master WHERE type = 'index' AND name = '{index}'")
+                    .ToListAsync(ct)
+                : await db.Database
+                    .SqlQueryRaw<string>($"SELECT CASE WHEN is_unique = 1 THEN 'UNIQUE ' ELSE '' END + ISNULL(filter_definition, '') AS Value FROM sys.indexes WHERE name = '{index}' AND object_id = OBJECT_ID('{table}')")
+                    .ToListAsync(ct);
+
+            var definition = definitions.FirstOrDefault();
+            var present = definition is not null;
+            var correct = present
+                && definition!.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) == unique
+                && definition.Contains("DeletedAt", StringComparison.OrdinalIgnoreCase) == filtered;
+
+            if (correct) continue;
+
+            if (present)
+            {
+                var drop = sqlite ? $"DROP INDEX \"{index}\"" : $"DROP INDEX [{index}] ON [{table}]";
+                await db.Database.ExecuteSqlRawAsync(drop, ct);
+            }
+
+            var columns = index == "IX_Teams_TenantId_ManagerUserId"
+                ? (sqlite ? "\"TenantId\", \"ManagerUserId\"" : "[TenantId], [ManagerUserId]")
+                : index == "IX_Teams_TenantId_Name"
+                    ? (sqlite ? "\"TenantId\", \"Name\"" : "[TenantId], [Name]")
+                    : (sqlite ? "\"TenantId\", \"Slug\"" : "[TenantId], [Slug]");
+            var filter = !filtered
+                ? string.Empty
+                : index == "IX_Teams_TenantId_ManagerUserId"
+                    ? (sqlite ? " WHERE \"ManagerUserId\" IS NOT NULL AND \"DeletedAt\" IS NULL"
+                              : " WHERE [ManagerUserId] IS NOT NULL AND [DeletedAt] IS NULL")
+                    : (sqlite ? " WHERE \"DeletedAt\" IS NULL" : " WHERE [DeletedAt] IS NULL");
+            var create = sqlite
+                ? $"CREATE {(unique ? "UNIQUE " : "")}INDEX \"{index}\" ON \"{table}\" ({columns}){filter}"
+                : $"CREATE {(unique ? "UNIQUE " : "")}INDEX [{index}] ON [{table}] ({columns}){filter}";
+            await db.Database.ExecuteSqlRawAsync(create, ct);
+
+            logger.LogInformation("Schema patch applied: {Index} rebuilt as {Shape}",
+                index, unique ? (filtered ? "unique over live rows" : "unique") : "non-unique");
+        }
+#pragma warning restore EF1002
+    }
+
 }
