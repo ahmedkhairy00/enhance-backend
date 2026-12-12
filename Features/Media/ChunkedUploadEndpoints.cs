@@ -55,7 +55,8 @@ public static class ChunkedUploadEndpoints
 
     public static IEndpointRouteBuilder MapChunkedUploadEndpoints(this IEndpointRouteBuilder app)
     {
-        var uploads = app.MapGroup("/admin/uploads").WithTags("Admin: Uploads").RequireAuthorization("Staff");
+        // The upload pipeline behind the library, so it answers to the same people the library does.
+        var uploads = app.MapGroup("/admin/uploads").WithTags("Admin: Uploads").RequireAuthorization("Manager");
 
         // 1. Start a session. The client sends the size and the content type it believes it has.
         uploads.MapPost("/", async (InitUploadRequest request, AppDbContext db, ITenantContext tenant, MediaService mediaService,
