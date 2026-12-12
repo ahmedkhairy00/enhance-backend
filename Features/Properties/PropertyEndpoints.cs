@@ -229,7 +229,13 @@ public static class PropertyEndpoints
             // existed before the owner side, so nothing that worked before is switched off by this.
             if (property.UnitId is { } linkedUnit)
             {
-                if (await register.AskingPriceAsync(linkedUnit, ct) is { } askingPrice && request.Price != askingPrice)
+                // A request that changes the link is carrying the price of the unit it names, and the block below puts
+                // that number on the listing: checking the submitted price here would refuse the very link that is
+                // being asked for. The price rule applies to a listing that stays attached to the unit it has.
+                var relinking = request.UnitId is { } named && named != Guid.Empty && named != property.UnitId;
+
+                if (!relinking && await register.AskingPriceAsync(linkedUnit, ct) is { } askingPrice
+                    && request.Price != askingPrice)
                     return ApiResults.Conflict(
                         $"The asking price of this unit is set by its owner, and it is {askingPrice:0.##} {property.Currency}. " +
                         "Ask the owner for a change instead of editing it here.");
@@ -265,9 +271,15 @@ public static class PropertyEndpoints
             // Attaching, changing or clearing the unit. Clearing touches nothing else: the listing keeps the price and
             // the publication state it had, because unlinking is a decision about the link and not about the advert.
             // Attaching carries the owner's number onto the listing, because that number is the fact it shows.
-            if (request.UnitId != property.UnitId)
+            // A payload that says nothing about the unit leaves the link alone, which is what every console edit does
+            // today. Clearing it is said on purpose, with an empty guid, so an edit cannot unlink a listing by omission.
+            if (request.UnitId is { } wanted && wanted != property.UnitId)
             {
-                if (request.UnitId is { } wanted)
+                if (wanted == Guid.Empty)
+                {
+                    property.UnitId = null;
+                }
+                else
                 {
                     var target = await register.LinkTargetAsync(tenant.TenantId, wanted, DateTimeOffset.UtcNow, ct);
                     if (!target.Ok) return ApiResults.Conflict(target.Refusal!.Message);
@@ -275,10 +287,6 @@ public static class PropertyEndpoints
                     property.UnitId = target.Value!.UnitId;
                     property.Price = target.Value.AskingPrice;
                     property.Currency = target.Value.Currency;
-                }
-                else
-                {
-                    property.UnitId = null;
                 }
             }
             property.UpdatedAt = DateTimeOffset.UtcNow;
