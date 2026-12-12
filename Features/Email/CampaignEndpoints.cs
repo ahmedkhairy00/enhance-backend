@@ -51,10 +51,10 @@ public static class CampaignEndpoints
 {
     public static IEndpointRouteBuilder MapCampaignEndpoints(this IEndpointRouteBuilder app)
     {
-        // The person who composes and sends a campaign is the admin or the manager of the workspace, so this group
-        // answers to the Manager policy (Admin or Manager). Sales, Editors and Customers stay out: a campaign speaks
-        // for the company to its own customers, which is not a salesperson's decision to make.
-        var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Manager")
+        // A campaign speaks for the company to its own customers. An admin and a manager address the workspace; a
+        // broker addresses his own book and his own VIPs, and CampaignAudienceRules is the one place that decides it.
+        // So the group carries the Staff policy and the component, and the audience rule narrows what a broker may do.
+        var admin = app.MapGroup("/admin/campaigns").WithTags("Admin: Campaigns").RequireAuthorization("Staff")
             .RequireComponent("admin.campaigns");
 
         // A campaign belongs to the team that composed it. A manager lists their team's; the admin lists every one.
@@ -156,6 +156,14 @@ public static class CampaignEndpoints
                 return new FieldErrors().Required("customRecipients", request.CustomRecipients).Problem();
             if (audience == AudienceKind.Role && !RuleSet.Roles.Contains(request.AudienceRole ?? string.Empty, StringComparer.OrdinalIgnoreCase))
                 return new FieldErrors().In("audienceRole", request.AudienceRole, RuleSet.Roles).Problem();
+            // Refused when the campaign is written, not only in the selector: a hand-made request cannot mail a
+            // workspace from a broker's account.
+            if (!CampaignAudienceRules.MayUse(principal.FindAll(ClaimTypes.Role).Select(c => c.Value), audience))
+                return new FieldErrors().Custom("audience", true,
+                        "Your account mails its own enquiries and its own VIPs. Ask an admin to send to everyone.")
+                    .Code("audience", "campaign.audience_not_allowed",
+                        new Dictionary<string, object?> { ["allowed"] = CampaignAudienceRules.AllowedFor(principal.FindAll(ClaimTypes.Role).Select(c => c.Value)) })
+                    .Problem();
 
             var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(userId, out var createdBy)) return ApiResults.Unauthorized();
@@ -202,6 +210,12 @@ public static class CampaignEndpoints
                 return new FieldErrors().Required("customRecipients", request.CustomRecipients).Problem();
             if (audience == AudienceKind.Role && !RuleSet.Roles.Contains(request.AudienceRole ?? string.Empty, StringComparer.OrdinalIgnoreCase))
                 return new FieldErrors().In("audienceRole", request.AudienceRole, RuleSet.Roles).Problem();
+            if (!CampaignAudienceRules.MayUse(principal.FindAll(ClaimTypes.Role).Select(c => c.Value), audience))
+                return new FieldErrors().Custom("audience", true,
+                        "Your account mails its own enquiries and its own VIPs. Ask an admin to send to everyone.")
+                    .Code("audience", "campaign.audience_not_allowed",
+                        new Dictionary<string, object?> { ["allowed"] = CampaignAudienceRules.AllowedFor(principal.FindAll(ClaimTypes.Role).Select(c => c.Value)) })
+                    .Problem();
 
             campaign.Name = request.Name.Trim();
             campaign.Subject = request.Subject.Trim();

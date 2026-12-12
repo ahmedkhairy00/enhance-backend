@@ -34,7 +34,7 @@ public sealed record AudienceRoleCountDto(string Role, int Count);
 /// The roles are the workspace's own, and a role with nobody in it is listed with a zero.
 /// </summary>
 public sealed record AudiencePreviewDto(int Users, int Leads, int Everyone, IReadOnlyList<AudienceRoleCountDto> Roles,
-    int UnitOwners, int Vips);
+    int UnitOwners, int Vips, IReadOnlyList<string> AllowedAudiences);
 
 public static class AdminEndpoints
 {
@@ -290,10 +290,15 @@ public static class AdminEndpoints
                 !string.IsNullOrWhiteSpace(t.ConnectionString), t.Plan, t.IsActive)).ToList());
         });
 
-        // Outside the Admin group on purpose: sending a campaign is the manager's job too, and an audience is only
-        // the composer's question asked one step early. Sales, Editors and Customers are still refused.
+        // Outside the Admin group on purpose: sending a campaign is the broker's and the manager's job too, and an
+        // audience is only the composer's question asked one step early. What comes back is the audiences this caller
+        // may actually use, so the composer offers those rather than guessing from a count.
         app.MapGet("/admin/audiences", async (AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
         {
+            var callerRoles = user.FindAll(ClaimTypes.Role).Select(claim => claim.Value).ToList();
+            if (!Enhance.Api.Features.Email.CampaignAudienceRules.MayCompose(callerRoles)) return ApiResults.Forbidden();
+            var workspaceWide = Enhance.Api.Features.Email.CampaignAudienceRules.ComposesForTheWorkspace(callerRoles);
+            var allowed = Enhance.Api.Features.Email.CampaignAudienceRules.AllowedFor(callerRoles);
             // An audience is the same boundary as everything beside it: a manager counts the team they run, so a
             // sender cannot mail a group the screen next to this one would not show them. The admin counts the
             // workspace, and a workspace with no teams answers as it always did.
@@ -337,9 +342,13 @@ public static class AdminEndpoints
             // inferred. Spam is left out for the same reason a campaign never mails it.
             var vips = await leadRows.CountAsync(l => l.IsVip, ct);
 
-            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners, vips));
+            // A broker is not told a number he may not use: reporting zero staff would read as "nobody works here".
+            if (!workspaceWide)
+                return Results.Ok(new AudiencePreviewDto(0, leads, leads, Array.Empty<AudienceRoleCountDto>(), 0, vips, allowed));
+
+            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners, vips, allowed));
         })
-        .RequireAuthorization("Manager")
+        .RequireAuthorization("Staff")
         .WithTags("Admin");
 
         // Deleted records: the way back for anything with commercial meaning. This is the only screen that reads
