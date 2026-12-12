@@ -131,7 +131,10 @@ public sealed class LeadRoutingAcrossTeamsTests
                 var row = routes.FirstOrDefault(r => r.GetProperty("path").GetString() == path);
                 Assert.True(row.ValueKind != JsonValueKind.Undefined, $"{path} is not in the permissions answer");
                 Assert.Equal(expected, row.GetProperty("allowed").GetBoolean());
-                Assert.Equal(expected ? "allowed" : "component", row.GetProperty("because").GetString());
+                // Refused by whichever gate answers first: the Manager policy on the group, or the admin.content
+                // component behind it. Both stand after #82 and #85 are merged, and either is a true refusal.
+                if (!expected) Assert.Contains(row.GetProperty("because").GetString(), new[] { "component", "role" });
+                else Assert.Equal("allowed", row.GetProperty("because").GetString());
             }
         }
     }
