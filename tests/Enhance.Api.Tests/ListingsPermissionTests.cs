@@ -34,9 +34,11 @@ public sealed class ListingsPermissionTests
             foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/developers" })
                 Assert.Equal(HttpStatusCode.OK, (await api.GetAsync(path, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
 
-            // The grant is for listings only; the rest of the admin module stays shut for a plain Manager.
+            // The grant is for listings only: a manager cannot grant himself the next component, which is the
+            // difference between holding a permission and being able to hand permissions out.
             Assert.Equal(HttpStatusCode.Forbidden,
-                (await api.GetAsync("/api/admin/users", _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
+                (await api.PutAsync("/api/admin/permissions/role/Manager/admin.users",
+                    new { isVisible = true }, _factory.ManagerToken)).StatusCode);
         }
         finally
         {

@@ -72,7 +72,8 @@ public sealed class ReportsAccessTests
                      "admin.campaigns", "admin.reports", "admin.reports.scheduled", "admin.properties", "admin.reports.mine"
                  })
             Assert.True(Visible(manager, key), $"{key} reads hidden for a Manager, whose routes let them in");
-        foreach (var key in new[] { "admin.users", "admin.permissions" })
+        // A manager hires brokers and sales, so the people screen is his; the privileges screen is not.
+        foreach (var key in new[] { "admin.permissions" })
             Assert.False(Visible(manager, key), $"{key} reads visible for a Manager, whose routes refuse them");
     }
 

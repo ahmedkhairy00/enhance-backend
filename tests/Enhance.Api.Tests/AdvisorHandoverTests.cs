@@ -147,9 +147,9 @@ public sealed class AdvisorHandoverTests
         var advisor = await AdvisorAsync(api, $"door-{Guid.NewGuid():N}@alpha.local");
         await LeadForAsync(api, advisor, "Door Buyer");
 
-        // A manager cannot do either: the users screen is the admin's, and moving a person's book is the same act.
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await api.PatchAsync($"/api/admin/users/{advisor}/active", new { isActive = false }, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
+        // Moving a person's book is the admin's act: it decides where somebody's work goes, not just who is on the team.
+        // Switching an account off is the manager's for a sales account on his own team, which is why only the handover
+        // is asserted here; the three cases for switching off live in ManagerAddsPeopleTests.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.PostAsync($"/api/admin/users/{advisor}/handover", null, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
     }

@@ -234,9 +234,15 @@ public static class AdminEndpoints
             if (!AdminEndpoints.IsAdmin(principal))
             {
                 var targetRoles = await users.GetRolesAsync(user);
-                if (targetRoles.Any(role => !string.Equals(role, "Sales", StringComparison.OrdinalIgnoreCase)
-                                            && !string.Equals(role, "Editor", StringComparison.OrdinalIgnoreCase)))
+                if (targetRoles.Any(role => !string.Equals(role, "Sales", StringComparison.OrdinalIgnoreCase)))
                     return ApiResults.Forbidden("A manager can switch off a broker or a sales account. Only an admin can switch off a manager or an admin.");
+
+                // And only inside his own book: the same boundary the calendar and the enquiry board ask. A manager who
+                // could switch off any sales account in the workspace would be holding the whole team's people, which is
+                // the leak this pair of changes exists to close, one role down.
+                var access = await Features.Appointments.AppointmentScope.ResolveAsync(db, principal, ct);
+                if (access is null || !access.CoversPerson(id))
+                    return ApiResults.Forbidden("That person is not on your team. A workspace admin can switch them off.");
             }
 
             if (!request.IsActive)
