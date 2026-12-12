@@ -70,6 +70,21 @@ public static class PlatformPageEndpoints
     /// The key a new block gets when the console does not name one: the kind, then the kind and a number. Keys are how
     /// a block's translations are found, so they are unique on the page and they never change once a block exists.
     /// </summary>
+    /// <summary>
+    /// The nearest free key to one that is taken, keeping the key's own spelling: "gate-gets" becomes "gate-gets-2",
+    /// not "gategates". A key is capped by the column, so the suffix is paid for out of the end of a long one.
+    /// </summary>
+    private static string SuffixedKey(string key, IEnumerable<string> taken)
+    {
+        var used = taken.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var root = key.Length > 70 ? key[..70] : key;
+        for (var n = 2; ; n++)
+        {
+            var candidate = $"{root}-{n}";
+            if (!used.Contains(candidate)) return candidate;
+        }
+    }
+
     private static string UniqueKey(string kind, IEnumerable<string> taken)
     {
         var root = new string(kind.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
@@ -162,9 +177,17 @@ public static class PlatformPageEndpoints
 
             var sections = page.Sections.ToList();
             var byId = sections.ToDictionary(s => s.Id);
-            var byKey = sections.ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
+            // A page can hold two blocks whose keys are the same but for their case: the unique index is per page and the
+            // database's collation decides whether it can see the difference, so nothing here may assume it cannot. The
+            // lookup keeps the first of each, and the matcher below never hands the same block out twice.
+            var byKey = sections
+                .GroupBy(s => s.Key, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<Guid>();
-            var payloadKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // The keys this request has already placed. A page whose own keys clash is repaired here rather than
+            // refused, because the person in the console has no field for a key and nothing to fix it with.
+            var claimedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var reassigned = new List<object>();
             var resolved = new List<SiteSection?>();
 
             // Everything is checked before anything is written, so a bad field is refused as a whole request rather
@@ -181,9 +204,9 @@ public static class PlatformPageEndpoints
                 if (section.Id is { } rawId && Guid.TryParse(rawId, out var incomingId)
                     && byId.TryGetValue(incomingId, out var byIdMatch))
                     existing = byIdMatch;
-                else if (replace && !string.IsNullOrWhiteSpace(section.Key)
-                    && byKey.TryGetValue(section.Key.Trim(), out var byKeyMatch))
-                    existing = byKeyMatch;
+                else if (replace && !string.IsNullOrWhiteSpace(section.Key))
+                    existing = sections.FirstOrDefault(row => !seen.Contains(row.Id)
+                        && string.Equals(row.Key, section.Key.Trim(), StringComparison.OrdinalIgnoreCase));
 
                 if (existing is null && !replace)
                     return ApiResults.BadRequest($"{at}.id is not a block on this page.");
@@ -192,6 +215,18 @@ public static class PlatformPageEndpoints
                 if (existing is not null && !string.IsNullOrWhiteSpace(section.Key)
                     && !string.Equals(section.Key.Trim(), existing.Key, StringComparison.Ordinal))
                     return ApiResults.BadRequest($"{at}.key is read-only: this block is '{existing.Key}'.");
+
+                // One key, one block. When a second block wants a key this request has already placed, the save goes
+                // through and the later block moves to a free key: the block and its words are kept, the page ends up
+                // with two keys where it had one twice, and the answer says which block moved and to what.
+                if (existing is not null && !claimedKeys.Add(existing.Key))
+                {
+                    var moved = SuffixedKey(existing.Key,
+                        page.Sections.Select(row => row.Key).Concat(claimedKeys));
+                    reassigned.Add(new { index = i, from = existing.Key, to = moved });
+                    existing.Key = moved;
+                    claimedKeys.Add(moved);
+                }
                 if (existing is null && string.IsNullOrWhiteSpace(section.Kind))
                     return ApiResults.BadRequest($"{at}.kind is required for a block that is not on the page yet.");
                 resolved.Add(existing);
@@ -206,15 +241,6 @@ public static class PlatformPageEndpoints
 
                 var sectionTextError = TextError(section.Translations, SectionFields, activeSet, $"{at}.translations");
                 if (sectionTextError is not null) return ApiResults.BadRequest(sectionTextError);
-
-                // One key, one block. Two blocks claiming the same key would make the second one an edit of the first,
-                // which is not what a whole-page payload can mean, and the unique index would refuse it halfway.
-                if (!string.IsNullOrWhiteSpace(section.Key))
-                {
-                    var key = section.Key.Trim();
-                    if (!payloadKeys.Add(key))
-                        return ApiResults.BadRequest($"{at}.key '{key}' appears twice in this payload.");
-                }
 
                 var items = section.Items ?? Array.Empty<PlatformPageItemInput>();
                 var itemIds = existing?.Items.Select(item => item.Id).ToHashSet() ?? new HashSet<Guid>();
@@ -309,16 +335,25 @@ public static class PlatformPageEndpoints
                     // A block the page did not have. Its key comes from the payload when it names one, and from its
                     // kind when it does not, the same way the console's add action chooses one.
                     var kindName = section.Kind!.Trim().ToLowerInvariant();
-                    // In a full-page replace the key is the block's identity, so a block whose key is new is the only
-                    // thing created here: a taken key was matched above and is an edit. Deriving a free key would put
-                    // hero-2 beside hero on a live page and look like it worked, which is worse than refusing.
+                    // A block whose key is new is the only thing created here: a key that is already on the page was
+                    // matched above and is an edit. If this request has already placed that key, the block is still
+                    // created - nothing in the payload is dropped - under the nearest free key, and the answer says so.
+                    var key = string.IsNullOrWhiteSpace(section.Key)
+                        ? UniqueKey(kindName, page.Sections.Select(row => row.Key).Concat(claimedKeys))
+                        : section.Key.Trim().ToLowerInvariant();
+                    if (!claimedKeys.Add(key))
+                    {
+                        var moved = SuffixedKey(key, page.Sections.Select(row => row.Key).Concat(claimedKeys));
+                        reassigned.Add(new { index = i, from = key, to = moved });
+                        key = moved;
+                        claimedKeys.Add(key);
+                    }
+
                     row = new SiteSection
                     {
                         TenantId = page.TenantId,
                         PageId = page.Id,
-                        Key = string.IsNullOrWhiteSpace(section.Key)
-                            ? UniqueKey(kindName, page.Sections.Select(s => s.Key))
-                            : section.Key.Trim().ToLowerInvariant(),
+                        Key = key,
                         Kind = Kinds[kindName],
                         Title = string.Empty
                     };
@@ -445,20 +480,26 @@ public static class PlatformPageEndpoints
 
             await transaction.CommitAsync(ct);
 
-            return Results.Ok(new
-            {
-                saved = true,
-                sections = order,
-                total = page.Sections.Count,
-                updatedAt = page.UpdatedAt,
-                added = added is null
+            // The answer is the page, in the shape the read returns it, so the console can draw what it just saved
+            // instead of guessing at it. What this write did is carried beside it rather than instead of it.
+            var written = page.Sections.OrderBy(s => s.SortOrder).ToList();
+            var writtenRows = await TranslationRowsAsync(db, written, ct);
+            return Results.Ok(new PlatformPageAdminDto(
+                PageSlug,
+                page.UpdatedAt,
+                written.Select(s => AdminSection(s, writtenRows, active, defaultLanguage,
+                    canRemove: written.Count > 1 && !IsLocked(s))).ToList(),
+                active,
+                defaultLanguage,
+                Kinds.Keys.ToList(),
+                Reassigned: reassigned.Count == 0 ? null : reassigned,
+                Added: added is null
                     ? null
                     : new { id = added.Id, key = added.Key, kind = KindName(added.Kind), sortOrder = added.SortOrder },
-                removed = removedKey,
+                Removed: removedKey,
                 // Only a replace answers these: what it made and what it took away.
-                created = created.Select(row => new { id = row.Id, key = row.Key, kind = KindName(row.Kind) }).ToList(),
-                removedKeys
-            });
+                Created: created.Select(row => new { id = row.Id, key = row.Key, kind = KindName(row.Kind) }).ToList(),
+                RemovedKeys: removedKeys));
         })
         .WithName("UpdatePlatformPage")
         .RequireAuthorization()
@@ -878,4 +919,10 @@ public sealed record PlatformPageRequest(IReadOnlyList<PlatformPageSectionInput>
 public sealed record PlatformPageAdminDto(string Slug, DateTimeOffset UpdatedAt, IReadOnlyList<object> Sections,
     IReadOnlyList<string> Languages, string DefaultLanguage,
     /// <summary>Every kind of block this page can render, which is what the console offers when adding one.</summary>
-    IReadOnlyList<string> Kinds);
+    IReadOnlyList<string> Kinds,
+    /// <summary>Blocks whose key had to move for the save to go through, so the screen can say which and to what.</summary>
+    IReadOnlyList<object>? Reassigned = null,
+    /// <summary>What a write added, and the key of what it removed. Absent on a read.</summary>
+    object? Added = null, string? Removed = null,
+    /// <summary>A replace only: the blocks it created and the keys of the ones it took away.</summary>
+    IReadOnlyList<object>? Created = null, IReadOnlyList<string>? RemovedKeys = null);
