@@ -44,7 +44,9 @@ public static class PropertyEndpoints
             {
                 var normalizedCategory = PropertyCategories.Normalize(category);
                 if (normalizedCategory is null)
-                    return ApiResults.BadRequest($"category must be one of {PropertyCategories.Joined}.");
+                    return ApiResults.Coded(StatusCodes.Status400BadRequest, "Bad request",
+                        $"category must be one of {PropertyCategories.Joined}.", "property.category_not_allowed",
+                        new Dictionary<string, object?> { ["allowed"] = PropertyCategories.Joined });
                 query = query.Where(p => p.Category == normalizedCategory);
             }
             if (!string.IsNullOrWhiteSpace(city))
@@ -86,7 +88,10 @@ public static class PropertyEndpoints
                 .Include(p => p.Agent)
                 .FirstOrDefaultAsync(p => p.Slug == slug, ct);
 
-            if (property is null || !property.IsPublished) return ApiResults.NotFound($"Property '{slug}' was not found.");
+            if (property is null || !property.IsPublished)
+                return ApiResults.Coded(StatusCodes.Status404NotFound, "Not found",
+                    $"Property '{slug}' was not found.", "property.not_found",
+                    new Dictionary<string, object?> { ["slug"] = slug });
 
             return Results.Ok(BuildDetail(property, loc, storage));
         })
@@ -111,7 +116,9 @@ public static class PropertyEndpoints
             {
                 var normalizedCategory = PropertyCategories.Normalize(category);
                 if (normalizedCategory is null)
-                    return ApiResults.BadRequest($"category must be one of {PropertyCategories.Joined}.");
+                    return ApiResults.Coded(StatusCodes.Status400BadRequest, "Bad request",
+                        $"category must be one of {PropertyCategories.Joined}.", "property.category_not_allowed",
+                        new Dictionary<string, object?> { ["allowed"] = PropertyCategories.Joined });
                 query = query.Where(p => p.Category == normalizedCategory);
             }
             query = query.OrderByDescending(p => p.CreatedAt);
@@ -132,7 +139,8 @@ public static class PropertyEndpoints
                 .Include(p => p.Agent)
                 .FirstOrDefaultAsync(p => p.Id == id, ct);
 
-            if (property is null) return ApiResults.NotFound("Property not found.");
+            if (property is null) return ApiResults.Coded(StatusCodes.Status404NotFound, "Not found",
+                "Property not found.", "property.not_found");
             return Results.Ok(BuildDetail(property, Localizer.Empty, storage));
         });
 
@@ -151,12 +159,15 @@ public static class PropertyEndpoints
             if (request.UnitId is { } wanted)
             {
                 var target = await register.LinkTargetAsync(tenant.TenantId, wanted, DateTimeOffset.UtcNow, ct);
-                if (!target.Ok) return ApiResults.Conflict(target.Refusal!.Message);
+                if (!target.Ok) return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                    target.Refusal!.Message, "property.unit_not_linkable");
                 link = target.Value;
             }
 
-            var limitReached = await entitlements.DenyReasonAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Properties, 1, ct);
-            if (limitReached is not null) return ApiResults.Forbidden(limitReached);
+            // The plan refusal carries the numbers behind it, so the screen can say it in the reader's language.
+            var denied = await entitlements.DenialAsync(Enhance.Api.Infrastructure.Subscriptions.PlanLimit.Properties, 1, ct);
+            if (denied is not null)
+                return ApiResults.Coded(StatusCodes.Status403Forbidden, "Forbidden", denied.Message, denied.Code, denied.Parameters);
 
             var slug = await Slugger.UniqueAsync(
                 Slugger.Create(string.IsNullOrWhiteSpace(request.Slug) ? request.Title : request.Slug, "property"),
@@ -207,7 +218,8 @@ public static class PropertyEndpoints
         admin.MapPatch("/{id:guid}/vip", async (Guid id, PropertyVipRequest request, AppDbContext db, CancellationToken ct) =>
         {
             var property = await db.Properties.FirstOrDefaultAsync(p => p.Id == id, ct);
-            if (property is null) return ApiResults.NotFound("Property not found.");
+            if (property is null) return ApiResults.Coded(StatusCodes.Status404NotFound, "Not found",
+                "Property not found.", "property.not_found");
             property.IsVip = request.IsVip;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -222,7 +234,8 @@ public static class PropertyEndpoints
             if (validation is not null) return validation;
 
             var property = await db.Properties.Include(p => p.Features).FirstOrDefaultAsync(p => p.Id == id, ct);
-            if (property is null) return ApiResults.NotFound("Property not found.");
+            if (property is null) return ApiResults.Coded(StatusCodes.Status404NotFound, "Not found",
+                "Property not found.", "property.not_found");
 
             // A listing linked to an owner's unit is not the company's number, and the appointment is the only
             // permission to publish it. Both checks are skipped for a listing with no unit, which is every listing that
@@ -236,14 +249,20 @@ public static class PropertyEndpoints
 
                 if (!relinking && await register.AskingPriceAsync(linkedUnit, ct) is { } askingPrice
                     && request.Price != askingPrice)
-                    return ApiResults.Conflict(
+                    return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
                         $"The asking price of this unit is set by its owner, and it is {askingPrice:0.##} {property.Currency}. " +
-                        "Ask the owner for a change instead of editing it here.");
+                        "Ask the owner for a change instead of editing it here.",
+                        "property.unit_price_owned",
+                        new Dictionary<string, object?>
+                        {
+                            ["price"] = askingPrice, ["currency"] = property.Currency
+                        });
 
                 if (request.IsPublished && !property.IsPublished &&
                     !await register.MayPublishAsync(tenant.TenantId, linkedUnit, DateTimeOffset.UtcNow, ct))
-                    return ApiResults.Conflict(
-                        "A unit is published while an appointment to it is live. Ask the owner to appoint you.");
+                    return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                        "A unit is published while an appointment to it is live. Ask the owner to appoint you.",
+                        "property.unit_not_appointed");
             }
 
             property.Title = request.Title.Trim();
@@ -282,7 +301,8 @@ public static class PropertyEndpoints
                 else
                 {
                     var target = await register.LinkTargetAsync(tenant.TenantId, wanted, DateTimeOffset.UtcNow, ct);
-                    if (!target.Ok) return ApiResults.Conflict(target.Refusal!.Message);
+                    if (!target.Ok) return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                    target.Refusal!.Message, "property.unit_not_linkable");
 
                     property.UnitId = target.Value!.UnitId;
                     property.Price = target.Value.AskingPrice;
@@ -366,20 +386,47 @@ public static class PropertyEndpoints
         return app;
     }
 
+    /// <summary>
+    /// The rules a listing must pass before it is stored, in the standard refusal shape every other endpoint uses:
+    /// a sentence per field under <c>errors</c> and, beside it, the stable code and values a translated screen
+    /// composes its own words from.
+    /// </summary>
     private static IResult? Validate(PropertyUpsertRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Title)) return ApiResults.BadRequest("Title is required.");
-        if (request.Title.Length > 240) return ApiResults.BadRequest("Title must be 240 characters or fewer.");
-        if (request.Price < 0) return ApiResults.BadRequest("Price cannot be negative.");
-        if (request.Bedrooms < 0 || request.Bathrooms < 0) return ApiResults.BadRequest("Bedrooms and bathrooms cannot be negative.");
-        if (request.AreaSqm <= 0) return ApiResults.BadRequest("Area must be greater than zero.");
-        if (string.IsNullOrWhiteSpace(request.City)) return ApiResults.BadRequest("City is required.");
-        if (string.IsNullOrWhiteSpace(request.District)) return ApiResults.BadRequest("District is required.");
+        var errors = new FieldErrors();
+
+        if (string.IsNullOrWhiteSpace(request.Title))
+            errors.Custom("title", true, "Title is required.").Code("title", "property.title_required");
+        else if (request.Title.Length > 240)
+            errors.Custom("title", true, "Title must be 240 characters or fewer.")
+                .Code("title", "property.title_too_long", new Dictionary<string, object?> { ["max"] = 240 });
+
+        if (request.Price < 0)
+            errors.Custom("price", true, "Price cannot be negative.").Code("price", "property.price_negative");
+
+        if (request.Bedrooms < 0)
+            errors.Custom("bedrooms", true, "Bedrooms and bathrooms cannot be negative.")
+                .Code("bedrooms", "property.count_negative");
+        if (request.Bathrooms < 0)
+            errors.Custom("bathrooms", true, "Bedrooms and bathrooms cannot be negative.")
+                .Code("bathrooms", "property.count_negative");
+
+        if (request.AreaSqm <= 0)
+            errors.Custom("areaSqm", true, "Area must be greater than zero.").Code("areaSqm", "property.area_not_positive");
+
+        if (string.IsNullOrWhiteSpace(request.City))
+            errors.Custom("city", true, "City is required.").Code("city", "property.city_required");
+        if (string.IsNullOrWhiteSpace(request.District))
+            errors.Custom("district", true, "District is required.").Code("district", "property.district_required");
+
         // Empty is allowed: every unit that predates the field has no category. A value that is not one of them is a
         // refusal that names the list, so a form can show the caller what it may send.
         if (!string.IsNullOrWhiteSpace(request.Category) && PropertyCategories.Normalize(request.Category) is null)
-            return ApiResults.BadRequest($"category must be one of {PropertyCategories.Joined}.");
-        return null;
+            errors.Custom("category", true, $"category must be one of {PropertyCategories.Joined}.")
+                .Code("category", "property.category_not_allowed",
+                    new Dictionary<string, object?> { ["allowed"] = PropertyCategories.Joined });
+
+        return errors.Any ? errors.Problem() : null;
     }
 
     /// One place turns a stored unit into the record the public page and the editor both read, so a field added to
