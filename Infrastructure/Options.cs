@@ -11,9 +11,29 @@ public sealed class JwtOptions
 public sealed class StorageOptions
 {
     public string Provider { get; set; } = "Local";
+
+    /// <summary>
+    /// Which media store the pipeline writes to: Local (development, the host's disk) or ImageKit (QA and production).
+    /// Separate from Provider on purpose, so the media move can ship with uploads still local and be switched on its
+    /// own, after the existing files are copied and verified.
+    /// </summary>
+    public string MediaStore { get; set; } = "Local";
     public string LocalRoot { get; set; } = "storage";
     public string PublicBaseUrl { get; set; } = "http://localhost:5080";
     public S3Options S3 { get; set; } = new();
+}
+
+public sealed class ImageKitOptions
+{
+    /// <summary>The account's URL endpoint, for example https://ik.imagekit.io/lhzdndsnw. Every stored path is served
+    /// from it.</summary>
+    public string UrlEndpoint { get; set; } = string.Empty;
+
+    /// <summary>The public key. Only needed for uploads from a browser; the server path uses the private key alone.</summary>
+    public string PublicKey { get; set; } = string.Empty;
+
+    /// <summary>The private key, a deployment secret. Never in the repository.</summary>
+    public string PrivateKey { get; set; } = string.Empty;
 }
 
 public sealed class S3Options

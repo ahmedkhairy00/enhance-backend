@@ -219,6 +219,23 @@ else
     builder.Services.AddSingleton<IStorageService, LocalStorageService>();
 }
 
+// The media store: Local writes to this host's disk for development, ImageKit holds QA and production. It is a
+// separate switch from Storage:Provider so the move can ship with uploads still local and be turned on its own, after
+// the existing files are copied across and each row's address has been checked.
+builder.Services.Configure<Enhance.Api.Infrastructure.ImageKitOptions>(config.GetSection("Storage:ImageKit"));
+if (string.Equals(config["Storage:MediaStore"], "ImageKit", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddScoped<Enhance.Api.Infrastructure.Storage.IMediaStore>(sp =>
+        new Enhance.Api.Infrastructure.Storage.ImageKitMediaStore(
+            new HttpClient(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Enhance.Api.Infrastructure.ImageKitOptions>>()));
+}
+else
+{
+    builder.Services.AddScoped<Enhance.Api.Infrastructure.Storage.IMediaStore,
+        Enhance.Api.Infrastructure.Storage.LocalMediaStore>();
+}
+
 builder.Services.AddSingleton<ImagePipeline>();
 builder.Services.AddSingleton<FfmpegRunner>();
 builder.Services.AddScoped<MediaService>();
