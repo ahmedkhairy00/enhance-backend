@@ -140,7 +140,9 @@ public static class ContractPlaceholders
             ["buyerPhone"] = contract.BuyerPhone ?? string.Empty,
 
             ["totalAmount"] = money(contract.TotalAmount),
-            ["currency"] = contract.Currency,
+            // On an Arabic page the currency is the Arabic symbol: an "EGP" beside a number is a second left-to-right
+            // run in a right-to-left sentence, and the two runs then trade places around the number.
+            ["currency"] = arabic ? ArabicCurrency(contract.Currency) : contract.Currency,
             ["depositAmount"] = money(contract.DepositAmount),
             ["installmentCount"] = contract.InstallmentCount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
             ["installmentAmount"] = money(contract.InstallmentAmount),
@@ -305,6 +307,24 @@ public static class ContractPlaceholders
         }
         return value.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
     }
+
+    /// <summary>The currency as an Arabic page writes it. A code with no symbol here is left as it is.</summary>
+    private static string ArabicCurrency(string? code) => (code ?? string.Empty).Trim().ToUpperInvariant() switch
+    {
+        "EGP" => "ج.م",
+        "USD" => "دولار",
+        "EUR" => "يورو",
+        "SAR" => "ر.س",
+        "AED" => "د.إ",
+        "GBP" => "ج.إسترليني",
+        var other => other
+    };
+
+    /// <summary>
+    /// The culture a document's dates are written in. The print view and the PDF footer both ask this, so the date on
+    /// the page and the date in the footer cannot be written in two different languages.
+    /// </summary>
+    public static CultureInfo DateCulture(bool arabic) => arabic ? ArabicCulture() : CultureInfo.InvariantCulture;
 
     private static CultureInfo ArabicCulture()
     {
