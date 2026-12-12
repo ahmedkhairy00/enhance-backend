@@ -100,6 +100,7 @@ public static class RouteManifest
         new("PUT", "/api/tenant/profile", Auth.Admin, "/api/tenant/profile"),
         new("POST", "/api/tenant/profile/logo", Auth.Admin, "/api/tenant/profile/logo"),
         new("DELETE", "/api/tenant/profile/logo", Auth.Admin, "/api/tenant/profile/logo"),
+        new("GET", "/api/units/available", Auth.Admin, "/api/units/available"),
         new("PUT", "/api/admin/contracts/{id:guid}/owner", Auth.Manager, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/owner"),
         new("GET", "/api/admin/contracts/{id:guid}/documents", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/documents"),
         new("POST", "/api/admin/contracts/{id:guid}/documents", Auth.Advisor, "/api/admin/contracts/11111111-2222-3333-4444-555555555555/documents"),

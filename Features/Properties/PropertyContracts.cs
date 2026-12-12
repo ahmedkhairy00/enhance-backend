@@ -108,7 +108,10 @@ public sealed record PropertyUpsertRequest(
     bool IsFeatured,
     string[]? Features,
     string? Slug,
-    string? Category = null);
+    string? Category = null,
+    // The owner's unit this listing advertises, when it advertises one. Null on every listing that predates the owner
+    // side, and the listing behaves exactly as it did before when it is null.
+    Guid? UnitId = null);
 
 public sealed record PropertyFilters(
     string? Q,

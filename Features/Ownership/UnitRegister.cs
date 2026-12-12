@@ -127,6 +127,69 @@ public sealed class UnitRegister
             : Outcome<OwnerUnit>.Success(unit);
     }
 
+    /// <summary>One unit a company may attach a listing to: the flat, the owner's number, and when the permission ends.</summary>
+    public sealed record LinkTarget(Guid UnitId, string Label, string City, decimal AskingPrice, string Currency,
+        DateOnly AppointmentEndsOn);
+
+    /// <summary>
+    /// The units this company holds a live appointment on. This is the only list a picker may offer, and it is built
+    /// from the same liveness rule the write and the publish gate use.
+    /// </summary>
+    public async Task<IReadOnlyList<LinkTarget>> LiveUnitsAsync(Guid tenantId, DateTimeOffset now,
+        CancellationToken ct = default)
+    {
+        var live = await CrossBoundary.LiveAppointmentsForCompanyAsync(_db, tenantId, now, _options, ct);
+        if (live.Count == 0) return [];
+
+        var unitIds = live.Select(a => a.UnitId).Distinct().ToList();
+        var units = await _db.OwnerUnits.IgnoreQueryFilters().AsNoTracking()
+            .Where(u => unitIds.Contains(u.Id) && u.DeletedAt == null)
+            .ToListAsync(ct);
+        var byId = units.ToDictionary(u => u.Id);
+
+        var targets = new List<LinkTarget>();
+        foreach (var appointment in live.OrderBy(a => a.EndDate))
+        {
+            if (!byId.TryGetValue(appointment.UnitId, out var unit)) continue;
+            targets.Add(new LinkTarget(unit.Id, Label(unit), unit.City, unit.AskingPrice, unit.Currency,
+                appointment.EndDate));
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// The unit a listing may be attached to, or a refusal. The picker hides the units a company does not hold; this is
+    /// what refuses the write when the id arrives from somewhere else, so hiding and refusing cannot disagree.
+    /// </summary>
+    public async Task<Outcome<LinkTarget>> LinkTargetAsync(Guid tenantId, Guid unitId, DateTimeOffset now,
+        CancellationToken ct = default)
+    {
+        var live = await CrossBoundary.LiveAppointmentsAsync(_db, unitId, now, _options, ct);
+        var mine = live.FirstOrDefault(a => a.CompanyTenantId == tenantId);
+        if (mine is null)
+            return Outcome<LinkTarget>.Fail(Refusals.NoLiveAppointment,
+                "A listing is attached to a unit you hold a live appointment on. Ask the owner to appoint you.");
+
+        var unit = await _db.OwnerUnits.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == unitId && u.DeletedAt == null, ct);
+        if (unit is null)
+            return Outcome<LinkTarget>.Fail(Refusals.UnitNotFound, "That unit is not registered.");
+
+        return Outcome<LinkTarget>.Success(new LinkTarget(unit.Id, Label(unit), unit.City, unit.AskingPrice,
+            unit.Currency, mine.EndDate));
+    }
+
+    /// <summary>The flat as a person reads it in a picker: project, building, unit number, or the address.</summary>
+    public static string Label(OwnerUnit unit)
+    {
+        var parts = new[] { unit.ProjectName, unit.Building, unit.UnitNumber }
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToList();
+        if (parts.Count > 0) return string.Join(" / ", parts);
+        return string.IsNullOrWhiteSpace(unit.Address) ? unit.City : $"{unit.Address}, {unit.City}";
+    }
+
     /// <summary>The unit as a company may see it: only through a live appointment, and only as a projection.</summary>
     public Task<UnitView?> ForCompanyAsync(Guid tenantId, Guid unitId, DateTimeOffset now, CancellationToken ct = default) =>
         CrossBoundary.UnitForCompanyAsync(_db, tenantId, unitId, now, _options, ct);

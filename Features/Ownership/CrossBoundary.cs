@@ -80,6 +80,21 @@ internal static class CrossBoundary
         return candidates.Where(a => AppointmentClock.IsLive(a, now, zone)).ToList();
     }
 
+    /// <summary>
+    /// Every live appointment this company holds, across units. Used by the picker that offers a company the units it
+    /// may attach a listing to, so the list and the write ask the same question and cannot disagree.
+    /// </summary>
+    internal static async Task<List<UnitAppointment>> LiveAppointmentsForCompanyAsync(AppDbContext db, Guid tenantId,
+        DateTimeOffset now, OwnershipOptions options, CancellationToken ct)
+    {
+        var zone = options.Zone;
+        var candidates = await db.UnitAppointments.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => a.CompanyTenantId == tenantId && a.Status == AppointmentStatus.Active)
+            .ToListAsync(ct);
+
+        return candidates.Where(a => AppointmentClock.IsLive(a, now, zone)).ToList();
+    }
+
     /// <summary>The unit, seen through a live appointment, or null when this company holds none.</summary>
     internal static async Task<UnitView?> UnitForCompanyAsync(AppDbContext db, Guid tenantId, Guid unitId,
         DateTimeOffset now, OwnershipOptions options, CancellationToken ct)
