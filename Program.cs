@@ -418,11 +418,10 @@ else
 {
     var markPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, storageOptions.LocalRoot, markRelative));
     var shipped = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
-    if (!File.Exists(markPath) && File.Exists(shipped))
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(markPath)!);
-        File.Copy(shipped, markPath);
-    }
+    // Compared by hash rather than by existence: a host that has started once already has an older mark on disk, and a
+    // copy-only-when-missing rule would leave it there for ever, so a corrected file would never reach it.
+    if (await Enhance.Api.Infrastructure.Storage.BrandMarkFile.EnsureAsync(shipped, markPath))
+        app.Logger.LogInformation("Brand mark updated from the build at {Path}", markPath);
     if (File.Exists(markPath) && Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(markUrl))
         Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
 }
