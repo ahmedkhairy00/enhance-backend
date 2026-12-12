@@ -63,4 +63,17 @@ public sealed class BrandMarkFileTests : IDisposable
 
         Assert.False(await BrandMarkFile.SameBytesAsync(left, right));
     }
+
+    [Fact]
+    public async Task The_version_follows_the_bytes_and_not_the_name()
+    {
+        var first = Write("a/mark.png", new byte[] { 1, 2, 3, 4 });
+        var second = Write("b/mark.png", new byte[] { 1, 2, 3, 4 });
+        var changed = Write("c/mark.png", new byte[] { 4, 3, 2, 1 });
+
+        var version = await BrandMarkFile.VersionAsync(first);
+        Assert.Equal(8, version.Length);
+        Assert.Equal(version, await BrandMarkFile.VersionAsync(second)); // same bytes, same address
+        Assert.NotEqual(version, await BrandMarkFile.VersionAsync(changed)); // new file, new address
+    }
 }
