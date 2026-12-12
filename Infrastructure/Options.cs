@@ -14,6 +14,21 @@ public sealed class StorageOptions
     public string LocalRoot { get; set; } = "storage";
     public string PublicBaseUrl { get; set; } = "http://localhost:5080";
     public S3Options S3 { get; set; } = new();
+    public ImageKitOptions ImageKit { get; set; } = new();
+}
+
+/// <summary>
+/// ImageKit, when the keys are set. The browser never sees these and never talks to ImageKit: a file reaches this API
+/// first, and this API is the only thing that uploads it. While the keys are empty every upload stays local, so a
+/// build with no credentials behaves exactly as it did before.
+/// </summary>
+public sealed class ImageKitOptions
+{
+    public string PrivateKey { get; set; } = string.Empty;
+    public string PublicKey { get; set; } = string.Empty;
+    public string UrlEndpoint { get; set; } = "https://ik.imagekit.io/lhzdndsnw";
+    public string UploadEndpoint { get; set; } = "https://upload.imagekit.io/api/v2/files/upload";
+    public bool Enabled => !string.IsNullOrWhiteSpace(PrivateKey);
 }
 
 public sealed class S3Options

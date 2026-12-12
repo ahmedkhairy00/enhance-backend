@@ -13,16 +13,18 @@ public sealed class MediaService
     private readonly ImagePipeline _images;
     private readonly FfmpegRunner _ffmpeg;
     private readonly MediaOptions _options;
+    private readonly ImageKitUploader _imageKit;
     private readonly ILogger<MediaService> _log;
 
     public MediaService(AppDbContext db, IStorageService storage, ImagePipeline images, FfmpegRunner ffmpeg,
-        IOptions<MediaOptions> options, ILogger<MediaService> log)
+        IOptions<MediaOptions> options, ImageKitUploader imageKit, ILogger<MediaService> log)
     {
         _db = db;
         _storage = storage;
         _images = images;
         _ffmpeg = ffmpeg;
         _options = options.Value;
+        _imageKit = imageKit;
         _log = log;
     }
 
@@ -98,6 +100,22 @@ public sealed class MediaService
         var originalKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
         await _storage.SaveAsync(payload, originalKey, contentType, ct);
         asset.StorageKey = originalKey;
+
+        // The local copy is written first and kept whatever happens next: it is the fallback if ImageKit is not set
+        // up, if the call fails, and it is what the small copy under storage/thumbs will be drawn from later. When
+        // ImageKit answers, the row stores its address instead of the key, and reads resolve through that.
+        if (_imageKit.Enabled && !isVideo)
+        {
+            // ImageKit is handed its own copy: the multipart body disposes the stream it is given, and the pipeline
+            // still has to read this one to draw the variants. Sharing it closed the stream mid-upload.
+            payload.Position = 0;
+            using var forImageKit = new MemoryStream();
+            await payload.CopyToAsync(forImageKit, ct);
+            forImageKit.Position = 0;
+            var served = await _imageKit.UploadAsync(forImageKit, fileName, contentType, owner, ct);
+            if (!string.IsNullOrWhiteSpace(served)) asset.StorageKey = served;
+            payload.Position = 0;
+        }
 
         try
         {
