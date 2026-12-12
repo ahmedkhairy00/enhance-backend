@@ -31,7 +31,7 @@ public static class BillingEndpoints
         app.MapGet("/billing/subscription", async (EntitlementService entitlements, CancellationToken ct) =>
             Results.Ok(await entitlements.SnapshotAsync(ct)))
         .WithName("GetSubscription")
-        .RequireAuthorization("Staff");
+        .RequireAuthorization("Manager");
 
         // A plan or a status is the platform console's call, not the workspace's: an Admin who could put their
         // own workspace on any plan with no payment and no approval is a change nobody agreed to. The switch now

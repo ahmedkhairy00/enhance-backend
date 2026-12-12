@@ -101,7 +101,7 @@ public static class PlatformEndpoints
                 await db.MediaAssets.IgnoreQueryFilters().SumAsync(m => (long?)m.SizeBytes, ct) ?? 0));
         })
         .WithName("PlatformSummary")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+        .ConsoleComponent(ComponentRegistry.PlatformWorkspaces);
 
         platform.MapGet("/workspaces", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25,
             string? search = null, string? status = null) =>
@@ -134,7 +134,7 @@ public static class PlatformEndpoints
                 (int)Math.Ceiling(total / (double)size)));
         })
         .WithName("PlatformWorkspaces")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+        .ConsoleComponent(ComponentRegistry.PlatformWorkspaces);
 
         platform.MapPost("/workspaces", async (CreateWorkspaceRequest request, AppDbContext db, WorkspaceFactory factory,
             CancellationToken ct) =>
@@ -165,7 +165,7 @@ public static class PlatformEndpoints
             }
         })
         .WithName("PlatformCreateWorkspace")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformCreate));
+        .ConsoleComponent(ComponentRegistry.PlatformCreate);
 
         // The operator's provisioning door: a company name and an admin address, and the workspace plus its admin
         // exist with a one-time link to set a password. No password travels in a mail and none is invented here for a
@@ -239,7 +239,7 @@ public static class PlatformEndpoints
             });
         })
         .WithName("PlatformProvisionWorkspace")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformCreate));
+        .ConsoleComponent(ComponentRegistry.PlatformCreate);
 
         platform.MapPatch("/workspaces/{id:guid}/active", async (Guid id, SetWorkspaceActiveRequest request,
             AppDbContext db, CancellationToken ct) =>
@@ -256,7 +256,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         })
         .WithName("PlatformSetWorkspaceActive")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformDeactivate));
+        .ConsoleComponent(ComponentRegistry.PlatformDeactivate);
 
         // Removing a workspace is a mark on its row, not a delete of its data. Everything the workspace owns stays
         // exactly where it is, which is what makes the removal honest: nothing is half destroyed, and the restore
@@ -285,7 +285,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         })
         .WithName("PlatformDeleteWorkspace")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformDelete));
+        .ConsoleComponent(ComponentRegistry.PlatformDelete);
 
         // Undoing the removal. The row comes back and stays switched off on purpose: bringing a workspace back into
         // service is the separate decision the active switch already carries, so restoring never quietly reopens a
@@ -304,7 +304,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         })
         .WithName("PlatformRestoreWorkspace")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformDelete));
+        .ConsoleComponent(ComponentRegistry.PlatformDelete);
 
         // The Admin of a workspace is changed here and nowhere else. A tenant Admin cannot hand the role on, demote
         // themselves, or be demoted from inside the workspace; only the platform role moves it, and the move is one
@@ -369,7 +369,7 @@ public static class PlatformEndpoints
             return Results.Ok(new { workspaceId = id, plan = plan.Code, subscription.Status, subscription.CurrentPeriodEnd });
         })
         .WithName("PlatformChangeWorkspacePlan")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformWorkspaces));
+        .ConsoleComponent(ComponentRegistry.PlatformWorkspaces);
 
         // The licence a company is trusted on. It is set here and nowhere else, because an owner is being asked to
         // hand his flat to this company and the appointment rule refuses one the platform has not verified. Two
@@ -438,7 +438,7 @@ public static class PlatformEndpoints
                 tenant.LicenceVerifiedAt, tenant.LicenceVerifiedByUserId, tenant.LicenceVerifiedNote));
         })
         .WithName("PlatformSetWorkspaceLicence")
-        .AddEndpointFilter(Requires(ComponentRegistry.PlatformLicence));
+        .ConsoleComponent(ComponentRegistry.PlatformLicence);
 
         return app;
     }
@@ -484,6 +484,19 @@ public static class PlatformEndpoints
     /// reads, so what a person sees on the screen and what the route lets them do are one answer. Refusal is 403
     /// with the component named, which is safe to show: the caller was signed in to this platform already.
     /// </summary>
+    /// <summary>
+    /// The console guard, declaration and filter in one call, so a console route cannot carry the filter without the
+    /// metadata /api/permissions/me reads. Without the metadata the permissions answer says a Sales or Manager account
+    /// may reach the route while the route itself answers 403, which is the drift this closes.
+    /// </summary>
+    private static TBuilder ConsoleComponent<TBuilder>(this TBuilder builder, string componentKey)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        builder.AddEndpointFilter(Requires(componentKey));
+        builder.WithMetadata(new RequiresComponentAttribute(componentKey));
+        return builder;
+    }
+
     private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Requires(
         string componentKey) => async (context, next) =>
     {
