@@ -20,7 +20,7 @@ public static class AdminContentEndpoints
 {
     public static IEndpointRouteBuilder MapAdminContentEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
 
         admin.MapGet("/settings", async (AppDbContext db, CancellationToken ct) =>
         {

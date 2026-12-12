@@ -96,7 +96,7 @@ public static class ContentEndpoints
         .WithName("GetContentPage")
         .AllowAnonymous();
 
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Staff");
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
 
         admin.MapGet("/pages/{slug}", async (string slug, AppDbContext db, CancellationToken ct) =>
         {
