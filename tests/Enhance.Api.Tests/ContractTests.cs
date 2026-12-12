@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Enhance.Api.Features.Contracts;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -502,6 +504,48 @@ public sealed class ContractTests
         Assert.Equal("SALE, rewritten {{reference}}".Length, saleEn.GetProperty("length").GetInt32());
         foreach (var row in rows)
             Assert.Contains(row.GetProperty("type").GetString()!, new[] { "sale", "rent", "commercial" });
+    }
+
+    /// <summary>
+    /// The paper a customer signs carries the company they are dealing with, not the software.
+    ///
+    /// The letterhead and the {{workspaceName}} placeholder read the workspace's own name; the product's name is the
+    /// last resort for a workspace whose row has no name at all, which no real workspace is.
+    /// </summary>
+    [Fact]
+    public async Task The_letterhead_carries_the_workspace_s_name_and_not_the_product_s()
+    {
+        using var api = new Api(_factory);
+        var original = await RenameWorkspaceAsync("Nile Brokers");
+        try
+        {
+            await WriteBodyAsync(api, "sale", "en", "Made by {{workspaceName}} for {{buyerName}}.");
+            var id = await CreateAsync(api, _factory.SalesToken);
+
+            var printed = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" },
+                _factory.SalesToken);
+            Assert.Equal(HttpStatusCode.OK, printed.StatusCode);
+            var body = (await printed.BodyAsync()).GetProperty("body").GetString()!;
+
+            Assert.Contains("Nile Brokers", body);
+            Assert.DoesNotContain("Enhance", body);
+        }
+        finally
+        {
+            await RenameWorkspaceAsync(original);
+        }
+    }
+
+    /// <summary>The workspace's own name, which is what a letterhead reads. Put back by the caller.</summary>
+    private async Task<string> RenameWorkspaceAsync(string name)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Enhance.Api.Data.AppDbContext>();
+        var tenant = await db.Tenants.IgnoreQueryFilters().FirstAsync(t => t.Id == _factory.AlphaTenantId);
+        var before = tenant.Name;
+        tenant.Name = name;
+        await db.SaveChangesAsync();
+        return before;
     }
 
     [Fact]
