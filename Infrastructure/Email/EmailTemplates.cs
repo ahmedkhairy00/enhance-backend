@@ -17,7 +17,7 @@ public static class EmailTemplates
     /// which is worse than the wordmark it replaced, so the header falls back instead.
     /// </summary>
     public static bool IsFetchableMark(string? url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri)
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
         && !uri.IsLoopback
         && !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
@@ -48,7 +48,7 @@ public static class EmailTemplates
 
         var mark = !IsFetchableMark(LogoUrl)
             ? $"<div style=\"font-family:Georgia,serif;font-size:22px;letter-spacing:6px;color:{Gold}\">{brand.ToUpperInvariant()}</div>"
-            : $@"<img src=""{WebUtility.HtmlEncode(LogoUrl)}"" width=""40"" height=""40"" alt=""{brand}"" style=""display:block;border:0;outline:none;text-decoration:none"" />";
+            : $@"<img src=""{WebUtility.HtmlEncode(LogoUrl.Trim())}"" width=""40"" height=""40"" alt=""{brand}"" style=""display:block;border:0;outline:none;text-decoration:none"" />";
 
         // The preheader is hidden in the body, not in a header: it is the line an inbox shows after the subject, and
         // without one the inbox picks whatever text comes first, which is usually a menu item or a stray image.

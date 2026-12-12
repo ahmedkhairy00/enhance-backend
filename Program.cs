@@ -399,7 +399,9 @@ var app = builder.Build();
 
 
 var storageOptions = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value;
-var storagePublicUrl = storageOptions.PublicBaseUrl.TrimEnd('/');
+// Trimmed, not just stripped of the trailing slash: a value pasted into a host panel with a trailing space or a
+// newline builds a URL no browser or mail client can open, and that failure looks identical to a missing file.
+var storagePublicUrl = storageOptions.PublicBaseUrl.Trim().TrimEnd('/');
 
 // The mark in the header of every email is served from the media route, so it has to exist where that route looks.
 // The repository ships it beside the site and the first start copies it into storage, because a database that has
