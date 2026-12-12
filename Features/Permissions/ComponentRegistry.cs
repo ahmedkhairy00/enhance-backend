@@ -47,6 +47,14 @@ public static class ComponentRegistry
 
     public const string AdminListings = "admin.listings";
 
+    /// <summary>
+    /// The workspace's own words on its own site: the page sections, the hero, the navigation and the translations
+    /// behind them. Editing the site is the manager's job, not a broker's, so it is on for the two console roles and
+    /// off for a Sales login until an admin grants it. The public site itself is not governed by this switch: a
+    /// visitor reads the site whatever a staff account may edit.
+    /// </summary>
+    public const string AdminContent = "admin.content";
+
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
     public const string AdminContracts = "admin.contracts";
     /// <summary>The enquiry board: the enquiries themselves and the routing board work is handed out from.</summary>
@@ -137,6 +145,9 @@ public static class ComponentRegistry
             StaffRoles),
         new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary.", ManagerRoles),
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
+        new(AdminContent, "Site text and pages", "Admin", "admin",
+            "The workspace's own words on its site: page sections, the hero, the navigation and the translations behind them.",
+            ManagerRoles),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
         new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
         new(AdminLeads, "Enquiries", "Admin", "admin",
@@ -144,11 +155,11 @@ public static class ComponentRegistry
             AdvisorRoles),
         new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", AdvisorRoles),
         new(AdminTeams, "Teams", "Admin", "admin",
-            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ["Admin"]),
+            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ManagerRoles),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles.", ["Admin"]),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
-            "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",
-            ["Admin"]),
+            "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it by default, because the catalogue is what he runs.",
+            ManagerRoles),
         new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen.", ["Admin"]),
         // There is deliberately no component for the plan and subscription screen. Its only route is the plan snapshot
         // the front reads for every staff role, so a switch over it could not change anything a workspace can see or

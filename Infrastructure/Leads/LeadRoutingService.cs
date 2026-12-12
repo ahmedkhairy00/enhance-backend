@@ -89,10 +89,24 @@ public sealed class LeadRoutingService
                 if (manager is not null) return (manager, "Manager of the team that owns the unit");
             }
 
-            // No team owns it, so it goes to the admin rather than to whichever desk happens to be free: one team's
-            // enquiry is not another team's work.
+            // No team owns it, which is what a workspace-level enquiry looks like: it names no unit, so it has no
+            // advisor's team and no development's team. It still belongs to a broker. Leaving it with the admin is how
+            // every enquiry from a workspace's own contact page ends up on the owner's desk while the brokers get
+            // none, so the least busy broker in the workspace is chosen across teams first.
+            var broker = await LeastLoadedAsync(await PeopleInRoleAsync("Sales", excludeUserId, ct), ct);
+            if (broker is not null)
+                return (broker, Describe(broker, await OpenCountAsync(broker.Id, ct), "across the workspace"));
+
+            // A workspace with managers and no brokers: the manager carries the book himself rather than the enquiry
+            // sitting on the owner's desk.
+            var managerFree = await LeastLoadedAsync(await PeopleInRoleAsync("Manager", excludeUserId, ct), ct);
+            if (managerFree is not null)
+                return (managerFree,
+                    Describe(managerFree, await OpenCountAsync(managerFree.Id, ct), "across the workspace, no broker free"));
+
+            // Nobody sells in this workspace at all: the admin is the last resort, not the first.
             var admin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
-            if (admin is not null) return (admin, "No team owns it, so it goes to the admin");
+            if (admin is not null) return (admin, "No salesperson is available, so it goes to the admin");
 
             return (null, "Unowned: waiting for the admin to assign");
         }
@@ -112,6 +126,22 @@ public sealed class LeadRoutingService
 
     private static string Describe(AppUser person, int load, string where) =>
         load == 0 ? $"First in the rotation {where}" : $"Least loaded {where} ({load} open)";
+
+    /// <summary>
+    /// The active people in one role, oldest account first. Used where the choice is about what a person does rather
+    /// than where they sit: a workspace-level enquiry belongs to a broker, and a manager only when there is no broker.
+    /// </summary>
+    private async Task<List<AppUser>> PeopleInRoleAsync(string roleName, Guid? excludeUserId, CancellationToken ct)
+    {
+        var roleIds = await (
+            from userRole in _db.UserRoles
+            join role in _db.Roles on userRole.RoleId equals role.Id
+            where role.Name == roleName
+            select userRole.UserId).ToListAsync(ct);
+
+        var people = await _db.Users.AsNoTracking().Where(user => user.IsActive).ToListAsync(ct);
+        return people.Where(user => roleIds.Contains(user.Id) && user.Id != excludeUserId).ToList();
+    }
 
     /// <summary>The people who take enquiries on a team, or on the whole workspace when no team is named.</summary>
     private async Task<List<AppUser>> StaffAsync(Guid? teamId, Guid? excludeUserId, CancellationToken ct)

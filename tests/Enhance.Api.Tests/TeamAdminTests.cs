@@ -218,7 +218,10 @@ public sealed class TeamAdminTests
             _ => _factory.EditorToken
         };
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await api.GetAsync("/api/admin/teams", token, ApiFactory.AlphaSlug)).StatusCode);
+        // A manager reads his own team now, scoped to it; the other roles still read none, and nobody but an admin
+        // may change the structure.
+        Assert.Equal(who == "manager" ? HttpStatusCode.OK : HttpStatusCode.Forbidden,
+            (await api.GetAsync("/api/admin/teams", token, ApiFactory.AlphaSlug)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.PostAsync("/api/admin/teams", Body("Anyone's team"), token, ApiFactory.AlphaSlug)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
