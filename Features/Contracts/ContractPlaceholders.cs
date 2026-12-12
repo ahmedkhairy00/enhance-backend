@@ -173,16 +173,97 @@ public static class ContractPlaceholders
     public static string Render(string? body, IReadOnlyDictionary<string, string> values)
     {
         if (string.IsNullOrWhiteSpace(body)) return string.Empty;
-        var text = Token.Replace(body, match =>
-        {
-            var key = match.Groups[1].Value;
-            if (!values.TryGetValue(key, out var value)) return match.Value;
-            if (string.IsNullOrEmpty(value)) return string.Empty;
-            return $"{FirstStrongIsolate}{value}{PopDirectionalIsolate}";
-        });
 
         // A template written on Windows carries CRLF; the print view and the PDF both split on a plain newline.
-        return text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        var text = body.Replace("\r\n", "\n").Replace('\r', '\n');
+        var lines = new List<string>();
+        foreach (var raw in text.Split('\n'))
+        {
+            // A clause the workspace marked optional goes with its own words, and a line that carried nothing but a
+            // value the record does not have goes too: a blank line, or a label with nothing after it, is what a
+            // reader takes for a mistake on a page somebody signs.
+            var line = Tidy(DropEmptyValues(ExpandSegments(raw, values), values));
+            if (raw.Trim().Length > 0 && Nothing(line)) continue;
+            lines.Add(line);
+        }
+        return string.Join("\n", lines).Trim();
+    }
+
+    /// <summary>
+    /// A clause the template offers only when it has something to say: <c>[[, within {{projectName}}]]</c> is printed
+    /// without its brackets when every value inside it has one, and dropped whole - words, comma and space - when one
+    /// of them is empty. The brackets never reach a printed page, which is why a body that uses them may only be
+    /// saved on a build that knows this rule.
+    /// </summary>
+    private static readonly Regex Segment = new(@"\[\[(.*?)\]\]", RegexOptions.Compiled | RegexOptions.Singleline);
+
+    private static string ExpandSegments(string line, IReadOnlyDictionary<string, string> values) =>
+        Segment.Replace(line, match =>
+        {
+            var inner = match.Groups[1].Value;
+            foreach (System.Text.RegularExpressions.Match token in Token.Matches(inner))
+            {
+                var key = token.Groups[1].Value;
+                if (!values.TryGetValue(key, out var value) || string.IsNullOrEmpty(value)) return string.Empty;
+            }
+            return inner;
+        });
+
+    /// <summary>
+    /// The words that introduce a value leave with it. "Telephone: " in front of nothing is a label pointing at a
+    /// hole, so the label, the value and the separator that joined it to the sentence all go; the tidy pass then
+    /// closes the gap so the sentence still reads as one.
+    /// </summary>
+    private static string DropEmptyValues(string line, IReadOnlyDictionary<string, string> values)
+    {
+        var result = line;
+        foreach (System.Text.RegularExpressions.Match match in Token.Matches(line))
+        {
+            var key = match.Groups[1].Value;
+            if (!values.TryGetValue(key, out var value) || !string.IsNullOrEmpty(value)) continue;
+            var labelled = new Regex(@"(?:^|(?<=[,;،:]))[ \t]*[^,;،:]{1,60}:[ \t]*" + Regex.Escape(match.Value) + @"[ \t]*");
+            result = labelled.IsMatch(result) ? labelled.Replace(result, string.Empty, 1) : result.Replace(match.Value, string.Empty);
+        }
+        foreach (System.Text.RegularExpressions.Match match in Token.Matches(result))
+        {
+            var key = match.Groups[1].Value;
+            if (!values.TryGetValue(key, out var value) || string.IsNullOrEmpty(value)) continue;
+            result = result.Replace(match.Value, $"{FirstStrongIsolate}{value}{PopDirectionalIsolate}");
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Closes the gaps an empty value leaves: one separator instead of two, no space before punctuation, nothing
+    /// hanging at either end of the line. It only ever removes punctuation and spaces, never a word the workspace wrote.
+    /// </summary>
+    private static string Tidy(string line)
+    {
+        var result = line;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            result = Regex.Replace(result, @"([,;،])[ \t]*([,;،])", "$1");
+            result = Regex.Replace(result, @"[,;،]+[ \t]*(?=[.])", string.Empty);
+        }
+        result = Regex.Replace(result, @":[ \t]*[,;،]+[ \t]*", ": ");
+        result = Regex.Replace(result, @"[,;،][ \t]*([,;،.])", "$1");
+        result = Regex.Replace(result, @"[ \t]{2,}", " ");
+        result = Regex.Replace(result, @"[ \t]+([,;،.])", "$1");
+        result = Regex.Replace(result, @"^[ \t]*[,;،.]+[ \t]*", string.Empty);
+        result = Regex.Replace(result, @"[ \t]{2,}", " ");
+        return result.TrimEnd();
+    }
+
+    /// <summary>A line left with nothing but punctuation carries no fact: it is dropped rather than printed.</summary>
+    private static bool Nothing(string line)
+    {
+        var trimmed = line.Trim();
+        if (trimmed.Length == 0) return true;
+        foreach (var character in trimmed)
+        {
+            if (character is not (',' or ';' or '،' or '.' or ':' or '-' or '–' or '—' or ' ')) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -296,6 +377,13 @@ public static class ContractPlaceholders
     /// amount are read the same by a bank, a notary and a printer, and Arabic-Indic digits on one page and Latin on
     /// the next is how a total gets mistyped.
     /// </summary>
+    /// <summary>
+    /// The day a copy was frozen, written the way the page's own language writes a date and without a clock: a time
+    /// on the footer of a signed paper reads like a system stamp, and the moment that matters is the one in the body.
+    /// </summary>
+    public static string FrozenDate(DateTimeOffset moment, bool arabic) =>
+        Date(DateOnly.FromDateTime(moment.ToOffset(TimeSpan.FromHours(2)).DateTime), arabic);
+
     private static string Date(DateOnly? date, bool arabic)
     {
         if (date is null) return string.Empty;
@@ -320,11 +408,6 @@ public static class ContractPlaceholders
         var other => other
     };
 
-    /// <summary>
-    /// The culture a document's dates are written in. The print view and the PDF footer both ask this, so the date on
-    /// the page and the date in the footer cannot be written in two different languages.
-    /// </summary>
-    public static CultureInfo DateCulture(bool arabic) => arabic ? ArabicCulture() : CultureInfo.InvariantCulture;
 
     private static CultureInfo ArabicCulture()
     {
