@@ -32,7 +32,8 @@ public static class AppointmentEndpoints
             .RequireAuthorization("Staff");
 
         appointments.MapGet("/", async (AppDbContext db, ViewingSchedule schedule, ClaimsPrincipal principal,
-            CancellationToken ct, DateOnly? from = null, DateOnly? to = null, Guid? brokerId = null) =>
+            CancellationToken ct, DateOnly? from = null, DateOnly? to = null, Guid? brokerId = null,
+            bool includeCancelled = false) =>
         {
             var access = await AppointmentScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
@@ -51,7 +52,11 @@ public static class AppointmentEndpoints
             var target = AppointmentScope.Target(access, brokerId);
 
             var range = db.Viewings.AsNoTracking().Where(v => v.StartsAt >= start && v.StartsAt < end);
-            IQueryable<Viewing> query = range.Include(v => v.Property).Include(v => v.Owner);
+            // An appointment that cannot happen does not take a slot in the month and is not counted against anybody.
+            // The cancelled rows are still there, and still readable when the caller asks for them, because the reason a
+            // viewing fell through is part of the record; what they must not do is sit in the grid as if it were booked.
+            var visible = includeCancelled ? range : range.Where(v => v.Status != ViewingStatus.Cancelled);
+            IQueryable<Viewing> query = visible.Include(v => v.Property).Include(v => v.Owner);
             if (target is { } owner)
             {
                 query = query.Where(v => v.OwnerId == owner);
@@ -80,13 +85,13 @@ public static class AppointmentEndpoints
                 var people = access.VisibleUserIds;
                 var units = access.ManagedMemberIds;
                 var desk = access.SeesAll
-                    ? range
-                    : range.Where(v => v.OwnerId != null && people.Contains(v.OwnerId.Value));
+                    ? visible
+                    : visible.Where(v => v.OwnerId != null && people.Contains(v.OwnerId.Value));
                 byOwner = await desk.Where(v => v.OwnerId != null)
                     .GroupBy(v => v.OwnerId!.Value)
                     .Select(group => new { OwnerId = group.Key, Count = group.Count() })
                     .ToDictionaryAsync(row => row.OwnerId, row => row.Count, ct);
-                unassigned = await range.CountAsync(v => v.OwnerId == null && (access.SeesAll ||
+                unassigned = await visible.CountAsync(v => v.OwnerId == null && (access.SeesAll ||
                     (v.Property != null && v.Property.AgentId != null && units.Contains(v.Property.AgentId.Value))), ct);
             }
             else
@@ -172,6 +177,25 @@ public static class AppointmentEndpoints
             return Results.Created($"/api/admin/appointments/{viewing.Id}", viewing.ToDto());
         })
         .WithName("CreateAppointment");
+
+        // Taking an appointment off the calendar for good. Cancelling is for a viewing that was booked and fell
+        // through; this is for the row that should never have been in the diary at all - typed into the wrong book, a
+        // duplicate, a test. Admin only, because it is the one operation on somebody's diary that cannot be undone.
+        appointments.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal principal,
+            CancellationToken ct) =>
+        {
+            var access = await AppointmentScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+
+            var viewing = await db.Viewings.FirstOrDefaultAsync(v => v.Id == id, ct);
+            if (viewing is null) return ApiResults.NotFound("Appointment not found.");
+
+            db.Viewings.Remove(viewing);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .RequireAuthorization("Admin")
+        .WithName("DeleteAppointment");
 
         // Moving an appointment to another time. The caller has to be allowed to touch this appointment at all -
         // the same question the status route asks - and the new time has to pass the same rules create passes, so a
