@@ -14,23 +14,23 @@ public static class UnsubscribeEndpoints
 {
     public static IEndpointRouteBuilder MapUnsubscribeEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/public/unsubscribe", async (string? token, AppDbContext db, ILoggerFactory logs, CancellationToken ct) =>
+        app.MapGet("/public/unsubscribe", async (string? token, HttpContext http, AppDbContext db, ILoggerFactory logs, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(token) || token.Length > 64)
-                return Page("That link is not valid",
+                return Page(http, "That link is not valid",
                     "If you keep receiving our email, reply to it and we will remove you.");
 
             // Every test send carries this token, so the person who opens it is the sender looking at their own
             // message. Telling them their link did not work is a lie about a page that is working exactly as built.
             if (string.Equals(token, "preview", StringComparison.OrdinalIgnoreCase))
-                return Page("This was a test message",
+                return Page(http, "This was a test message",
                     "There is no subscription behind it, so nothing has changed. Every real recipient gets a link of their own.");
 
             var recipient = await db.EmailRecipients.IgnoreQueryFilters()
                 .AsNoTracking()
                 .FirstOrDefaultAsync(r => r.UnsubscribeToken == token, ct);
             if (recipient is null)
-                return Page("That link is not valid",
+                return Page(http, "That link is not valid",
                     "If you keep receiving our email, reply to it and we will remove you.");
 
             var email = recipient.Email.Trim().ToLowerInvariant();
@@ -49,7 +49,7 @@ public static class UnsubscribeEndpoints
                     "Unsubscribed {Email} in tenant {TenantId}", email, recipient.TenantId);
             }
 
-            return Page("You are unsubscribed", $"{email} will not receive further campaigns from us.");
+            return Page(http, "You are unsubscribed", $"{email} will not receive further campaigns from us.");
         })
         .AllowAnonymous()
         .WithTags("Email")
@@ -62,7 +62,14 @@ public static class UnsubscribeEndpoints
     /// The page a reader lands on. It always answers 200: the page exists and it explains itself, and a 404 makes a
     /// link checker, a preview pane or a browser treat a working page as a broken address.
     /// </summary>
-    private static IResult Page(string heading, string message) => Results.Content($"""
+    private static IResult Page(HttpContext http, string heading, string message)
+    {
+        // The site's own policy is `default-src 'none'`, which is right for JSON and wrong for this page: it strips
+        // every inline style, so a reader following an unsubscribe link lands on unstyled text that looks broken.
+        // This one response allows its own styles and nothing else.
+        http.Response.Headers["Content-Security-Policy"] =
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
+        return Results.Content($"""
         <!doctype html>
         <html lang="en">
         <head>
@@ -78,4 +85,5 @@ public static class UnsubscribeEndpoints
         </body>
         </html>
         """, "text/html; charset=utf-8", statusCode: StatusCodes.Status200OK);
+    }
 }
