@@ -456,6 +456,14 @@ app.Use(async (context, next) =>
     headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
     if (context.Request.Path.StartsWithSegments("/api"))
         headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+    // A workspace read is one person's answer at one moment - who owns an enquiry, what a unit's status is - and no
+    // copy of it may be served later. Nothing in this API sets a cache header of its own, so without this a browser is
+    // free to reuse a list by its own rules, and a manager then acts on the owner a row had an hour ago. The public
+    // reads are untouched: they are the same for everybody, and the page they feed is cached on purpose.
+    if (context.Request.Path.StartsWithSegments("/api/admin"))
+        headers["Cache-Control"] = "no-store";
+
     await next();
 });
 
