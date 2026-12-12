@@ -66,25 +66,54 @@ public sealed class AccountCreationGrantTests
             : null;
 
     [Fact]
-    public async Task A_manager_with_the_grant_adds_a_broker_and_is_refused_a_manager()
+    public async Task A_manager_with_the_grant_adds_a_broker_and_nothing_else()
     {
         var stage = await StageAsync();
         using var api = stage.Api;
         await GrantAsync(stage, "admin.users", true);
         await GrantAsync(stage, "admin.accounts.create", true);
 
-        var broker = await api.PostAsync("/api/admin/users", Person("Sales"), stage.ManagerToken, stage.Slug);
-        Assert.Equal(HttpStatusCode.Created, broker.StatusCode);
+        // The broker, which is the person he was given the ability to add.
+        Assert.Equal(HttpStatusCode.Created,
+            (await api.PostAsync("/api/admin/users", Person("Sales"), stage.ManagerToken, stage.Slug)).StatusCode);
 
-        // The ceiling: he hands out only what sits below his own, so a Manager or an Admin is refused. The Admin case
-        // is caught by the older one-admin rule, which answers first; either way no grant can mint one.
-        var anotherManager = await api.PostAsync("/api/admin/users", Person("Manager"), stage.ManagerToken, stage.Slug);
-        Assert.Equal(HttpStatusCode.BadRequest, anotherManager.StatusCode);
-        Assert.Equal("role.above_own", CodeOf(await anotherManager.BodyAsync(), "role"));
+        // Each refusal by name, so the rule is read from the test rather than inferred from a comparison: an Editor is
+        // a content role he was never given, a Manager is his own level, and an Admin is above it.
+        foreach (var role in new[] { "Editor", "Manager", "Admin" })
+        {
+            var refused = await api.PostAsync("/api/admin/users", Person(role), stage.ManagerToken, stage.Slug);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            var body = await refused.BodyAsync();
+            Assert.Equal(role == "Admin" ? "role.admin_exists" : "role.not_creatable_by_you", CodeOf(body, "role"));
+        }
 
-        var anAdmin = await api.PostAsync("/api/admin/users", Person("Admin"), stage.ManagerToken, stage.Slug);
-        Assert.Equal(HttpStatusCode.BadRequest, anAdmin.StatusCode);
-        Assert.Equal("role.admin_exists", CodeOf(await anAdmin.BodyAsync(), "role"));
+        // PlatformOwner is not a workspace role at all, so the field rule refuses it before the ceiling is reached.
+        var platformOwner = await api.PostAsync("/api/admin/users", Person("PlatformOwner"), stage.ManagerToken, stage.Slug);
+        Assert.Equal(HttpStatusCode.BadRequest, platformOwner.StatusCode);
+        Assert.Equal("user.role_invalid", CodeOf(await platformOwner.BodyAsync(), "role"));
+    }
+
+    [Fact]
+    public async Task A_manager_cannot_give_himself_either_create_capability()
+    {
+        var stage = await StageAsync();
+        using var api = stage.Api;
+        var me = await (await api.GetAsync("/api/auth/me", stage.ManagerToken)).BodyAsync();
+        var myId = me.GetProperty("id").GetGuid();
+
+        // Neither through his role, nor through his own row: the permission screen is the admin's, and a manager
+        // holding the create grant does not thereby hold the right to hand it out.
+        foreach (var path in new[]
+                 {
+                     "/api/admin/permissions/role/Manager/admin.accounts.create",
+                     $"/api/admin/permissions/user/{myId}/admin.accounts.create",
+                     "/api/admin/permissions/role/Manager/admin.projects.create",
+                     $"/api/admin/permissions/user/{myId}/admin.projects.create"
+                 })
+        {
+            var refused = await api.PutAsync(path, new { isVisible = true }, stage.ManagerToken, stage.Slug);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
     }
 
     [Fact]

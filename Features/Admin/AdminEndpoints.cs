@@ -145,9 +145,18 @@ public static class AdminEndpoints
                         "A workspace has one Admin, its owner. Invite this person as a Manager and set their permissions from the permission screen.")
                     .Code("role", "role.admin_exists").Problem();
 
-            // Nobody hands out a role at or above his own. A manager who is allowed to hire hires brokers, not another
-            // manager and never an admin: the ceiling is read from the roles on this request, not from the role's name.
+            // Who may hand out what is written down, not inferred. A manager holding the create grant adds brokers and
+            // nothing else: an Editor is a content role he was not given the ability to add, and a Manager or an Admin
+            // is his own level or above. The rank ceiling below is the second line, so a mistake in the list still
+            // cannot mint a role above the caller.
             var callerRoles = principal.FindAll(ClaimTypes.Role).Select(claim => claim.Value).ToList();
+            var creatable = Enhance.Api.Domain.Validation.RoleLabels.CreatableBy(callerRoles);
+            if (!creatable.Contains(role, StringComparer.OrdinalIgnoreCase))
+                return new FieldErrors().Custom("role", true,
+                        $"You can add a person in one of these roles: {string.Join(", ", creatable)}. {Enhance.Api.Domain.Validation.RoleLabels.Of(role)} is not one of them.")
+                    .Code("role", "role.not_creatable_by_you",
+                        new Dictionary<string, object?> { ["role"] = role, ["allowed"] = creatable })
+                    .Problem();
             if (!Enhance.Api.Domain.Validation.RoleLabels.MayGrant(callerRoles, role))
                 return new FieldErrors().Custom("role", true,
                         $"You can add a person in a role below your own. {Enhance.Api.Domain.Validation.RoleLabels.Of(role)} is not one of them.")

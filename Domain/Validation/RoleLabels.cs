@@ -32,6 +32,26 @@ public static class RoleLabels
     /// <summary>The highest rank a person holds: the smallest number among his roles.</summary>
     public static int HighestRank(IEnumerable<string> roles) => roles.Select(Rank).DefaultIfEmpty(int.MaxValue).Min();
 
+    /// <summary>
+    /// The roles each role may hand out, written down rather than derived from the rank order. A manager holding the
+    /// create grant adds brokers (Sales) and nothing else: Editor is a content role and is not one of the people he was
+    /// given the ability to add, and Manager and Admin are his own level or above. The rank comparison below stays as
+    /// the second line of defence.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string[]> Creatable =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PlatformOwner"] = ["Admin", "Manager", "Sales", "Editor", "Customer"],
+            ["Admin"] = ["Manager", "Sales", "Editor", "Customer"],
+            ["Manager"] = ["Sales"]
+        };
+
+    /// <summary>The roles this person may hand out, from the most powerful role he holds.</summary>
+    public static string[] CreatableBy(IEnumerable<string> roles) =>
+        roles.OrderBy(Rank)
+            .Select(role => Creatable.TryGetValue(role, out var set) ? set : [])
+            .FirstOrDefault(set => set.Length > 0) ?? [];
+
     /// <summary>True when a person holding these roles may hand out that role: only what sits below his own.</summary>
     public static bool MayGrant(IEnumerable<string> roles, string? targetRole) => Rank(targetRole) > HighestRank(roles);
 
