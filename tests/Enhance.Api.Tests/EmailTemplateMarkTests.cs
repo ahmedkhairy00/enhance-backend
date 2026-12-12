@@ -93,4 +93,24 @@ public sealed class EmailTemplateMarkTests
             EmailTemplates.LogoUrl = before;
         }
     }
+
+    [Fact]
+    public void A_base_url_pasted_with_a_trailing_space_still_builds_a_clean_address()
+    {
+        var before = EmailTemplates.LogoUrl;
+        try
+        {
+            // A value copied out of a host panel often carries a space or a newline. That builds a URL nothing can
+            // open, and it looks exactly like a missing file, so the header writes the trimmed address.
+            EmailTemplates.LogoUrl = "https://enahnce.runasp.net/media/brand/mark.png\n";
+
+            var html = EmailTemplates.Wrap("Enhance", "An enquiry is assigned to you", "<p>Body</p>", null, null);
+
+            Assert.Contains("src=\"https://enahnce.runasp.net/media/brand/mark.png\"", html);
+        }
+        finally
+        {
+            EmailTemplates.LogoUrl = before;
+        }
+    }
 }
