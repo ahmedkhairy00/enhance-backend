@@ -38,9 +38,17 @@ public sealed record AudiencePreviewDto(int Users, int Leads, int Everyone, IRea
 
 public static class AdminEndpoints
 {
+    /// <summary>Whether this caller holds the workspace's own top role, rather than the manager's narrower one.</summary>
+    internal static bool IsAdmin(ClaimsPrincipal principal) =>
+        principal.IsInRole("Admin") || principal.IsInRole("PlatformOwner");
+
     public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
     {
         var admin = app.MapGroup("/admin").WithTags("Admin").RequireAuthorization("Admin");
+        // People are the one part of the admin group a manager reaches: he hires brokers and sales, and the workspace
+        // asked for that on Saturday. What he may do inside is narrowed in each route, because a manager who could
+        // create an admin, or switch one off, would be holding a power the workspace never gave him.
+        var people = app.MapGroup("/admin").WithTags("Admin").RequireAuthorization("Manager");
 
         // The dashboard is for everyone who can open the back office, but the numbers are scoped by the same boundary
         // every other screen asks: an admin reads the workspace, a manager reads the team they run, a broker their own
@@ -91,7 +99,7 @@ public static class AdminEndpoints
         .RequireComponent("admin.overview")
         .WithName("AdminOverview");
 
-        admin.MapGet("/users", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25) =>
+        people.MapGet("/users", async (AppDbContext db, CancellationToken ct, int page = 1, int pageSize = 25) =>
         {
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
             var total = await db.Users.CountAsync(ct);
@@ -111,11 +119,15 @@ public static class AdminEndpoints
         })
         .RequireComponent("admin.users");
 
-        admin.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
+        people.MapPost("/users", async (CreateUserRequest request, UserManager<AppUser> users, AppDbContext db,
             ILookupNormalizer lookup, Enhance.Api.Infrastructure.Subscriptions.EntitlementService entitlements,
-            CancellationToken ct) =>
+            ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var role = string.IsNullOrWhiteSpace(request.Role) ? "Editor" : request.Role;
+            // The workspace asked for one thing: a manager hires brokers and sales. Everything above that stays with an
+            // admin, so the check is on the role being created, not on the route, and it names the reason.
+            if (!AdminEndpoints.IsAdmin(principal) && !string.Equals(role, "Sales", StringComparison.OrdinalIgnoreCase))
+                return ApiResults.Forbidden("A manager can add brokers and sales. Only an admin can add a manager or an admin.");
             var errors = new FieldErrors()
                 .Email("email", request.Email)
                 .Length("fullName", request.FullName ?? request.Email, RuleSet.NameMin, RuleSet.NameMax)
@@ -211,11 +223,21 @@ public static class AdminEndpoints
         .RequireComponent("admin.users")
         .WithName("ChangeUserEmail");
 
-        admin.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users,
-            AppDbContext db, CancellationToken ct) =>
+        people.MapPatch("/users/{id:guid}/active", async (Guid id, SetActiveRequest request, UserManager<AppUser> users,
+            AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var user = await users.FindByIdAsync(id.ToString());
             if (user is null) return ApiResults.NotFound("User not found.");
+
+            // A manager may switch a broker or a sales account off; he may not switch off the people who run the
+            // workspace. The check is on the account being touched, so the same route stays open for his own team.
+            if (!AdminEndpoints.IsAdmin(principal))
+            {
+                var targetRoles = await users.GetRolesAsync(user);
+                if (targetRoles.Any(role => !string.Equals(role, "Sales", StringComparison.OrdinalIgnoreCase)
+                                            && !string.Equals(role, "Editor", StringComparison.OrdinalIgnoreCase)))
+                    return ApiResults.Forbidden("A manager can switch off a broker or a sales account. Only an admin can switch off a manager or an admin.");
+            }
 
             if (!request.IsActive)
             {
