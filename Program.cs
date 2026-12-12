@@ -161,13 +161,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         // somebody stopped them signing in but left every token already issued to them working until it expired - up to
         // a working day of their diary, their enquiries and their desk. The account is checked here, once, where the
         // principal is built, so every route inherits the answer instead of each one remembering to ask.
+        const string RefusalKey = "auth.refusal";
         options.Events = new JwtBearerEvents
         {
             OnTokenValidated = async context =>
             {
+                // An owner is not a workspace user: his token carries the owner claim and no tenant, and his account
+                // lives in another table with its own active flag. The lookup below would find no row and refuse a
+                // good token, so this check has nothing to say about him and says nothing.
+                if (context.Principal?.HasClaim(claim => claim.Type == Enhance.Api.Infrastructure.Tenancy.OwnerClaims.OwnerClaim) == true)
+                    return;
+
                 var claim = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
                 if (!Guid.TryParse(claim, out var userId))
                 {
+                    context.HttpContext.Items[RefusalKey] = "This token does not name an account.";
                     context.Fail("This token does not name an account.");
                     return;
                 }
@@ -178,14 +186,23 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     .Select(user => new { user.IsActive })
                     .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
 
-                if (account is null) context.Fail("This token names an account that no longer exists.");
-                else if (!account.IsActive) context.Fail("This account is no longer active. Ask a workspace admin to restore it.");
+                if (account is null)
+                {
+                    context.HttpContext.Items[RefusalKey] = "This token names an account that no longer exists.";
+                    context.Fail("This token names an account that no longer exists.");
+                }
+                else if (!account.IsActive)
+                {
+                    context.HttpContext.Items[RefusalKey] = "This account is no longer active. Ask a workspace admin to restore it.";
+                    context.Fail("This account is no longer active. Ask a workspace admin to restore it.");
+                }
             },
             // The sentence above is the point of the refusal, so it goes back to the caller instead of a bare
-            // invalid_token: whoever is holding the token reads why, rather than assuming the app is broken.
+            // invalid_token. Only that sentence does: an expired or malformed token still answers a plain 401, because
+            // the framework's own message about it is a diagnostic for us, not a sentence for whoever is holding it.
             OnChallenge = context =>
             {
-                if (context.AuthenticateFailure?.Message is { Length: > 0 } reason)
+                if (context.HttpContext.Items[RefusalKey] is string reason)
                 {
                     context.Error = "invalid_token";
                     context.ErrorDescription = reason;
