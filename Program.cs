@@ -409,10 +409,19 @@ var storagePublicUrl = storageOptions.PublicBaseUrl.Trim().TrimEnd('/');
 // there: a broken image in the first thing every reader sees is worse than the wordmark on its own.
 const string markRelative = "brand/mark.png";
 var markUrl = $"{storagePublicUrl}/media/{markRelative}";
+// The mark is served with a week-long cache and mail clients proxy images through their own, so its address carries a
+// fingerprint of the bytes: a corrected file gets a new address in every message that follows it, and messages already
+// sent keep the address they were sent with.
+var shippedMark = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
+var markVersion = File.Exists(shippedMark)
+    ? await Enhance.Api.Infrastructure.Storage.BrandMarkFile.VersionAsync(shippedMark)
+    : null;
+var versionedMarkUrl = markVersion is null ? markUrl : $"{markUrl}?v={markVersion}";
+
 if (storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
-    if (Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(markUrl))
-        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    if (Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(versionedMarkUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = versionedMarkUrl;
 }
 else
 {
@@ -422,8 +431,8 @@ else
     // copy-only-when-missing rule would leave it there for ever, so a corrected file would never reach it.
     if (await Enhance.Api.Infrastructure.Storage.BrandMarkFile.EnsureAsync(shipped, markPath))
         app.Logger.LogInformation("Brand mark updated from the build at {Path}", markPath);
-    if (File.Exists(markPath) && Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(markUrl))
-        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    if (File.Exists(markPath) && Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(versionedMarkUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = versionedMarkUrl;
 }
 if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {

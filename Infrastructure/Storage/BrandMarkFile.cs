@@ -24,6 +24,19 @@ public static class BrandMarkFile
         return true;
     }
 
+    /// <summary>
+    /// A short fingerprint of the file's bytes, for putting on the end of its URL. The mark is served with a week-long
+    /// cache and mail clients proxy images through their own, so a corrected file behind an unchanged URL can show the
+    /// old picture for days. A suffix that changes with the bytes gives every new message a new address, while the
+    /// messages already sent keep the address they were sent with.
+    /// </summary>
+    public static async Task<string> VersionAsync(string path, CancellationToken ct = default)
+    {
+        await using var file = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(file, ct);
+        return Convert.ToHexString(hash)[..8].ToLowerInvariant();
+    }
+
     /// <summary>True when the two files hold exactly the same bytes.</summary>
     public static async Task<bool> SameBytesAsync(string leftPath, string rightPath, CancellationToken ct = default)
     {
