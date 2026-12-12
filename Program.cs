@@ -15,6 +15,7 @@ using Enhance.Api.Features.Meta;
 using Enhance.Api.Features.Match;
 using Enhance.Api.Features.Media;
 using Enhance.Api.Features.Properties;
+using Enhance.Api.Features.Owner;
 using Enhance.Api.Features.Projects;
 using Enhance.Api.Features.Developers;
 using Enhance.Api.Features.Permissions;
@@ -79,6 +80,11 @@ builder.Services.AddDbContext<AppDbContext>((sp, options) =>
     // API listens, that error answers every route with HTTP 500.30. The warning is expected here, so it is not fatal.
     options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
 });
+
+// An owner is not an Identity user, so his password is hashed by the same algorithm through the same interface, on his
+// own row. Registering it explicitly is what makes that a decision rather than an accident of DI.
+builder.Services.AddScoped<IPasswordHasher<Enhance.Api.Domain.OwnerAccount>,
+    PasswordHasher<Enhance.Api.Domain.OwnerAccount>>();
 
 builder.Services.AddIdentityCore<AppUser>(o =>
 {
@@ -155,6 +161,9 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Admin", p => p.RequireRole("Admin"));
     // The operator's own account. Everything a workspace admin can do, plus the view across workspaces.
     options.AddPolicy("PlatformOwner", p => p.RequireRole("PlatformOwner"));
+    // An owner's routes: a signed token that carries the owner claim, which no workspace token ever does. It is a named
+    // policy rather than a bare RequireAuthorization so the manifest can say who the route answers to.
+    options.AddPolicy("owner", p => p.RequireClaim(Enhance.Api.Infrastructure.Tenancy.OwnerClaims.OwnerClaim));
     options.AddPolicy("Manager", p => p.RequireRole("Admin", "Manager"));
     // The deal side: a contract carries both parties' names, identifiers and addresses, and the money, so it is read
     // by the people who work it. An Editor writes the site and has no business in a signed sale.
@@ -473,6 +482,7 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 }));
 
 api.MapAuthEndpoints();
+api.MapOwnerAuthEndpoints();
 api.MapPasswordResetEndpoints();
 api.MapSignupEndpoints();
 api.MapTenantBulkEndpoints();

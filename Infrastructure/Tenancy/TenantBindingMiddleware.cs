@@ -25,8 +25,8 @@ public sealed class TenantBindingMiddleware
 
     public TenantBindingMiddleware(RequestDelegate next) => _next = next;
 
-    public async Task InvokeAsync(HttpContext context, ITenantContext tenant, AppDbContext db, TenantStore tenants,
-        ILogger<TenantBindingMiddleware> log)
+    public async Task InvokeAsync(HttpContext context, ITenantContext tenant, IOwnerContext owner, AppDbContext db,
+        TenantStore tenants, ILogger<TenantBindingMiddleware> log)
     {
         if (context.User.Identity?.IsAuthenticated != true)
         {
@@ -40,7 +40,21 @@ public sealed class TenantBindingMiddleware
         // wrong reason, and one that would change the day an owner id matched a user id. Refused for what it is.
         if (context.User.HasClaim(c => c.Type == OwnerClaims.OwnerClaim))
         {
-            await RejectAsync(context, log, "this token belongs to a unit owner, not to a workspace");
+            // An owner's token names no workspace, so there is no workspace to bind and none is invented for it: the
+            // owner context is filled from the claim the token was signed with, and the request goes on to the owner
+            // routes. Company tables stay shut for it, because the owner-aware filters refuse to widen for a request
+            // that carries an owner, which is the whole reason they exist.
+            // Only the owner's own routes answer him. Anywhere else his token is refused exactly as before: a workspace
+            // route asked for a workspace, and he belongs to none.
+            if (!context.Request.Path.StartsWithSegments("/api/owner"))
+            {
+                await RejectAsync(context, log, "this token belongs to a unit owner, not to a workspace");
+                return;
+            }
+
+            if (Guid.TryParse(context.User.FindFirstValue(OwnerClaims.OwnerClaim), out var ownerAccountId))
+                owner.Set(ownerAccountId);
+            await _next(context);
             return;
         }
 

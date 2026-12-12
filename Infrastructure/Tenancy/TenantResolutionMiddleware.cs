@@ -26,11 +26,18 @@ public sealed class TenantResolutionMiddleware
         // resolves the workspace from the account and sets it on the context before it reads anything else, so
         // this route is unbound only for the instant before the email has been read.
         "/api/auth/login",
+        // An owner belongs to no workspace: his routes name none, his token carries no tenant claim, and the owner
+        // context is filled from that token alone. Resolving a workspace here would answer "unknown tenant" to the one
+        // person the model says has none.
+        "/api/owner",
         // Getting back in is the same shape as getting in: an email link cannot name a workspace, so the three reset
         // routes start with none. Each one takes the workspace from the token's own row before it reads anything.
         "/api/auth/password/request",
         "/api/auth/password/reset",
-        "/api/auth/password/code"
+        "/api/auth/password/code",
+        // The link the operator's provisioning sends: the person setting their first password is not signed in yet and
+        // the link names no workspace, so the row is what names it.
+        "/api/auth/password/set"
     };
 
     private readonly RequestDelegate _next;

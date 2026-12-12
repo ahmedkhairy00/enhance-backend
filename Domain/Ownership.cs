@@ -44,6 +44,14 @@ public class OwnerAccount : ISoftDeletable
     public bool IsActive { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    /// <summary>
+    /// The password, hashed and never read back. It lives on the owner's own row because an owner is not a workspace
+    /// user: he belongs to no company, so there is no identity row of ours to hang it on. Every projection of this
+    /// record leaves it out, and <see cref="OwnerPasswordChangedAt"/> is what tells a reset from a first sign-in.
+    /// </summary>
+    public string? PasswordHash { get; set; }
+    public DateTimeOffset? PasswordChangedAt { get; set; }
+
     public ICollection<OwnerUnit> Units { get; set; } = new List<OwnerUnit>();
 
     public DateTimeOffset? DeletedAt { get; set; }
@@ -353,4 +361,23 @@ public class UnitEnquiry
     public Guid LeadOwnerTenantId { get; set; }
 
     public DateTimeOffset RegisteredAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>
+/// One attempt to get back into an owner's account. The same rules as the workspace reset: the raw token exists only in
+/// the mail, the row keeps its hash, it works once, and it is consumed only when the password actually changes.
+///
+/// It is its own table rather than a row in <c>PasswordResetTokens</c> because that one is scoped to a workspace and an
+/// owner has none: reusing it would mean a nullable tenant on a table whose whole purpose is to be tenant-scoped.
+/// </summary>
+public class OwnerPasswordResetToken
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OwnerAccountId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? UsedAt { get; set; }
+    public DateTimeOffset? SupersededAt { get; set; }
+    public string? Language { get; set; }
 }

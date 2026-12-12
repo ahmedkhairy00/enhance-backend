@@ -24,6 +24,7 @@ public static class OwnershipModel
             e.Property(x => x.NationalId).HasMaxLength(40);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             e.Property(x => x.VerificationNote).HasMaxLength(500);
+            e.Property(x => x.PasswordHash).HasMaxLength(500);
             e.Property(x => x.DeletedReason).HasMaxLength(300);
             // One account per address, among the living. A deleted account frees its address for the person who
             // deleted it to register again, which is the only reason the filter is here.
@@ -31,6 +32,16 @@ public static class OwnershipModel
             e.HasIndex(x => new { x.Status, x.IsActive });
             e.HasMany(x => x.Units).WithOne(x => x.OwnerAccount).HasForeignKey(x => x.OwnerAccountId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<OwnerPasswordResetToken>(e =>
+        {
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Language).HasMaxLength(8);
+            // One live token per hash, and the lookup is by hash: the raw token is never stored.
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.OwnerAccountId, x.CreatedAt });
+            e.HasOne<OwnerAccount>().WithMany().HasForeignKey(x => x.OwnerAccountId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<OwnerDocument>(e =>

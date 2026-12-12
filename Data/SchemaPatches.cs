@@ -43,6 +43,10 @@ public static class SchemaPatches
         ("AspNetUsers", "DeletedByUserId", "TEXT", "uniqueidentifier"),
         ("AspNetUsers", "DeletedReason", "TEXT", "nvarchar(300)"),
         ("ComponentPermissions", "UpdatedByUserId", "TEXT", "uniqueidentifier"),
+        // The owner's password and when it last changed. Nullable on every owner who registered before the door existed,
+        // which is every owner today: a null hash means "no password yet", not "no account".
+        ("OwnerAccounts", "PasswordHash", "TEXT", "nvarchar(500)"),
+        ("OwnerAccounts", "PasswordChangedAt", "TEXT", "datetimeoffset"),
         // The campaign composer: the line an inbox shows beside the subject, and the body as blocks. Both are null on
         // every campaign written before the composer existed, and those keep sending their raw HTML body.
         ("EmailCampaigns", "Preheader", "TEXT", "nvarchar(200)"),
@@ -198,6 +202,42 @@ BEGIN
     CREATE UNIQUE INDEX [IX_Teams_TenantId_Name] ON [Teams] ([TenantId], [Name]) WHERE [DeletedAt] IS NULL;
     CREATE UNIQUE INDEX [IX_Teams_TenantId_ManagerUserId] ON [Teams] ([TenantId], [ManagerUserId]) WHERE [ManagerUserId] IS NOT NULL AND [DeletedAt] IS NULL;
     CREATE INDEX [IX_AspNetUsers_TeamId] ON [AspNetUsers] ([TeamId]);
+END
+""";
+
+
+    // Getting back into an owner's account: its own table, because the workspace reset row is tenant-scoped and an owner
+    // has no workspace. Same rules as that one: the raw token exists only in the mail, the row keeps its hash, one use.
+    private const string OwnerResetSqlite = """
+CREATE TABLE IF NOT EXISTS "OwnerPasswordResetTokens" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_OwnerPasswordResetTokens" PRIMARY KEY,
+    "OwnerAccountId" TEXT NOT NULL,
+    "TokenHash" TEXT NOT NULL,
+    "CreatedAt" TEXT NOT NULL,
+    "ExpiresAt" TEXT NOT NULL,
+    "UsedAt" TEXT NULL,
+    "SupersededAt" TEXT NULL,
+    "Language" TEXT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_OwnerPasswordResetTokens_TokenHash" ON "OwnerPasswordResetTokens" ("TokenHash");
+CREATE INDEX IF NOT EXISTS "IX_OwnerPasswordResetTokens_OwnerAccountId_CreatedAt" ON "OwnerPasswordResetTokens" ("OwnerAccountId", "CreatedAt");
+""";
+
+    private const string OwnerResetSqlServer = """
+IF OBJECT_ID(N'[OwnerPasswordResetTokens]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [OwnerPasswordResetTokens] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_OwnerPasswordResetTokens] PRIMARY KEY,
+        [OwnerAccountId] uniqueidentifier NOT NULL,
+        [TokenHash] nvarchar(64) NOT NULL,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [ExpiresAt] datetimeoffset NOT NULL,
+        [UsedAt] datetimeoffset NULL,
+        [SupersededAt] datetimeoffset NULL,
+        [Language] nvarchar(8) NULL
+    );
+    CREATE UNIQUE INDEX [IX_OwnerPasswordResetTokens_TokenHash] ON [OwnerPasswordResetTokens] ([TokenHash]);
+    CREATE INDEX [IX_OwnerPasswordResetTokens_OwnerAccountId_CreatedAt] ON [OwnerPasswordResetTokens] ([OwnerAccountId], [CreatedAt]);
 END
 """;
 
@@ -525,6 +565,7 @@ END
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(TeamsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(PasswordResetSqlite, ct);
+            await db.Database.ExecuteSqlRawAsync(OwnerResetSqlite, ct);
         }
         else if (sqlServer)
         {
@@ -533,6 +574,7 @@ END
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(TeamsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(PasswordResetSqlServer, ct);
+            await db.Database.ExecuteSqlRawAsync(OwnerResetSqlServer, ct);
         }
 
         // Indexes a database created before the model changed still carries in their old shape. Nothing drops a
