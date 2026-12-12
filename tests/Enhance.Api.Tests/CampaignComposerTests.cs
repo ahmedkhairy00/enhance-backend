@@ -160,7 +160,13 @@ public sealed class CampaignComposerTests
             new { subject = "x", blocks = StarterBlocks() }, _factory.ManagerToken);
         Assert.Equal(HttpStatusCode.OK, manager.StatusCode);
 
-        foreach (var token in new[] { _factory.SalesToken, _factory.EditorToken, _factory.CustomerToken })
+        // A broker composes too now: he addresses his own book and his own VIPs, which the audiences endpoint decides.
+        // An Editor and a Customer still reach neither.
+        var broker = await api.PostAsync("/api/admin/campaigns/preview",
+            new { subject = "x", blocks = StarterBlocks() }, _factory.SalesToken);
+        Assert.Equal(HttpStatusCode.OK, broker.StatusCode);
+
+        foreach (var token in new[] { _factory.EditorToken, _factory.CustomerToken })
         {
             var refused = await api.PostAsync("/api/admin/campaigns/preview",
                 new { subject = "x", blocks = StarterBlocks() }, token);
