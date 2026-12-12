@@ -299,13 +299,18 @@ public static class PlatformPageEndpoints
                     // A block the page did not have. Its key comes from the payload when it names one, and from its
                     // kind when it does not, the same way the console's add action chooses one.
                     var kindName = section.Kind!.Trim().ToLowerInvariant();
+                    // A key that is already on the page - including one this same payload named twice - is not a
+                    // reason to fail a whole replace after half of it has been decided: the block is created with a
+                    // free key instead, which is what the console's own add action does.
+                    var wantedKey = string.IsNullOrWhiteSpace(section.Key) ? null : section.Key.Trim().ToLowerInvariant();
+                    var taken = page.Sections.Select(s => s.Key).ToList();
                     row = new SiteSection
                     {
                         TenantId = page.TenantId,
                         PageId = page.Id,
-                        Key = string.IsNullOrWhiteSpace(section.Key)
-                            ? UniqueKey(kindName, page.Sections.Select(s => s.Key))
-                            : section.Key.Trim().ToLowerInvariant(),
+                        Key = wantedKey is not null && !taken.Contains(wantedKey, StringComparer.OrdinalIgnoreCase)
+                            ? wantedKey
+                            : UniqueKey(wantedKey ?? kindName, taken),
                         Kind = Kinds[kindName],
                         Title = string.Empty
                     };
