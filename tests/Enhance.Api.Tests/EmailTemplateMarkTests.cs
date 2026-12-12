@@ -74,4 +74,23 @@ public sealed class EmailTemplateMarkTests
             EmailTemplates.LogoUrl = before;
         }
     }
+
+    [Fact]
+    public void The_header_emits_exactly_the_address_that_answers_on_the_host()
+    {
+        var before = EmailTemplates.LogoUrl;
+        try
+        {
+            // The string the host builds from Storage:PublicBaseUrl, compared as a string rather than reasoned about.
+            EmailTemplates.LogoUrl = "https://enahnce.runasp.net/media/brand/mark.png";
+
+            var html = EmailTemplates.Wrap("Enhance", "An enquiry is assigned to you", "<p>Body</p>", null, null);
+
+            Assert.Contains("src=\"https://enahnce.runasp.net/media/brand/mark.png\"", html);
+        }
+        finally
+        {
+            EmailTemplates.LogoUrl = before;
+        }
+    }
 }
