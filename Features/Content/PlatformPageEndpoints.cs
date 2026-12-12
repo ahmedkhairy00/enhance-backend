@@ -164,6 +164,7 @@ public static class PlatformPageEndpoints
             var byId = sections.ToDictionary(s => s.Id);
             var byKey = sections.ToDictionary(s => s.Key, StringComparer.OrdinalIgnoreCase);
             var seen = new HashSet<Guid>();
+            var payloadKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var resolved = new List<SiteSection?>();
 
             // Everything is checked before anything is written, so a bad field is refused as a whole request rather
@@ -205,6 +206,15 @@ public static class PlatformPageEndpoints
 
                 var sectionTextError = TextError(section.Translations, SectionFields, activeSet, $"{at}.translations");
                 if (sectionTextError is not null) return ApiResults.BadRequest(sectionTextError);
+
+                // One key, one block. Two blocks claiming the same key would make the second one an edit of the first,
+                // which is not what a whole-page payload can mean, and the unique index would refuse it halfway.
+                if (!string.IsNullOrWhiteSpace(section.Key))
+                {
+                    var key = section.Key.Trim();
+                    if (!payloadKeys.Add(key))
+                        return ApiResults.BadRequest($"{at}.key '{key}' appears twice in this payload.");
+                }
 
                 var items = section.Items ?? Array.Empty<PlatformPageItemInput>();
                 var itemIds = existing?.Items.Select(item => item.Id).ToHashSet() ?? new HashSet<Guid>();
@@ -299,18 +309,16 @@ public static class PlatformPageEndpoints
                     // A block the page did not have. Its key comes from the payload when it names one, and from its
                     // kind when it does not, the same way the console's add action chooses one.
                     var kindName = section.Kind!.Trim().ToLowerInvariant();
-                    // A key that is already on the page - including one this same payload named twice - is not a
-                    // reason to fail a whole replace after half of it has been decided: the block is created with a
-                    // free key instead, which is what the console's own add action does.
-                    var wantedKey = string.IsNullOrWhiteSpace(section.Key) ? null : section.Key.Trim().ToLowerInvariant();
-                    var taken = page.Sections.Select(s => s.Key).ToList();
+                    // In a full-page replace the key is the block's identity, so a block whose key is new is the only
+                    // thing created here: a taken key was matched above and is an edit. Deriving a free key would put
+                    // hero-2 beside hero on a live page and look like it worked, which is worse than refusing.
                     row = new SiteSection
                     {
                         TenantId = page.TenantId,
                         PageId = page.Id,
-                        Key = wantedKey is not null && !taken.Contains(wantedKey, StringComparer.OrdinalIgnoreCase)
-                            ? wantedKey
-                            : UniqueKey(wantedKey ?? kindName, taken),
+                        Key = string.IsNullOrWhiteSpace(section.Key)
+                            ? UniqueKey(kindName, page.Sections.Select(s => s.Key))
+                            : section.Key.Trim().ToLowerInvariant(),
                         Kind = Kinds[kindName],
                         Title = string.Empty
                     };

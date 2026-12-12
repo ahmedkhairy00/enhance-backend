@@ -99,6 +99,93 @@ public sealed class PlatformPageReplaceTests
     }
 
     [Fact]
+    public async Task A_block_carrying_a_readable_id_and_an_existing_key_updates_that_block_in_place()
+    {
+        using var api = new Api(_factory);
+        var (hero, victim, _) = await PageAsync(api);
+        var heroKey = hero.GetProperty("key").GetString();
+
+        // The shape of the approved payload: its ids are readable slugs, not the guids the live page carries, so the id
+        // cannot match and the key has to. A key that matches is an edit, never a second block beside the first.
+        var payload = new
+        {
+            sections = new object[]
+            {
+                new
+                {
+                    id = $"s-{heroKey}",
+                    key = heroKey,
+                    kind = "hero",
+                    isVisible = true,
+                    translations = new Dictionary<string, Dictionary<string, string?>>
+                    {
+                        ["en"] = new() { ["title"] = "Updated through the key" }
+                    }
+                },
+                // The page keeps a second block, so this test leaves the page in a shape the other tests can use.
+                new
+                {
+                    id = victim.GetProperty("id").GetString(),
+                    key = victim.GetProperty("key").GetString(),
+                    kind = victim.GetProperty("kind").GetString(),
+                    isVisible = true,
+                    translations = new Dictionary<string, Dictionary<string, string?>>
+                    {
+                        ["en"] = new() { ["title"] = "Kept" }
+                    }
+                }
+            }
+        };
+
+        var replaced = await api.SendAsync(HttpMethod.Put, "/api/platform/page?mode=replace", payload,
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.True(replaced.IsSuccessStatusCode, await replaced.TextAsync());
+
+        var after = await api.GetAsync("/api/platform/page", _factory.OperatorToken, ApiFactory.AlphaSlug);
+        var sections = (await after.BodyAsync()).GetProperty("sections").EnumerateArray().ToList();
+        var heroRows = sections.Where(s => string.Equals(s.GetProperty("key").GetString(), heroKey,
+            StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.Single(heroRows);
+        Assert.Equal("Updated through the key", heroRows[0].GetProperty("translations").GetProperty("en")
+            .GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task Two_blocks_claiming_the_same_key_are_refused_with_a_sentence()
+    {
+        using var api = new Api(_factory);
+        var (hero, _, _) = await PageAsync(api);
+        var heroKey = hero.GetProperty("key").GetString();
+
+        var payload = new
+        {
+            sections = new object[]
+            {
+                new
+                {
+                    id = hero.GetProperty("id").GetString(),
+                    key = heroKey,
+                    kind = "hero",
+                    translations = new Dictionary<string, Dictionary<string, string?>> { ["en"] = new() { ["title"] = "a" } }
+                },
+                new
+                {
+                    id = "s-second",
+                    key = heroKey,
+                    kind = "richtext",
+                    translations = new Dictionary<string, Dictionary<string, string?>> { ["en"] = new() { ["title"] = "b" } }
+                }
+            }
+        };
+
+        var refused = await api.SendAsync(HttpMethod.Put, "/api/platform/page?mode=replace", payload,
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("appears twice", (await refused.BodyAsync()).GetProperty("detail").GetString()!);
+    }
+
+    [Fact]
     public async Task Without_the_mode_an_unknown_id_is_still_refused_so_the_console_behaves_as_it_did()
     {
         using var api = new Api(_factory);
