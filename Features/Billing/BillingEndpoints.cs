@@ -31,7 +31,10 @@ public static class BillingEndpoints
         app.MapGet("/billing/subscription", async (EntitlementService entitlements, CancellationToken ct) =>
             Results.Ok(await entitlements.SnapshotAsync(ct)))
         .WithName("GetSubscription")
-        .RequireAuthorization("Staff");
+        // What the workspace is on, what it costs and what it is allowed is the person paying for it: an admin or a
+        // manager. A broker does not need the plan, and the sidebar entry disappears with the answer rather than
+        // being hidden in the front.
+        .RequireAuthorization("Manager");
 
         // A plan or a status is the platform console's call, not the workspace's: an Admin who could put their
         // own workspace on any plan with no payment and no approval is a change nobody agreed to. The switch now
