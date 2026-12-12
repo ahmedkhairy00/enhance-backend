@@ -76,12 +76,20 @@ public sealed class ContractPdfWriter
                         header.Item().Row(row =>
                         {
                             // A fixed gutter between the two lines of the head: without it the workspace name and the
-                            // contract title meet in the middle and read as one word.
-                            row.RelativeItem().Element(cell =>
-                                Cell(cell, workspaceName, rtl, 12, Colors.Grey.Darken4, semiBold: true));
-                            row.ConstantItem(24);
-                            row.RelativeItem().Element(cell =>
-                                Cell(cell, document.Title, rtl, 9, Colors.Grey.Darken1, alignEnd: true));
+                            // contract title meet in the middle and read as one word. The row keeps its cells in the
+                            // order they are added, whatever the direction, so an Arabic page adds them the other way
+                            // round: the name on the right margin and the title on the left, the same two ends the
+                            // print view gives a reader who starts at the right.
+                            var cells = new List<Action>
+                            {
+                                () => row.RelativeItem().Element(cell =>
+                                    Cell(cell, workspaceName, rtl, 12, Colors.Grey.Darken4, semiBold: true)),
+                                () => row.ConstantItem(24),
+                                () => row.RelativeItem().Element(cell =>
+                                    Cell(cell, document.Title, rtl, 9, Colors.Grey.Darken1, alignEnd: true))
+                            };
+                            if (rtl) cells.Reverse();
+                            foreach (var draw in cells) draw();
                         });
                         header.Item().PaddingTop(6).LineHorizontal(0.75f).LineColor(Colors.Grey.Medium);
                     });
@@ -117,27 +125,28 @@ public sealed class ContractPdfWriter
                             // in the order the print view shows them.
                             // The same culture the page's own dates are written in: an Arabic document does not carry an
                             // English month and a Latin clock in its footer.
-                            var stamp = document.CreatedAt.ToOffset(TimeSpan.FromHours(2))
-                                .ToString("d MMMM yyyy HH:mm", ContractPlaceholders.DateCulture(rtl));
+                            var stamp = ContractPlaceholders.FrozenDate(document.CreatedAt, rtl);
                             var label = rtl ? $"نسخة محفوظة · إصدار {document.ContractVersion}" : $"Frozen copy · version {document.ContractVersion}";
 
-                            row.RelativeItem().Element(cell => Cell(cell, label, rtl, 8, Colors.Grey.Darken1));
-                            row.RelativeItem().Element(cell =>
+                            var cells = new List<Action>
                             {
-                                cell.AlignCenter().Text(text =>
+                                () => row.RelativeItem().Element(cell => Cell(cell, label, rtl, 8, Colors.Grey.Darken1)),
+                                () => row.RelativeItem().Element(cell =>
                                 {
-                                    text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(8)
-                                        .FontColor(Colors.Grey.Darken1));
-                                    if (rtl) text.AlignRight();
-                                    text.CurrentPageNumber();
-                                    text.Span(" / ");
-                                    text.TotalPages();
-                                });
-                            });
-                            // The stamp is drawn left to right even on an Arabic page: a date read as three runs of
-                            // digits around a month name has no order of its own, and the print view sets it the same
-                            // way, so the two renderers show one date rather than two arrangements of it.
-                            row.RelativeItem().Element(cell => Stamp(cell, stamp, rtl));
+                                    cell.AlignCenter().Text(text =>
+                                    {
+                                        text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(8)
+                                            .FontColor(Colors.Grey.Darken1));
+                                        if (rtl) text.AlignRight();
+                                        text.CurrentPageNumber();
+                                        text.Span(" / ");
+                                        text.TotalPages();
+                                    });
+                                }),
+                                () => row.RelativeItem().Element(cell => Stamp(cell, stamp, rtl))
+                            };
+                            if (rtl) cells.Reverse();
+                            foreach (var draw in cells) draw();
                         });
                     });
                 });
@@ -154,11 +163,13 @@ public sealed class ContractPdfWriter
 
     private static void Stamp(IContainer cell, string value, bool rtl)
     {
-        var container = rtl ? cell.AlignLeft() : cell.AlignRight();
+        // The direction belongs to the container, not to the span: a date is digits around a month name, and a span's
+        // own direction does not reorder them - the container's does. On an Arabic page the day has to be the first
+        // thing a reader meets when the line is read from the right, which is how anyone checks a date.
+        var container = rtl ? cell.ContentFromRightToLeft().AlignLeft() : cell.AlignRight();
         container.Text(text =>
         {
-            text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(8).FontColor(Colors.Grey.Darken1)
-                .DirectionFromLeftToRight());
+            text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(8).FontColor(Colors.Grey.Darken1));
             text.Span(value);
         });
     }
