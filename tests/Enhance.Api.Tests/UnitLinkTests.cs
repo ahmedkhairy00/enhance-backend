@@ -172,9 +172,10 @@ public sealed class UnitLinkTests
         Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
         var propertyId = (await created.BodyAsync()).GetProperty("id").GetGuid();
 
-        // Unlinking is a decision about the link: the price the owner set and the published state both stay.
+        // Unlinking is a decision about the link, said on purpose with an empty guid: the price the owner set and the
+        // published state both stay.
         var unlinked = await api.PutAsync($"/api/admin/properties/{propertyId}",
-            ListingBody("unlink", askingPrice, isPublished: true, unitId: null), _factory.AlphaAdminToken,
+            ListingBody("unlink", askingPrice, isPublished: true, unitId: Guid.Empty), _factory.AlphaAdminToken,
             ApiFactory.AlphaSlug);
         Assert.True(unlinked.IsSuccessStatusCode, await unlinked.TextAsync());
 
