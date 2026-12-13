@@ -170,17 +170,28 @@ for language in ("ar", "en"):
     # is that the label is immediately followed, in reading order, by a word of the name. Requiring the whole name on
     # one line would fail a correct page on an ordinary word wrap, and it would still pass the old page, where the
     # name and the label sat on one line in the wrong order. Do not tighten it back.
-    label = "هلثميو" if rtl else "by"   # the glyph order the page stores the label in, as with the month below
+    # The words the paper prints before the name, as the page stores them: the Arabic label in the glyph order the
+    # month name below is stored in, and the English phrase itself rather than the bare preposition, so it cannot be
+    # matched inside some other word.
+    introducer = ["هلثميو"] if rtl else ["represented", "by"]
+    found_label = False
     for row in rows.values():
         order = sorted(row, key=lambda token: -token[0]) if rtl else sorted(row, key=lambda token: token[0])
         texts = [t for _, t in order]
-        for position, token in enumerate(texts):
-            if label not in token:
+        for position in range(len(texts)):
+            window = texts[position:position + len(introducer)]
+            if len(window) < len(introducer) or not all(word in window[i] for i, word in enumerate(introducer)):
                 continue
-            following = texts[position + 1] if position + 1 < len(texts) else ""
+            found_label = True
+            following = texts[position + len(introducer)] if position + len(introducer) < len(texts) else ""
             check("Ahmed" in following or "Khairy" in following,
                   f"{language}: the words that introduce the representative are followed by '{following}', not by his "
                   f"name - the label is detached from its value")
+    # A loop that never finds the label asserts nothing, so a page that lost the introduction altogether would pass.
+    # The label has to be on the paper for the assertion above to mean anything.
+    check(found_label,
+          f"{language}: the words that introduce the representative are not on the page at all "
+          f"({[t for row in rows.values() for _, t in row][:40]})")
 
     # The frozen date: day, month, year in the order the language reads a date, and no clock on a signed paper.
     footer = rows[max(rows)]
