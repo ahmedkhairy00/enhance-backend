@@ -53,9 +53,13 @@ public sealed class CampaignComposerTests
         Assert.Equal(1, html.Split("A home worth the move").Length - 1);
         Assert.Contains("See the collection", html);
         Assert.Contains("https://example.com/properties", html);
-        // The preheader is hidden in the body, and everything is inline: no stylesheet to be stripped by an inbox.
+        // The preheader is hidden in the body. The message is built from inline styles, and the one stylesheet it
+        // carries does the one thing inline styles cannot: a media query that stacks a unit card on a phone. It is
+        // scoped to that query, so an inbox that strips it still renders the wide card the inline styles describe.
         Assert.Contains("display:none", html);
-        Assert.DoesNotContain("<style", html);
+        Assert.Equal(1, html.Split("<style").Length - 1);
+        Assert.Contains("@media only screen and (max-width:600px)", html);
+        Assert.Contains("unit-card", html);
         Assert.Equal(2, body.GetProperty("blockCount").GetInt32());
         Assert.True(body.GetProperty("sizeBytes").GetInt32() > 1000);
     }
