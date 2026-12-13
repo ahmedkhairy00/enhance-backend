@@ -1,5 +1,6 @@
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
+using Microsoft.EntityFrameworkCore;
 
 namespace Enhance.Api.Features.Tenancy;
 
@@ -16,7 +17,18 @@ namespace Enhance.Api.Features.Tenancy;
 /// </summary>
 public static class WorkspaceDefaults
 {
-    public static async Task ApplyAsync(AppDbContext db, Guid tenantId, string? companyName, CancellationToken ct = default)
+    /// <summary>
+    /// <paramref name="ownerId"/> and <paramref name="ownerName"/> are the person who will run the workspace. Given
+    /// them, the workspace also gets its first team, because a workspace with nobody in a team is a workspace where
+    /// the teams screen starts empty and every person has to be placed by hand before anything can be assigned.
+    ///
+    /// The team is named after the person who manages it, in the workspace's own language, and the name is written
+    /// once: replacing the manager does not rename it. A team called "Omar's team" run by somebody else is worse than
+    /// a plain name, so a later manager either renames it in the same action that moves it, or leaves the name to the
+    /// admin who can see the teams screen.
+    /// </summary>
+    public static async Task ApplyAsync(AppDbContext db, Guid tenantId, string? companyName, Guid? ownerId = null,
+        string? ownerName = null, CancellationToken ct = default)
     {
         var name = string.IsNullOrWhiteSpace(companyName) ? "Workspace" : companyName.Trim();
 
@@ -65,7 +77,21 @@ public static class WorkspaceDefaults
             new SiteSetting { TenantId = tenantId, Key = "brand.name", Value = name, Group = "brand" },
             new SiteSetting { TenantId = tenantId, Key = "brand.legalName", Value = name, Group = "brand" });
 
-        await db.SaveChangesAsync(ct);
+        
+        // The workspace's first team, managed by the person who owns it. Named after him, in the language the
+        // workspace runs, because that is what people call it out loud.
+        if (ownerId is { } managerId)
+        {
+            var language = await db.Languages.Where(l => l.IsDefault).Select(l => l.Code)
+                .FirstOrDefaultAsync(ct) ?? "en";
+            var person = string.IsNullOrWhiteSpace(ownerName) ? name : ownerName!.Trim();
+            var teamName = language.StartsWith("ar", StringComparison.OrdinalIgnoreCase)
+                ? $"فريق {person}"
+                : $"{person}'s team";
+            db.Teams.Add(new Team { TenantId = tenantId, Name = teamName, ManagerUserId = managerId });
+        }
+
+await db.SaveChangesAsync(ct);
     }
 
     private static Translation Translated(Guid tenantId, string language, string ns, Guid key, string field, string value) =>

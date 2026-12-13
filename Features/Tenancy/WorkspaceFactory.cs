@@ -155,7 +155,7 @@ public sealed class WorkspaceFactory
         await _users.AddToRoleAsync(owner, "Admin");
 
         // Same structure signup gives a workspace: a page to hold the hero, the menu, the brand identity.
-        await WorkspaceDefaults.ApplyAsync(_db, tenant.Id, company, ct);
+        await WorkspaceDefaults.ApplyAsync(_db, tenant.Id, company, owner.Id, fullName, ct);
 
         return new WorkspaceOutcome(company, email, "created", slug, null, email);
     }

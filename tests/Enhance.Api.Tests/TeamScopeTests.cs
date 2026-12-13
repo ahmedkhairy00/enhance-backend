@@ -55,6 +55,14 @@ public sealed class TeamScopeTests
             var me = await (await api.GetAsync("/api/auth/me", token, slug)).BodyAsync();
             var tenantId = me.GetProperty("tenant").GetProperty("id").GetGuid();
 
+            // A workspace now starts with one team, managed by the person who signed for it. This scenario is about
+            // what happens when teams are created by hand, so the starting one is removed and the workspace begins
+            // where it used to begin: with nobody in a team.
+            var starting = await (await api.GetAsync("/api/admin/teams", token, slug)).BodyAsync();
+            foreach (var team in starting.EnumerateArray())
+                Assert.True((await api.DeleteAsync($"/api/admin/teams/{team.GetProperty("id").GetGuid()}", token, slug))
+                    .IsSuccessStatusCode);
+
             var property = await api.PostAsync("/api/admin/properties", new
             {
                 title = "Scope Villa", description = "A villa in the scope workspace", type = "villa",
