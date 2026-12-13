@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Enhance.Api.Common;
@@ -154,6 +155,60 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromSeconds(30)
+        };
+
+        // A token is a promise about the account, and the promise has to stay true while it is held. Deactivating
+        // somebody stopped them signing in but left every token already issued to them working until it expired - up to
+        // a working day of their diary, their enquiries and their desk. The account is checked here, once, where the
+        // principal is built, so every route inherits the answer instead of each one remembering to ask.
+        const string RefusalKey = "auth.refusal";
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                // An owner is not a workspace user: his token carries the owner claim and no tenant, and his account
+                // lives in another table with its own active flag. The lookup below would find no row and refuse a
+                // good token, so this check has nothing to say about him and says nothing.
+                if (context.Principal?.HasClaim(claim => claim.Type == Enhance.Api.Infrastructure.Tenancy.OwnerClaims.OwnerClaim) == true)
+                    return;
+
+                var claim = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (!Guid.TryParse(claim, out var userId))
+                {
+                    context.HttpContext.Items[RefusalKey] = "This token does not name an account.";
+                    context.Fail("This token does not name an account.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var account = await db.Users.AsNoTracking()
+                    .Where(user => user.Id == userId)
+                    .Select(user => new { user.IsActive })
+                    .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                if (account is null)
+                {
+                    context.HttpContext.Items[RefusalKey] = "This token names an account that no longer exists.";
+                    context.Fail("This token names an account that no longer exists.");
+                }
+                else if (!account.IsActive)
+                {
+                    context.HttpContext.Items[RefusalKey] = "This account is no longer active. Ask a workspace admin to restore it.";
+                    context.Fail("This account is no longer active. Ask a workspace admin to restore it.");
+                }
+            },
+            // The sentence above is the point of the refusal, so it goes back to the caller instead of a bare
+            // invalid_token. Only that sentence does: an expired or malformed token still answers a plain 401, because
+            // the framework's own message about it is a diagnostic for us, not a sentence for whoever is holding it.
+            OnChallenge = context =>
+            {
+                if (context.HttpContext.Items[RefusalKey] is string reason)
+                {
+                    context.Error = "invalid_token";
+                    context.ErrorDescription = reason;
+                }
+                return Task.CompletedTask;
+            }
         };
     });
 
@@ -399,7 +454,9 @@ var app = builder.Build();
 
 
 var storageOptions = app.Services.GetRequiredService<IOptions<StorageOptions>>().Value;
-var storagePublicUrl = storageOptions.PublicBaseUrl.TrimEnd('/');
+// Trimmed, not just stripped of the trailing slash: a value pasted into a host panel with a trailing space or a
+// newline builds a URL no browser or mail client can open, and that failure looks identical to a missing file.
+var storagePublicUrl = storageOptions.PublicBaseUrl.Trim().TrimEnd('/');
 
 // The mark in the header of every email is served from the media route, so it has to exist where that route looks.
 // The repository ships it beside the site and the first start copies it into storage, because a database that has
@@ -407,21 +464,30 @@ var storagePublicUrl = storageOptions.PublicBaseUrl.TrimEnd('/');
 // there: a broken image in the first thing every reader sees is worse than the wordmark on its own.
 const string markRelative = "brand/mark.png";
 var markUrl = $"{storagePublicUrl}/media/{markRelative}";
+// The mark is served with a week-long cache and mail clients proxy images through their own, so its address carries a
+// fingerprint of the bytes: a corrected file gets a new address in every message that follows it, and messages already
+// sent keep the address they were sent with.
+var shippedMark = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
+var markVersion = File.Exists(shippedMark)
+    ? await Enhance.Api.Infrastructure.Storage.BrandMarkFile.VersionAsync(shippedMark)
+    : null;
+var versionedMarkUrl = markVersion is null ? markUrl : $"{markUrl}?v={markVersion}";
+
 if (storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
-    if (!string.IsNullOrWhiteSpace(storagePublicUrl)) Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    if (Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(versionedMarkUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = versionedMarkUrl;
 }
 else
 {
     var markPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, storageOptions.LocalRoot, markRelative));
     var shipped = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "wwwroot", markRelative));
-    if (!File.Exists(markPath) && File.Exists(shipped))
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(markPath)!);
-        File.Copy(shipped, markPath);
-    }
-    if (File.Exists(markPath) && !string.IsNullOrWhiteSpace(storagePublicUrl))
-        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = markUrl;
+    // Compared by hash rather than by existence: a host that has started once already has an older mark on disk, and a
+    // copy-only-when-missing rule would leave it there for ever, so a corrected file would never reach it.
+    if (await Enhance.Api.Infrastructure.Storage.BrandMarkFile.EnsureAsync(shipped, markPath))
+        app.Logger.LogInformation("Brand mark updated from the build at {Path}", markPath);
+    if (File.Exists(markPath) && Enhance.Api.Infrastructure.Email.EmailTemplates.IsFetchableMark(versionedMarkUrl))
+        Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl = versionedMarkUrl;
 }
 if (!storageOptions.Provider.Equals("S3", StringComparison.OrdinalIgnoreCase))
 {
@@ -456,6 +522,14 @@ app.Use(async (context, next) =>
     headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
     if (context.Request.Path.StartsWithSegments("/api"))
         headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+    // A workspace read is one person's answer at one moment - who owns an enquiry, what a unit's status is - and no
+    // copy of it may be served later. Nothing in this API sets a cache header of its own, so without this a browser is
+    // free to reuse a list by its own rules, and a manager then acts on the owner a row had an hour ago. The public
+    // reads are untouched: they are the same for everybody, and the page they feed is cached on purpose.
+    if (context.Request.Path.StartsWithSegments("/api/admin"))
+        headers["Cache-Control"] = "no-store";
+
     await next();
 });
 
@@ -478,6 +552,9 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 {
     status = startup.Problems.Count == 0 ? "ok" : "degraded",
     problems = startup.Problems,
+    // The exact string every email header will put in its img src, so "the logo is broken" can be checked against
+    // what this process really built rather than against what the panel says the setting is.
+    emailLogo = Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl,
     service = "enhance-api",
     version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0.0",
     timeUtc = DateTimeOffset.UtcNow

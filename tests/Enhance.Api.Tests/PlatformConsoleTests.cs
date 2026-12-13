@@ -31,6 +31,23 @@ public sealed class PlatformConsoleTests
     }
 
     [Fact]
+    public async Task The_permissions_answer_refuses_the_console_routes_the_console_itself_refuses()
+    {
+        using var api = new Api(_factory);
+        var me = await api.GetAsync("/api/permissions/me", _factory.BetaAdminToken, ApiFactory.BetaSlug);
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        var routes = (await me.BodyAsync()).GetProperty("routes").EnumerateArray()
+            .Where(r => r.GetProperty("path").GetString() is "/api/platform/summary" or "/api/platform/workspaces")
+            .ToList();
+        Assert.NotEmpty(routes);
+        Assert.All(routes, route =>
+        {
+            Assert.False(route.GetProperty("allowed").GetBoolean());
+            Assert.Equal("component", route.GetProperty("because").GetString());
+        });
+    }
+
+    [Fact]
     public async Task A_plain_tenant_admin_is_refused_the_whole_console()
     {
         using var api = new Api(_factory);

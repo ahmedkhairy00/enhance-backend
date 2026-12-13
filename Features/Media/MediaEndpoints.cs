@@ -19,7 +19,7 @@ public static class MediaEndpoints
 
     public static IEndpointRouteBuilder MapMediaEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Staff")
+        var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Manager")
             .RequireComponent("admin.media");
 
         admin.MapPost("/", async (HttpContext http, AppDbContext db, MediaService mediaService,

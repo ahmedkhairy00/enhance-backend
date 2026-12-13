@@ -395,6 +395,69 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void An_empty_value_takes_its_label_and_its_separator_with_it()
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["buyerName"] = "Sara Hassan",
+            ["buyerAddress"] = string.Empty,
+            ["buyerPhone"] = string.Empty,
+            ["unitAddress"] = string.Empty,
+            ["unitCity"] = "Cairo"
+        };
+
+        // The label in front of nothing goes, and the comma that joined it to the sentence goes with it.
+        Assert.Equal("Second party (the buyer): Sara Hassan.",
+            ContractPlaceholders.Plain(ContractPlaceholders.Render(
+                "Second party (the buyer): {{buyerName}}, address: {{buyerAddress}}, telephone: {{buyerPhone}}.", values)));
+        Assert.Equal("The unit: in Cairo.",
+            ContractPlaceholders.Plain(ContractPlaceholders.Render("The unit: address: {{unitAddress}}, in {{unitCity}}.", values)));
+
+        // A line that carried only the empty value disappears instead of printing a label with a hole behind it.
+        Assert.Equal("Clause 1", ContractPlaceholders.Plain(ContractPlaceholders.Render("Clause 1\n- Telephone: {{buyerPhone}}", values)));
+    }
+
+    [Fact]
+    public void An_optional_clause_goes_whole_when_it_has_nothing_to_say()
+    {
+        var full = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["unitTitle"] = "Apartment A-12",
+            ["projectName"] = "The Grove",
+            ["unitDistrict"] = "Sheikh Zayed",
+            ["agentName"] = "Ahmed Khairy",
+            ["workspaceName"] = "Enhance"
+        };
+        var empty = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["unitTitle"] = "Apartment A-12",
+            ["projectName"] = string.Empty,
+            ["unitDistrict"] = string.Empty,
+            ["agentName"] = string.Empty,
+            ["workspaceName"] = "Enhance"
+        };
+        const string body = "The unit: {{unitTitle}}[[, in {{unitDistrict}}]][[, within {{projectName}}]].\n[[Sold by {{agentName}} — ]]{{workspaceName}}.";
+
+        Assert.Equal("The unit: Apartment A-12, in Sheikh Zayed, within The Grove.\nSold by Ahmed Khairy — Enhance.",
+            ContractPlaceholders.Plain(ContractPlaceholders.Render(body, full)));
+
+        // The brackets never reach a printed page, and neither does the comma that introduced the missing clause.
+        var printed = ContractPlaceholders.Plain(ContractPlaceholders.Render(body, empty));
+        Assert.Equal("The unit: Apartment A-12.\nEnhance.", printed);
+        Assert.DoesNotContain("[[", printed);
+        Assert.DoesNotContain("]]", printed);
+    }
+
+    [Fact]
+    public void The_footer_date_follows_the_page_and_carries_no_clock()
+    {
+        var moment = new DateTimeOffset(2026, 12, 10, 21, 58, 0, TimeSpan.Zero);
+
+        Assert.Equal("10 ديسمبر 2026", ContractPlaceholders.FrozenDate(moment, arabic: true));
+        Assert.Equal("10 December 2026", ContractPlaceholders.FrozenDate(moment, arabic: false));
+    }
+
+    [Fact]
     public void A_value_is_isolated_where_it_lands_and_an_empty_one_leaves_no_marker()
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -409,9 +472,10 @@ public sealed class ContractTests
         // The value keeps its own direction and stays where the template put it.
         Assert.Contains($"{ContractPlaceholders.FirstStrongIsolate}{values["paymentTerms"]}{ContractPlaceholders.PopDirectionalIsolate}", lines[0]);
 
-        // An empty value leaves nothing behind: no invisible pair in the middle of a signed sentence.
-        Assert.Equal("هاتف:", lines[1].TrimEnd());
-        Assert.DoesNotContain(ContractPlaceholders.FirstStrongIsolate, lines[1]);
+        // An empty value leaves nothing behind: no invisible pair, and no label pointing at the hole it left. A line
+        // that carried nothing but that value is not printed at all.
+        Assert.Single(lines);
+        Assert.DoesNotContain("هاتف", lines[0]);
 
         var line = ContractPlaceholders.Sheet(body, "rtl")[0];
         Assert.Equal("rtl", line.Direction);

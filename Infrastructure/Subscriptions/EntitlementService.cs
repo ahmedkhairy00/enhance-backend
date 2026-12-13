@@ -9,6 +9,9 @@ public enum PlanLimit { Properties, Projects, Users, StorageMb, Languages }
 
 public sealed record LimitState(string Key, string Label, int Limit, int Used, bool IsReached);
 public sealed record PlanFeatureDto(string Label, bool IsIncluded);
+
+/// <summary>A plan refusal with the numbers behind it, so a screen can say it in the reader's language.</summary>
+public sealed record PlanDenial(string Code, string Message, IReadOnlyDictionary<string, object?> Parameters);
 public sealed record EntitlementSnapshot(
     string PlanCode, string PlanName, string Status, string Currency, decimal Amount,
     DateTimeOffset? TrialEndsAt, DateTimeOffset? RenewsAt, bool IsReadOnly,
@@ -78,11 +81,24 @@ public sealed class EntitlementService
     }
 
     /// <summary>Returns null when the write is allowed, otherwise the message to show.</summary>
-    public async Task<string?> DenyReasonAsync(PlanLimit limit, int adding = 1, CancellationToken ct = default)
+    public async Task<string?> DenyReasonAsync(PlanLimit limit, int adding = 1, CancellationToken ct = default) =>
+        (await DenialAsync(limit, adding, ct))?.Message;
+
+    /// <summary>
+    /// The same refusal as <see cref="DenyReasonAsync"/>, with a stable code and the numbers the sentence carries, so a
+    /// screen can say it in its own language. The English sentence stays for the log and for a client that does not
+    /// translate.
+    /// </summary>
+    public async Task<PlanDenial?> DenialAsync(PlanLimit limit, int adding = 1, CancellationToken ct = default)
     {
         var snapshot = await SnapshotAsync(ct);
         if (snapshot.IsReadOnly)
-            return "This workspace is read only because the subscription is not active. Pick a plan to keep editing.";
+            return new PlanDenial("plan.read_only",
+                "This workspace is read only because the subscription is not active. Pick a plan to keep editing.",
+                new Dictionary<string, object?>
+                {
+                    ["plan"] = snapshot.PlanName, ["planCode"] = snapshot.PlanCode
+                });
 
         var key = limit switch
         {
@@ -98,6 +114,13 @@ public sealed class EntitlementService
         if (state.Limit <= 0) return null;
         if (state.Used + adding <= state.Limit) return null;
 
-        return $"{state.Label} limit reached: the {snapshot.PlanName} plan allows {state.Limit}, you have {state.Used}. Upgrade the plan to add more.";
+        return new PlanDenial("plan.limit_reached",
+            $"{state.Label} limit reached: the {snapshot.PlanName} plan allows {state.Limit}, you have {state.Used}. Upgrade the plan to add more.",
+            new Dictionary<string, object?>
+            {
+                ["resource"] = key, ["label"] = state.Label,
+                ["plan"] = snapshot.PlanName, ["planCode"] = snapshot.PlanCode,
+                ["limit"] = state.Limit, ["used"] = state.Used
+            });
     }
 }
