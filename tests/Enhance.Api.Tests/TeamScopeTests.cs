@@ -545,7 +545,7 @@ public sealed class TeamScopeTests
         Assert.Equal(1, routing.GetProperty("unassigned").GetInt32());
 
         // Handing out is inside the team: to a colleague yes, to another team's broker no.
-        Assert.Equal(HttpStatusCode.NoContent,
+        Assert.Equal(HttpStatusCode.OK,
             (await api.PutAsync($"/api/admin/leads/{waitingLead}/owner", new { ownerId = workspace.BrokerA },
                 workspace.ManagerAToken, workspace.Slug)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
@@ -561,7 +561,7 @@ public sealed class TeamScopeTests
         var adminBoard = await (await api.GetAsync("/api/admin/leads?pageSize=100", workspace.Token, workspace.Slug))
             .BodyAsync();
         Assert.Contains(brokerBsLead, Leads(adminBoard));
-        Assert.Equal(HttpStatusCode.NoContent,
+        Assert.Equal(HttpStatusCode.OK,
             (await api.PutAsync($"/api/admin/leads/{brokerBsLead}/owner", new { ownerId = workspace.BrokerA },
                 workspace.Token, workspace.Slug)).StatusCode);
     }
