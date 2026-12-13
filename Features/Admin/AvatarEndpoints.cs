@@ -64,8 +64,21 @@ public static class AvatarEndpoints
         var key = $"avatars/{user.Id}/{Guid.NewGuid():N}.webp";
         await storage.SaveAsync(avatarStream, key, "image/webp", ct);
 
+        var previous = user.AvatarUrl;
         user.AvatarUrl = storage.PublicUrl(key);
         await db.SaveChangesAsync(ct);
+
+        // The file behind the old picture is deleted rather than left behind: a person who changes their photo four
+        // times should not leave four files in storage that nothing points at and nobody can see to remove. The key is
+        // the tail of the address that was stored, and every provider keeps it that way, so it is read back from there
+        // rather than from a second column that could drift. A storage failure here does not fail the upload: the new
+        // picture is already saved and the person is already wearing it.
+        if (!string.IsNullOrWhiteSpace(previous) && previous.Contains("avatars/", StringComparison.Ordinal))
+        {
+            var oldKey = previous[previous.IndexOf("avatars/", StringComparison.Ordinal)..];
+            try { await storage.DeleteAsync(oldKey, ct); }
+            catch { /* the new picture stands; an orphaned file is the smaller problem */ }
+        }
 
         return Results.Ok(new { user.Id, avatarUrl = user.AvatarUrl });
     }

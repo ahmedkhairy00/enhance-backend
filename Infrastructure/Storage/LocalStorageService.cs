@@ -33,7 +33,19 @@ public sealed class LocalStorageService : IStorageService
 
     public Task DeleteAsync(string key, CancellationToken ct = default)
     {
-        var path = Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar));
+        // A key is a path under the media root, so a key that climbs out of the root is not a key. Whoever calls this
+        // cannot be the guarantee: the delete asks only that the file behind a stored address goes away, and an address
+        // is a string some other code wrote. Refusing is a no-op rather than an error, because an upload that has
+        // already succeeded must not fail on the cleanup behind it.
+        var relative = key.Replace('\\', '/').TrimStart('/');
+        if (relative.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Any(segment => segment is "." or ".."))
+            return Task.CompletedTask;
+
+        var path = Path.GetFullPath(Path.Combine(_root, relative.Replace('/', Path.DirectorySeparatorChar)));
+        if (!path.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            return Task.CompletedTask;
+
         if (File.Exists(path)) File.Delete(path);
         return Task.CompletedTask;
     }
