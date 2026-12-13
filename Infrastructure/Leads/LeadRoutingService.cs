@@ -87,6 +87,13 @@ public sealed class LeadRoutingService
 
                 var manager = await TeamManagerAsync(team, excludeUserId, ct);
                 if (manager is not null) return (manager, "Manager of the team that owns the unit");
+
+                // A team with no manager, and nobody on it free to take the work. It goes to the admin rather than to
+                // another team's desk: the admin is told about every enquiry anyway, so a team without a manager
+                // loses nothing by the enquiry landing on the desk that already has the copy.
+                var fallbackAdmin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
+                if (fallbackAdmin is not null)
+                    return (fallbackAdmin, "The team that owns the unit has no manager, so it goes to the admin");
             }
 
             // No team owns it, which is what a workspace-level enquiry looks like: it names no unit, so it has no
