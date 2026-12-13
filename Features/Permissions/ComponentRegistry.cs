@@ -161,7 +161,7 @@ public static class ComponentRegistry
         new(AdminContent, "Site text and pages", "Admin", "admin",
             "The workspace's own words on its site: page sections, the hero, the navigation and the translations behind them.",
             ManagerRoles),
-        new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", StaffRoles),
+        new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", ManagerRoles),
         new("admin.campaigns", "Email campaigns", "Admin", "admin",
             "Campaign builder and sending. A broker holds it too, and his audience is his own book and his own VIPs.",
             AdvisorRoles),

@@ -19,6 +19,7 @@ public static class MediaEndpoints
 
     public static IEndpointRouteBuilder MapMediaEndpoints(this IEndpointRouteBuilder app)
     {
+        // The library is part of the site's content: the same people who may change the page may change its pictures.
         var admin = app.MapGroup("/admin/media").WithTags("Admin: Media").RequireAuthorization("Manager")
             .RequireComponent("admin.media");
 
