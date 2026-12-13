@@ -22,6 +22,28 @@ public static class ComponentResolver
         var ordered = RuleSet.Ordered(roles);
         var result = new Dictionary<string, ResolvedComponent>(StringComparer.OrdinalIgnoreCase);
 
+        // The workspace's own owner sees their own figures and their own screens, whatever rows exist. A component
+        // permission is a grant the owner gives other people; it is not a switch that can lock the owner out of the
+        // workspace they pay for, and a stored false row must not be able to do it either.
+        // The console's own components are the operator's and are not part of this: a workspace admin is a customer,
+        // not the platform. Everything inside their workspace, though, is theirs to see.
+        if (ordered.Any(role => string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase)))
+        {
+            foreach (var component in ComponentRegistry.All)
+            {
+                if (string.Equals(component.ModuleKey, ComponentRegistry.PlatformModule, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                result[component.Key] = new ResolvedComponent(component.Key, true, "admin", null);
+            }
+
+            foreach (var component in ComponentRegistry.All.Where(c =>
+                         string.Equals(c.ModuleKey, ComponentRegistry.PlatformModule, StringComparison.OrdinalIgnoreCase)))
+                result[component.Key] = new ResolvedComponent(component.Key,
+                    ComponentRegistry.DefaultVisible(component.Key, component.ModuleKey, ordered), "default", null);
+
+            return result;
+        }
+
         foreach (var component in ComponentRegistry.All)
         {
             var own = userId is null

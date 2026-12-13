@@ -1,4 +1,5 @@
 using Enhance.Api.Common;
+using Enhance.Api.Features.Permissions;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -96,17 +97,28 @@ public static class ContentEndpoints
         .WithName("GetContentPage")
         .AllowAnonymous();
 
-        // Editing the site's content is the workspace's job, not every staff member's.
-        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager");
+        // Both gates stand: the Manager policy is the role floor, and the component is what an admin can hand to
+        // somebody below it. Sales is refused by the policy, and the component can be granted or withdrawn.
+        var admin = app.MapGroup("/admin/content").WithTags("Admin: Content").RequireAuthorization("Manager")
+            .RequireComponent(ComponentRegistry.AdminContent);
 
-        admin.MapGet("/pages/{slug}", async (string slug, AppDbContext db, CancellationToken ct) =>
+        // The console edits a page one language at a time, so this read answers in the language it is asked for, the
+        // same way the public read does. Without the language the screen showed the default-language text while every
+        // save wrote the language in the dropdown: an owner typing Arabic was reading English over his own words, and
+        // changing the dropdown reloaded nothing.
+        admin.MapGet("/pages/{slug}", async (string slug, AppDbContext db, LanguageCatalog languages, HttpContext http,
+            CancellationToken ct, string? lang = null) =>
         {
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, ContentNamespaces, ct);
+
             var page = await db.SitePages.AsNoTracking()
                 .Include(p => p.Sections.OrderBy(s => s.SortOrder))
                 .ThenInclude(s => s.Items.OrderBy(i => i.SortOrder))
                 .FirstOrDefaultAsync(p => p.Slug == slug, ct);
             if (page is null) return ApiResults.NotFound($"Page '{slug}' was not found.");
-            return Results.Ok(MapPage(page, Localizer.Empty));
+            return Results.Ok(MapPage(page, loc));
         });
 
         admin.MapGet("/pages", async (AppDbContext db, CancellationToken ct) =>

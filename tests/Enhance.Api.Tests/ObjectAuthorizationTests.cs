@@ -149,6 +149,13 @@ public sealed class ObjectAuthorizationTests
         // and the manager who edits the site is let in. The catalogue reads below stay open to the workspace.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.GetAsync("/api/admin/media?pageSize=5", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        // The media library and the page text used to be a salesperson's to read, and a broker's sidebar showed them
+        // because the API said yes. The policy moved to Manager, so the server refuses and the sidebar hides them with
+        // no change on the front.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync("/api/admin/media?pageSize=5", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        // Editing the workspace's own words is the manager's job: the site text, the hero and the navigation answer
+        // 403 to a salesperson now that admin.content defaults to the console's two roles.
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.GetAsync("/api/admin/content/settings", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
         Assert.Equal(HttpStatusCode.OK,

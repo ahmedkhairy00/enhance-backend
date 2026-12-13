@@ -567,7 +567,7 @@ public sealed class TeamScopeTests
     }
 
     [Fact]
-    public async Task An_enquiry_that_names_no_unit_goes_to_the_admin_once_the_workspace_has_teams()
+    public async Task An_enquiry_that_names_no_unit_goes_to_a_broker_even_once_the_workspace_has_teams()
     {
         using var api = new Api(_factory);
         var workspace = await FixtureAsync(api);
@@ -583,12 +583,20 @@ public sealed class TeamScopeTests
         var team = await TeamAsync(api, workspace, "Routing team", workspace.ManagerA);
         await MoveAsync(api, workspace, workspace.BrokerA, team);
 
-        // With a team in the workspace and no unit on the enquiry, nobody's team owns it: it goes to the admin
-        // rather than to whichever desk happens to be free.
+        // With a team in the workspace and no unit on the enquiry, no team owns it. It still goes to a broker: the
+        // least busy one across the workspace, never to the owner. This is the rule that was changed, and the
+        // reason string says which pool chose the person.
         var after = await api.PostAsync("/api/leads", new { name = "Visitor Two", email = "two@example.com" },
             null, workspace.Slug);
         Assert.Equal(HttpStatusCode.Created, after.StatusCode);
-        Assert.Equal("Scope Owner", (await after.BodyAsync()).GetProperty("owner").GetString());
+        var afterOwner = (await after.BodyAsync()).GetProperty("owner").GetString();
+        Assert.NotEqual("Scope Owner", afterOwner);
+        Assert.False(string.IsNullOrWhiteSpace(afterOwner));
+
+        var listed = await (await api.GetAsync("/api/admin/leads?pageSize=50", workspace.Token, workspace.Slug)).BodyAsync();
+        var routed = listed.GetProperty("items").EnumerateArray()
+            .First(l => (l.GetProperty("name").GetString() ?? string.Empty) == "Visitor Two");
+        Assert.Contains("across the workspace", routed.GetProperty("routingReason").GetString());
     }
 
     [Fact]

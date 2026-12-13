@@ -57,7 +57,7 @@ public sealed class ReportsAccessTests
 
         foreach (var key in new[]
                  {
-                     "admin.users", "admin.campaigns", "admin.permissions", "admin.reports", "admin.reports.scheduled",
+                     "admin.users", "admin.permissions", "admin.reports", "admin.reports.scheduled",
                      // The library is the site's content, and the site belongs to the people who edit it.
                      "admin.media"
                  })
@@ -65,7 +65,8 @@ public sealed class ReportsAccessTests
 
         // The components a broker does hold stay visible, so this is a correction and not a blanket switch-off.
         // Their own report is one of them: the team's set and their own book are two permissions, not one.
-        foreach (var key in new[] { "admin.overview", "admin.contracts", "admin.reports.mine" })
+        // A broker composes campaigns now, to his own book and his own VIPs: the component is his, the audience is not.
+        foreach (var key in new[] { "admin.overview", "admin.contracts", "admin.reports.mine", "admin.campaigns" })
             Assert.True(Visible(sales, key), $"{key} reads hidden for a broker, whose routes let them in");
 
         var manager = await (await api.GetAsync("/api/permissions/me", _factory.ManagerToken, ApiFactory.AlphaSlug)).BodyAsync();

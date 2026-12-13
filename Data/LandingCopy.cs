@@ -409,7 +409,7 @@ public static class LandingCopy
         new("home", "hero", 1, "title", "Direct advisors", "Direct advisors", "مستشارون مباشرون", "Asesores directos", "Conseillers directs", "Direkte Berater"),
         new("home", "hero", 1, "body", "You talk to the advisor who knows the building.", "You talk to the advisor who knows the building.", "تتحدث إلى المستشار الذي يعرف المبنى.", "Habla con el asesor que conoce el edificio.", "Vous parlez au conseiller qui connaît l'immeuble.", "Sie sprechen mit dem Berater, der das Gebäude kennt."),
         new("home", "hero", 2, "title", "Clear pricing", "Clear pricing", "أسعار واضحة", "Precios claros", "Prix clairs", "Klare Preise"),
-        new("home", "hero", 2, "body", "Price, fees and payment plan stated up front.", "Price, fees and payment plan stated up front.", "السعر والرسوم وخطة السداد معلنة من البداية.", "Precio, gastos y plan de pago indicados desde el principio.", "Prix, frais et échéancier annoncés dès le départ.", "Preis, Gebühren und Zahlungsplan von Anfang an genannt."),
+        new("home", "hero", 2, "body", "Price, currency and status stated up front.", "Price, currency and status stated up front.", "السعر والعملة والحالة معلنة من البداية.", "Precio, moneda y estado indicados desde el principio.", "Prix, devise et statut annoncés dès le départ.", "Preis, Währung und Status von Anfang an genannt."),
 
         new("home", "stats", 0, "label", "Properties", "Properties", "عقارات", "Propiedades", "Biens", "Objekte"),
         new("home", "stats", 1, "label", "Projects", "Projects", "مشاريع", "Proyectos", "Projets", "Projekte"),

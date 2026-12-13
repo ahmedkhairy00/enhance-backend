@@ -46,9 +46,16 @@ public sealed class AudienceExposureTests
     {
         using var api = new Api(_factory);
 
-        // Neither the audience sizes nor the composer: a campaign speaks for the company to its own customers, and
-        // the customer and lead base is not a salesperson's list to enumerate.
-        foreach (var token in new[] { _factory.SalesToken, _factory.EditorToken, _factory.CustomerToken })
+        // A broker now composes, so he is answered with the audiences he may use and nothing else: his own enquiries
+        // and his own VIPs. The workspace's staff, its role list and typed addresses are not his to enumerate, and they
+        // come back as unavailable rather than as counts. An Editor and a Customer still reach neither.
+        var broker = await (await api.GetAsync("/api/admin/audiences", _factory.SalesToken, ApiFactory.AlphaSlug)).BodyAsync();
+        Assert.Equal(new[] { "leads", "vip" },
+            broker.GetProperty("allowedAudiences").EnumerateArray().Select(v => v.GetString()!).ToArray());
+        Assert.Equal(0, broker.GetProperty("users").GetInt32());
+        Assert.Empty(broker.GetProperty("roles").EnumerateArray());
+
+        foreach (var token in new[] { _factory.EditorToken, _factory.CustomerToken })
         {
             var refused = await api.GetAsync("/api/admin/audiences", token, ApiFactory.AlphaSlug);
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
@@ -60,6 +67,14 @@ public sealed class AudienceExposureTests
             }, token, ApiFactory.AlphaSlug);
             Assert.Equal(HttpStatusCode.Forbidden, draft.StatusCode);
         }
+
+        // A broker reaches the composer but cannot address the workspace from it.
+        var brokerDraft = await api.PostAsync("/api/admin/campaigns", new
+        {
+            name = "Not mine to send", subject = "Not mine to send",
+            blocks = new object[] { new { type = "text", text = "Hello." } }, audience = "everyone"
+        }, _factory.SalesToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.BadRequest, brokerDraft.StatusCode);
 
         var anonymous = await api.GetAsync("/api/admin/audiences", null, ApiFactory.AlphaSlug);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);

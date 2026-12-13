@@ -168,6 +168,18 @@ public sealed class CampaignWorker : BackgroundService
     {
         var result = new List<(string, string?)>();
 
+        // The second line: the same rule the composer and the write enforce, applied at the moment the list is built,
+        // so a campaign queued before the rule existed cannot mail a workspace from a broker's account.
+        var composerRoles = await (
+            from userRole in db.UserRoles
+            join role in db.Roles on userRole.RoleId equals role.Id
+            where userRole.UserId == campaign.CreatedByUserId
+            select role.Name).ToListAsync(ct);
+        // Nothing is sent and the campaign completes with no recipients: a refusal that stops a broker mailing a
+        // workspace is worth more than a log line nobody reads at three in the morning.
+        if (!Enhance.Api.Features.Email.CampaignAudienceRules.MayUse(composerRoles, campaign.Audience))
+            return result;
+
         // A campaign composed by a team's manager reaches that team and no further: the team recorded on the campaign
         // when it was queued is the audience it was composed for. An admin's campaign carries no team, so it reaches
         // the workspace exactly as it always did.

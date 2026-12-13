@@ -89,10 +89,24 @@ public sealed class LeadRoutingService
                 if (manager is not null) return (manager, "Manager of the team that owns the unit");
             }
 
-            // No team owns it, so it goes to the admin rather than to whichever desk happens to be free: one team's
-            // enquiry is not another team's work.
+            // No team owns it, which is what a workspace-level enquiry looks like: it names no unit, so it has no
+            // advisor's team and no development's team. It still belongs to a broker. Leaving it with the admin is how
+            // every enquiry from a workspace's own contact page ends up on the owner's desk while the brokers get
+            // none, so the least busy broker in the workspace is chosen across teams first.
+            var broker = await LeastLoadedAsync(await PeopleInRoleAsync("Sales", excludeUserId, ct), ct);
+            if (broker is not null)
+                return (broker, Describe(broker, await OpenCountAsync(broker.Id, ct), "across the workspace"));
+
+            // A workspace with managers and no brokers: the manager carries the book himself rather than the enquiry
+            // sitting on the owner's desk.
+            var managerFree = await LeastLoadedAsync(await PeopleInRoleAsync("Manager", excludeUserId, ct), ct);
+            if (managerFree is not null)
+                return (managerFree,
+                    Describe(managerFree, await OpenCountAsync(managerFree.Id, ct), "across the workspace, no broker free"));
+
+            // Nobody sells in this workspace at all: the admin is the last resort, not the first.
             var admin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
-            if (admin is not null) return (admin, "No team owns it, so it goes to the admin");
+            if (admin is not null) return (admin, "No salesperson is available, so it goes to the admin");
 
             return (null, "Unowned: waiting for the admin to assign");
         }
@@ -112,6 +126,22 @@ public sealed class LeadRoutingService
 
     private static string Describe(AppUser person, int load, string where) =>
         load == 0 ? $"First in the rotation {where}" : $"Least loaded {where} ({load} open)";
+
+    /// <summary>
+    /// The active people in one role, oldest account first. Used where the choice is about what a person does rather
+    /// than where they sit: a workspace-level enquiry belongs to a broker, and a manager only when there is no broker.
+    /// </summary>
+    private async Task<List<AppUser>> PeopleInRoleAsync(string roleName, Guid? excludeUserId, CancellationToken ct)
+    {
+        var roleIds = await (
+            from userRole in _db.UserRoles
+            join role in _db.Roles on userRole.RoleId equals role.Id
+            where role.Name == roleName
+            select userRole.UserId).ToListAsync(ct);
+
+        var people = await _db.Users.AsNoTracking().Where(user => user.IsActive).ToListAsync(ct);
+        return people.Where(user => roleIds.Contains(user.Id) && user.Id != excludeUserId).ToList();
+    }
 
     /// <summary>The people who take enquiries on a team, or on the whole workspace when no team is named.</summary>
     private async Task<List<AppUser>> StaffAsync(Guid? teamId, Guid? excludeUserId, CancellationToken ct)
@@ -270,7 +300,7 @@ public sealed class LeadRoutingService
               <tr><td><strong>Email</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Email)}</td></tr>
               <tr><td><strong>Phone</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Phone ?? "not given")}</td></tr>
               <tr><td><strong>Property</strong></td><td>{System.Net.WebUtility.HtmlEncode(propertyTitle ?? "general enquiry")}</td></tr>
-              <tr><td><strong>Why you</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.RoutingReason ?? "rotation")}</td></tr>
+              <tr><td><strong>Why you</strong></td><td>{System.Net.WebUtility.HtmlEncode(LeadRoutingService.For(lead.RoutingReason))}</td></tr>
               <tr><td><strong>Next step</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.NextStep ?? "Call the customer")}</td></tr>
               {AssistantRows(lead)}
             </table>
@@ -287,5 +317,38 @@ public sealed class LeadRoutingService
         {
             _log.LogWarning(ex, "Could not notify {Owner} about lead {Lead}", owner.Email, lead.Id);
         }
+    }
+
+    /// <summary>
+    /// The reason a person reads, as opposed to the one the board keeps. The stored reason names the rule that ran
+    /// ("Least loaded across the workspace (1 open)"); a broker opening his email wants a sentence about him, and a
+    /// rule that no longer exists - "No team owns it, so it goes to the admin" - must never be what he is shown.
+    /// </summary>
+    public static string For(string? reason)
+    {
+        var text = (reason ?? string.Empty).Trim();
+        if (text.Length == 0) return "The enquiry came to you from the workspace rotation.";
+
+        if (text.StartsWith("Owner of the project", StringComparison.OrdinalIgnoreCase))
+            return "You run the development this enquiry is about.";
+        if (text.StartsWith("Advisor on the property", StringComparison.OrdinalIgnoreCase))
+            return "You are the advisor on this property.";
+        if (text.Contains("Manager of the team", StringComparison.OrdinalIgnoreCase))
+            return "You manage the team that works this development.";
+        if (text.Contains("no broker free", StringComparison.OrdinalIgnoreCase))
+            return "No broker was free, so as the manager on duty it came to you.";
+        if (text.Contains("across the workspace", StringComparison.OrdinalIgnoreCase))
+            return "You have the fewest open enquiries in the workspace.";
+        if (text.Contains("No salesperson is available", StringComparison.OrdinalIgnoreCase))
+            return "Nobody else was free to take it, so it came to you.";
+        if (text.Contains("waiting for the admin", StringComparison.OrdinalIgnoreCase))
+            return "It is waiting to be handed to someone.";
+        if (text.Contains("No team member available", StringComparison.OrdinalIgnoreCase))
+            return "It came to you because nobody else was available.";
+        if (text.StartsWith("First in the rotation", StringComparison.OrdinalIgnoreCase))
+            return "It is your turn in the rotation.";
+
+        // A reason this build does not know: say the neutral truth rather than print an internal rule at a broker.
+        return "It came to you from the workspace rotation.";
     }
 }

@@ -47,6 +47,27 @@ public static class ComponentRegistry
 
     public const string AdminListings = "admin.listings";
 
+    /// <summary>
+    /// Creating an account. It is a privilege rather than a role, on purpose: an admin hands it to a manager who is
+    /// hiring, and takes it back the same way. Creating is separate from reading the people list, because reading who
+    /// works here and deciding who may join are two different amounts of trust.
+    /// </summary>
+    public const string AdminAccountsCreate = "admin.accounts.create";
+
+    /// <summary>
+    /// Adding a development. The second of the two abilities an admin hands a manager while the owner is away, and it
+    /// is separate from the catalogue: adding a project is not editing somebody else's units.
+    /// </summary>
+    public const string AdminProjectsCreate = "admin.projects.create";
+
+    /// <summary>
+    /// The workspace's own words on its own site: the page sections, the hero, the navigation and the translations
+    /// behind them. Editing the site is the manager's job, not a broker's, so it is on for the two console roles and
+    /// off for a Sales login until an admin grants it. The public site itself is not governed by this switch: a
+    /// visitor reads the site whatever a staff account may edit.
+    /// </summary>
+    public const string AdminContent = "admin.content";
+
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
     public const string AdminContracts = "admin.contracts";
     /// <summary>The enquiry board: the enquiries themselves and the routing board work is handed out from.</summary>
@@ -137,18 +158,29 @@ public static class ComponentRegistry
             StaffRoles),
         new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary.", ManagerRoles),
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
+        new(AdminContent, "Site text and pages", "Admin", "admin",
+            "The workspace's own words on its site: page sections, the hero, the navigation and the translations behind them.",
+            ManagerRoles),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", ManagerRoles),
-        new("admin.campaigns", "Email campaigns", "Admin", "admin", "Campaign builder and sending.", ManagerRoles),
+        new("admin.campaigns", "Email campaigns", "Admin", "admin",
+            "Campaign builder and sending. A broker holds it too, and his audience is his own book and his own VIPs.",
+            AdvisorRoles),
         new(AdminLeads, "Enquiries", "Admin", "admin",
             "The enquiry board and the routing board work is handed out from. A content role writes the site, not a customer's details.",
             AdvisorRoles),
         new(AdminContracts, "Contracts", "Admin", "admin", "Sale and rent contracts, the workspace's own contract wording, the print view and the PDF.", AdvisorRoles),
         new(AdminTeams, "Teams", "Admin", "admin",
-            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ["Admin"]),
+            "The teams a workspace works in: who manages each one and who is on it. A person is on one team.", ManagerRoles),
         new("admin.users", "Users and roles", "Admin", "admin", "Team members and their roles.", ["Admin"]),
-        new(AdminListings, "Create and edit listings", "Admin", "admin",
-            "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it once it is granted.",
+        new(AdminProjectsCreate, "Add projects", "Admin", "admin",
+            "Adding a development to the catalogue. An admin grants it to a manager while the owner is away, and can take it back the same way.",
             ["Admin"]),
+        new(AdminAccountsCreate, "Create accounts", "Admin", "admin",
+            "Adding a person to the workspace. An admin grants it to a manager who is hiring; the role he may hand out is always below his own.",
+            ["Admin"]),
+        new(AdminListings, "Create and edit listings", "Admin", "admin",
+            "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it by default, because the catalogue is what he runs.",
+            ManagerRoles),
         new(AdminPermissions, "Component permissions", "Admin", "admin", "This screen.", ["Admin"]),
         // There is deliberately no component for the plan and subscription screen. Its only route is the plan snapshot
         // the front reads for every staff role, so a switch over it could not change anything a workspace can see or
