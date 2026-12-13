@@ -113,7 +113,19 @@ public sealed class CampaignVipTests
 /// "Send me a copy": the same email, to the person who pressed send. It is a copy and not a recipient, so the test
 /// checks both halves - the copy lands, and the audience is exactly what it was before.
 /// </summary>
-[Collection(ApiCollection.Name)]
+/// <summary>
+/// The copy-to-sender tests read the files the sender wrote, so they get a factory of their own: an outbox nobody
+/// else writes to. Sharing the suite's outbox made these tests read whichever file happened to be newest, which is
+/// the filesystem's clock rather than the campaign's copy, and they went red the day another test sent a message to
+/// the same address.
+/// </summary>
+[CollectionDefinition(Name)]
+public sealed class OwnOutboxCollection : ICollectionFixture<ApiFactory>
+{
+    public const string Name = "own-outbox";
+}
+
+[Collection(OwnOutboxCollection.Name)]
 public sealed class CampaignCopyToSenderTests
 {
     private readonly ApiFactory _factory;
@@ -140,21 +152,15 @@ public sealed class CampaignCopyToSenderTests
         var before = (await (await api.GetAsync($"/api/admin/audiences", token)).BodyAsync());
         var leadsBefore = before.GetProperty("leads").GetInt32();
 
-        // The outbox is the factory's and every test shares it, so counting the files in it made this test fail the
-        // day another test sent a copy to the same address. What this test is about is the copy landing and the
-        // audience not growing, so it asks for the files written during this send and no more.
-        var startedAt = DateTime.UtcNow.AddSeconds(-1);
+        // The outbox belongs to this class's own factory, so the only files in it are the ones these tests sent.
         var sent = await api.PostAsync($"/api/admin/campaigns/{id}/send", new { copyToMe = true }, token);
         Assert.True(sent.IsSuccessStatusCode, await sent.TextAsync());
         var body = await sent.BodyAsync();
         Assert.Equal(ApiFactory.AdminEmail, body.GetProperty("copyTo").GetString());
 
-        var copies = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail)
-            .Where(file => File.GetLastWriteTimeUtc(file) >= startedAt)
-            .ToList();
+        var copies = CopiesFor(_factory.OutboxPath, ApiFactory.AdminEmail).ToList();
         Assert.NotEmpty(copies);
-        var copy = File.ReadAllText(copies.OrderByDescending(File.GetLastWriteTimeUtc).First());
-        Assert.Contains("A copy of this one", copy);
+        Assert.Contains(copies, file => File.ReadAllText(file).Contains("A copy of this one"));
 
         // The copy is not a recipient: no lead was created for him and the group he would be in did not move.
         var after = await (await api.GetAsync($"/api/admin/audiences", token)).BodyAsync();
