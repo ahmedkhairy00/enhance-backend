@@ -104,11 +104,22 @@ public sealed class ContractPdfWriter
                                 continue;
                             }
 
-                            column.Item().PaddingBottom(5).Text(text =>
+                            // The paragraph's own direction, decided line by line the way the print view decides it: a
+                            // line that begins with a clause number begins with a digit, and a digit carries no
+                            // direction of its own, so a paragraph drawn in one fixed direction prints the sentence
+                            // first and leaves the number at the far end of the clause. The direction has to sit on the
+                            // item the text is drawn in - the same thing the footer stamp needed - because a style or a
+                            // span carries no base direction the layout engine acts on. Deciding per line also keeps an
+                            // English clause inside an Arabic paper reading left to right.
+                            var lineRtl = string.Equals(ContractPlaceholders.Direction(line, document.Direction), "rtl",
+                                StringComparison.OrdinalIgnoreCase);
+                            var item = column.Item().PaddingBottom(5);
+                            item = lineRtl ? item.ContentFromRightToLeft() : item.ContentFromLeftToRight();
+                            item.Text(text =>
                             {
                                 text.DefaultTextStyle(style => style.FontFamily(FontFamily).FontSize(11).LineHeight(1.55f)
                                     .FontColor(Colors.Grey.Darken4));
-                                if (rtl) text.AlignRight();
+                                if (lineRtl) text.AlignRight();
                                 text.Span(line);
                             });
                         }
