@@ -80,6 +80,24 @@ public sealed class EnquiryHandoverTests
     }
 
     [Fact]
+    public async Task Two_presses_are_one_enquiry_even_when_the_visitor_left_no_message()
+    {
+        using var api = new Api(_factory);
+        var email = $"no-message-{Guid.NewGuid():N}@example.com";
+        object bare() => new { name = "Nour Hassan", email, phone = "+201000000003", source = "website" };
+
+        Assert.Equal(HttpStatusCode.Created, (await api.PostAsync("/api/leads", bare())).StatusCode);
+        var second = await api.PostAsync("/api/leads", bare());
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.True((await second.BodyAsync()).TryGetProperty("duplicate", out var flagged) && flagged.GetBoolean());
+
+        var board = await (await api.GetAsync("/api/admin/leads?pageSize=100", _factory.OperatorToken,
+            ApiFactory.AlphaSlug)).BodyAsync();
+        Assert.Equal(1, board.GetProperty("items").EnumerateArray()
+            .Count(row => string.Equals(row.GetProperty("email").GetString(), email, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
     public async Task Handing_an_enquiry_over_records_who_did_it_and_refuses_a_stale_board()
     {
         using var api = new Api(_factory);

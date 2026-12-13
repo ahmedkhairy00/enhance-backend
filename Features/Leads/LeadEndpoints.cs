@@ -179,7 +179,10 @@ public static class LeadEndpoints
                 .Where(existing => existing.Email == lead.Email
                                    && existing.PropertyId == lead.PropertyId
                                    && existing.ProjectId == lead.ProjectId
-                                   && existing.Message == lead.Message
+                                   // A message is optional, and SQL never matches NULL to NULL: an enquiry with no
+                                   // message would never be seen as the same one twice.
+                                   && (existing.Message == lead.Message ||
+                                       (existing.Message == null && lead.Message == null))
                                    && existing.CreatedAt >= justNow)
                 .OrderByDescending(existing => existing.CreatedAt)
                 .FirstOrDefaultAsync(ct);
@@ -212,7 +215,9 @@ public static class LeadEndpoints
                 FromOwnerId = null,
                 ToOwnerId = lead.OwnerId,
                 ByUserId = null,
-                ByUserName = "The routing rule",
+                // No name: the routing rule is not a person, and "The routing rule" printed in an Arabic console is
+                // an internal phrase in the wrong language. The row still records the move - by nobody, at that time.
+                ByUserName = string.Empty,
                 At = lead.AssignedAt ?? DateTimeOffset.UtcNow,
                 Reason = lead.RoutingReason ?? string.Empty
             });
