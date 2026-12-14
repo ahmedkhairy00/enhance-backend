@@ -25,8 +25,8 @@ public static class MediaMapper
         media.Id,
         media.Kind.ToString().ToLowerInvariant(),
         media.Status.ToString().ToLowerInvariant(),
-        storage.PublicUrl(media.StorageKey),
-        string.IsNullOrWhiteSpace(media.PosterKey) ? null : storage.PublicUrl(media.PosterKey),
+        MediaAddress.Of(media, storage),
+        MediaAddress.Poster(media, storage),
         media.Lqip,
         media.Width,
         media.Height,
@@ -35,6 +35,6 @@ public static class MediaMapper
         media.Error,
         media.Variants
             .OrderBy(v => v.Width)
-            .Select(v => new MediaVariantDto(v.Label, v.Width, v.Height, storage.PublicUrl(v.StorageKey), v.ContentType))
+            .Select(v => new MediaVariantDto(v.Label, v.Width, v.Height, MediaAddress.Of(v, storage), v.ContentType))
             .ToList());
 }

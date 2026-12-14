@@ -250,7 +250,7 @@ public static class CampaignBlockRenderer
                 string.IsNullOrWhiteSpace(project.District) ? project.City : $"{project.City} · {project.District}",
                 facts.Count == 0 ? project.Status.ToString() : string.Join(" · ", facts),
                 $"{options.PublicWebUrl.TrimEnd('/')}/projects/{project.Slug}",
-                cover is null ? null : storage.PublicUrl(cover.StorageKey));
+                MediaAddress.Of(cover, storage));
         }
 
         return result;
@@ -290,7 +290,7 @@ public static class CampaignBlockRenderer
                 $"{property.Price:N0} {property.Currency}",
                 facts.Count == 0 ? property.Status.ToString() : string.Join(" · ", facts),
                 $"{options.PublicWebUrl.TrimEnd('/')}/properties/{property.Slug}",
-                cover is null ? null : storage.PublicUrl(cover.StorageKey));
+                MediaAddress.Of(cover, storage));
         }
 
         return result;

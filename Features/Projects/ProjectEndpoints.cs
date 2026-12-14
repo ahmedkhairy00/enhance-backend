@@ -86,7 +86,7 @@ public static class ProjectEndpoints
                 {
                     var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
                     return new PropertyBriefDto(p.Id, p.Slug, loc.T("property", p.Id.ToString(), "title", p.Title), p.Price, p.Currency,
-                        p.Bedrooms, p.AreaSqm, cover is null ? null : storage.PublicUrl(cover.StorageKey));
+                        p.Bedrooms, p.AreaSqm, MediaAddress.Of(cover, storage));
                 }).ToList();
 
             var dto = new ProjectDetailDto(project.Id, project.Slug,
@@ -261,7 +261,7 @@ public static class ProjectEndpoints
         var key = p.Id.ToString();
         // A cover in the media collection wins; a project with none falls back to its own stored photograph.
         var cover = p.Media.OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder).FirstOrDefault();
-        var coverUrl = cover is null ? p.ImageUrl : storage.PublicUrl(cover.StorageKey);
+        var coverUrl = cover is null ? p.ImageUrl : MediaAddress.Of(cover, storage);
         var description = loc.T("project", key, "description", p.Description);
         return new ProjectSummaryDto(p.Id, p.Slug, loc.T("project", key, "name", p.Name),
             string.IsNullOrWhiteSpace(description) ? null : (description.Length > 180 ? description[..180].TrimEnd() + "..." : description),
