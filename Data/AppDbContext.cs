@@ -37,6 +37,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
     public DbSet<MediaVariant> MediaVariants => Set<MediaVariant>();
     public DbSet<Lead> Leads => Set<Lead>();
+    public DbSet<LeadAssignment> LeadAssignments => Set<LeadAssignment>();
     public DbSet<Viewing> Viewings => Set<Viewing>();
     public DbSet<Contract> Contracts => Set<Contract>();
     public DbSet<ContractTemplate> ContractTemplates => Set<ContractTemplate>();
@@ -256,6 +257,15 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
             e.Property(x => x.NextStep).HasMaxLength(300);
             e.HasIndex(x => new { x.OwnerId, x.Status });
             e.HasIndex(x => x.NextStepDueAt);
+        });
+
+        // How an enquiry got to the desk it is on. Read newest-first per enquiry, so the index leads with the lead.
+        b.Entity<LeadAssignment>(e =>
+        {
+            e.Property(x => x.ByUserName).HasMaxLength(160);
+            e.Property(x => x.Reason).HasMaxLength(200);
+            e.HasIndex(x => new { x.LeadId, x.At });
+            e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<Viewing>(e =>
@@ -515,6 +525,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<MediaAsset>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<MediaVariant>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<Lead>().HasQueryFilter(e => e.DeletedAt == null && (CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId));
+        b.Entity<LeadAssignment>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<EmailCampaign>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<EmailRecipient>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);
         b.Entity<EmailSuppression>().HasQueryFilter(e => CurrentOwnerAccountId == Guid.Empty && CurrentTenantId == Guid.Empty || e.TenantId == CurrentTenantId);

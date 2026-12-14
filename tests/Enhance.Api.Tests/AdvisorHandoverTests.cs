@@ -38,8 +38,9 @@ public sealed class AdvisorHandoverTests
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var id = (await created.BodyAsync()).GetProperty("id").GetGuid();
 
+        // The hand-over answers with the row it now holds, so a screen shows the move instead of assuming it.
         var assigned = await api.PutAsync($"/api/admin/leads/{id}/owner", new { ownerId }, _factory.OperatorToken);
-        Assert.Equal(HttpStatusCode.NoContent, assigned.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
         return id;
     }
 

@@ -217,6 +217,7 @@ public static class RouteManifest
         new("POST", "/api/admin/content/translations", Auth.Manager, "/api/admin/content/translations"),
         new("GET", "/api/admin/leads/", Auth.Staff, "/api/admin/leads"),
         new("GET", "/api/admin/leads/routing", Auth.Staff, "/api/admin/leads/routing"),
+        new("GET", "/api/admin/leads/assignable", Auth.Staff, "/api/admin/leads/assignable"),
         new("PUT", "/api/admin/leads/{id:guid}/next-step", Auth.Staff, "/api/admin/leads/11111111-2222-3333-4444-555555555555/next-step"),
         new("PUT", "/api/admin/leads/{id:guid}/owner", Auth.Staff, "/api/admin/leads/11111111-2222-3333-4444-555555555555/owner"),
         new("PATCH", "/api/admin/leads/{id:guid}/status", Auth.Staff, "/api/admin/leads/11111111-2222-3333-4444-555555555555/status"),

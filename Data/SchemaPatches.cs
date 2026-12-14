@@ -172,6 +172,43 @@ BEGIN
 END
 """;
 
+    // How an enquiry got to the desk it is on: one row per move, written by the routing rule and by every hand that
+    // moved it after. A database created before this table existed gets it here, the same way as the ones below.
+    private const string LeadAssignmentsSqlite = """
+CREATE TABLE IF NOT EXISTS "LeadAssignments" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_LeadAssignments" PRIMARY KEY,
+    "TenantId" TEXT NOT NULL,
+    "LeadId" TEXT NOT NULL,
+    "FromOwnerId" TEXT NULL,
+    "ToOwnerId" TEXT NULL,
+    "ByUserId" TEXT NULL,
+    "ByUserName" TEXT NOT NULL,
+    "At" TEXT NOT NULL,
+    "Reason" TEXT NOT NULL,
+    CONSTRAINT "FK_LeadAssignments_Leads_LeadId" FOREIGN KEY ("LeadId") REFERENCES "Leads" ("Id") ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS "IX_LeadAssignments_LeadId_At" ON "LeadAssignments" ("LeadId", "At");
+""";
+
+    private const string LeadAssignmentsSqlServer = """
+IF OBJECT_ID(N'[LeadAssignments]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [LeadAssignments] (
+        [Id] uniqueidentifier NOT NULL CONSTRAINT [PK_LeadAssignments] PRIMARY KEY,
+        [TenantId] uniqueidentifier NOT NULL,
+        [LeadId] uniqueidentifier NOT NULL,
+        [FromOwnerId] uniqueidentifier NULL,
+        [ToOwnerId] uniqueidentifier NULL,
+        [ByUserId] uniqueidentifier NULL,
+        [ByUserName] nvarchar(160) NOT NULL,
+        [At] datetimeoffset NOT NULL,
+        [Reason] nvarchar(200) NOT NULL,
+        CONSTRAINT [FK_LeadAssignments_Leads_LeadId] FOREIGN KEY ([LeadId]) REFERENCES [Leads] ([Id]) ON DELETE CASCADE
+    );
+    CREATE INDEX [IX_LeadAssignments_LeadId_At] ON [LeadAssignments] ([LeadId], [At]);
+END
+""";
+
     // Whole tables that a database created before them does not have. Both scripts are idempotent.
     // Teams: the record, its one manager, and nothing on the person beyond the TeamId column above.
     private const string TeamsSqlite = """
@@ -572,6 +609,7 @@ END
             await db.Database.ExecuteSqlRawAsync(ContractsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(TeamsSqlite, ct);
+            await db.Database.ExecuteSqlRawAsync(LeadAssignmentsSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(PasswordResetSqlite, ct);
             await db.Database.ExecuteSqlRawAsync(OwnerResetSqlite, ct);
         }
@@ -581,6 +619,7 @@ END
             await db.Database.ExecuteSqlRawAsync(ContractsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(DevelopersSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(TeamsSqlServer, ct);
+            await db.Database.ExecuteSqlRawAsync(LeadAssignmentsSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(PasswordResetSqlServer, ct);
             await db.Database.ExecuteSqlRawAsync(OwnerResetSqlServer, ct);
         }

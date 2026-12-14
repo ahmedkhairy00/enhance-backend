@@ -87,6 +87,13 @@ public sealed class LeadRoutingService
 
                 var manager = await TeamManagerAsync(team, excludeUserId, ct);
                 if (manager is not null) return (manager, "Manager of the team that owns the unit");
+
+                // A team with no manager, and nobody on it free to take the work. It goes to the admin rather than to
+                // another team's desk: the admin is told about every enquiry anyway, so a team without a manager
+                // loses nothing by the enquiry landing on the desk that already has the copy.
+                var fallbackAdmin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
+                if (fallbackAdmin is not null)
+                    return (fallbackAdmin, "The team that owns the unit has no manager, so it goes to the admin");
             }
 
             // No team owns it, which is what a workspace-level enquiry looks like: it names no unit, so it has no
@@ -289,34 +296,94 @@ public sealed class LeadRoutingService
         catch { return string.Empty; }
     }
 
-    public async Task NotifyOwnerAsync(Lead lead, AppUser owner, string? propertyTitle, string? brand, CancellationToken ct = default)
+    /// <summary>
+    /// The enquiry as an email body. One body, two audiences: the owner reads why it came to him, the admin reads
+    /// that it arrived and whose desk it is on. Splitting the copy into two templates would let the two drift, and
+    /// the admin's copy is the one nobody would notice going stale.
+    /// </summary>
+    private static string MailBody(Lead lead, string? propertyTitle, string? ownerName, bool toOwner)
     {
-        if (string.IsNullOrWhiteSpace(owner.Email)) return;
-
-        var body = $"""
-            <p>A new enquiry is yours to work.</p>
+        var who = toOwner
+            ? "A new enquiry is yours to work."
+            : $"A new enquiry came in. {System.Net.WebUtility.HtmlEncode(ownerName ?? "Nobody")} has it.";
+        return $"""
+            <p>{who}</p>
             <table cellpadding="6" cellspacing="0" style="font-size:14px">
               <tr><td><strong>Name</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Name)}</td></tr>
               <tr><td><strong>Email</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Email)}</td></tr>
               <tr><td><strong>Phone</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.Phone ?? "not given")}</td></tr>
               <tr><td><strong>Property</strong></td><td>{System.Net.WebUtility.HtmlEncode(propertyTitle ?? "general enquiry")}</td></tr>
-              <tr><td><strong>Why you</strong></td><td>{System.Net.WebUtility.HtmlEncode(LeadRoutingService.For(lead.RoutingReason))}</td></tr>
+              {(toOwner ? $"<tr><td><strong>Why you</strong></td><td>{System.Net.WebUtility.HtmlEncode(LeadRoutingService.For(lead.RoutingReason))}</td></tr>" : "")}
               <tr><td><strong>Next step</strong></td><td>{System.Net.WebUtility.HtmlEncode(lead.NextStep ?? "Call the customer")}</td></tr>
               {AssistantRows(lead)}
             </table>
             <p>{(string.IsNullOrWhiteSpace(lead.Message) ? "" : "They wrote: " + System.Net.WebUtility.HtmlEncode(lead.Message))}</p>
-            <p>When you speak to them, tell them about the current offers on this project and set the next step in the back office.</p>
+            <p>{(toOwner ? "When you speak to them, tell them about the current offers on this project and set the next step in the back office." : "Hand it to somebody else, or work it yourself, from the enquiry board.")}</p>
             """;
+    }
+
+    /// <summary>
+    /// Tells the person who owns the enquiry. Returns whether a message actually went out: the caller no longer has
+    /// to guess, and a failure is logged as an error rather than a warning nobody reads.
+    /// </summary>
+    public async Task<bool> NotifyOwnerAsync(Lead lead, AppUser owner, string? propertyTitle, string? brand, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(owner.Email)) return false;
 
         try
         {
             await _email.SendAsync(new EmailMessage(owner.Email, owner.FullName,
-                $"New enquiry: {lead.Name} - {propertyTitle ?? "general"}", EmailTemplates.Wrap(brand ?? "Enhance", "An enquiry is assigned to you", body, null, null)), ct);
+                $"New enquiry: {lead.Name} - {propertyTitle ?? "general"}",
+                EmailTemplates.Wrap(brand ?? "Enhance", "An enquiry is assigned to you", MailBody(lead, propertyTitle, owner.FullName, true), null, null)), ct);
+            return true;
         }
         catch (Exception ex)
         {
-            _log.LogWarning(ex, "Could not notify {Owner} about lead {Lead}", owner.Email, lead.Id);
+            _log.LogError(ex, "Could not notify {Owner} about lead {Lead}", owner.Email, lead.Id);
+            return false;
         }
+    }
+
+    /// <summary>
+    /// Tells the workspace's admin that an enquiry arrived, whoever it was routed to. This is the copy that was
+    /// missing: until now the only message an enquiry produced went to the person it was assigned to, so a workspace
+    /// whose enquiries are routed to a broker nobody watches - or to an account with an address that does not exist -
+    /// heard nothing at all. The owner of the enquiry is skipped, so nobody gets the same message twice.
+    /// </summary>
+    public async Task<bool> NotifyAdminAsync(Lead lead, AppUser? owner, string? propertyTitle, string? brand, CancellationToken ct = default)
+    {
+        var adminIds = await (
+            from userRole in _db.UserRoles
+            join role in _db.Roles on userRole.RoleId equals role.Id
+            where role.Name == "Admin"
+            select userRole.UserId).ToListAsync(ct);
+
+        var admins = await _db.Users.AsNoTracking()
+            .Where(user => user.IsActive && adminIds.Contains(user.Id))
+            .ToListAsync(ct);
+
+        var sent = false;
+        foreach (var admin in admins)
+        {
+            if (string.IsNullOrWhiteSpace(admin.Email)) continue;
+            if (owner is not null && (admin.Id == owner.Id ||
+                string.Equals(admin.Email, owner.Email, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            try
+            {
+                await _email.SendAsync(new EmailMessage(admin.Email, admin.FullName,
+                    $"New enquiry: {lead.Name} - {propertyTitle ?? "general"}",
+                    EmailTemplates.Wrap(brand ?? "Enhance", "An enquiry came in", MailBody(lead, propertyTitle, owner?.FullName, false), null, null)), ct);
+                sent = true;
+            }
+            catch (Exception ex)
+            {
+                _log.LogError(ex, "Could not tell {Admin} about lead {Lead}", admin.Email, lead.Id);
+            }
+        }
+
+        return sent;
     }
 
     /// <summary>

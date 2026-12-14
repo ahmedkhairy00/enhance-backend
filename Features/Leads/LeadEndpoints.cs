@@ -21,12 +21,25 @@ public sealed record AssistantContextRequest(decimal? Budget, string? Currency, 
 public sealed record LeadDto(Guid Id, string Name, string Email, string? Phone, string? Message, string Status, bool IsVip,
     string? Source, Guid? PropertyId, string? PropertyTitle, DateTimeOffset CreatedAt,
     Guid? OwnerId, string? OwnerName, string? NextStep, DateTimeOffset? NextStepDueAt, string? RoutingReason,
-    int FollowUpCount, bool IsOverdue, System.Text.Json.JsonElement? AssistantContext);
+    int FollowUpCount, bool IsOverdue, System.Text.Json.JsonElement? AssistantContext,
+    DateTimeOffset? AssignedAt = null, string? LastMovedByName = null);
 
 public sealed record LeadStatusRequest(string Status);
 public sealed record LeadVipRequest(bool IsVip);
-public sealed record AssignLeadRequest(Guid OwnerId);
+
+/// <summary>
+/// Handing an enquiry to somebody, or putting it back in the pool when <paramref name="OwnerId"/> is null.
+///
+/// <para><paramref name="SawOwnerId"/> is the owner the screen was showing when the person chose. It is a string on
+/// purpose: "" means "the board said nobody owns it", an id means "the board said this person does", and null means
+/// the caller did not say - an older screen - so the move is taken at face value. Without it, two people handing the
+/// same enquiry out at once both succeed and the second silently overwrites the first.</para>
+/// </summary>
+public sealed record AssignLeadRequest(Guid? OwnerId, string? SawOwnerId = null);
 public sealed record NextStepRequest(string NextStep, DateTimeOffset? DueAt);
+
+/// <summary>One person an enquiry can be handed to, and how much they are already carrying.</summary>
+public sealed record AssignablePersonDto(Guid Id, string Name, string Email, string Role, int OpenEnquiries);
 public sealed record RoutingRowDto(Guid OwnerId, string Name, string Email, int OpenLeads, int Overdue, int ClosedThisMonth, DateTimeOffset? LastAssignedAt);
 public sealed record RoutingDto(int Unassigned, int Overdue, IReadOnlyList<RoutingRowDto> Team);
 
@@ -46,6 +59,68 @@ public static class LeadEndpoints
 
     private static Guid CurrentUserId(ClaimsPrincipal principal) =>
         Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
+
+    private static string CurrentUserName(ClaimsPrincipal principal) =>
+        principal.FindFirstValue(ClaimTypes.Name) ?? string.Empty;
+
+    /// <summary>
+    /// The roles that can hold an enquiry. An editor writes the site and reads no enquiry, so handing one to an editor
+    /// would create a record nobody can open: the picker offers these three and the API accepts the same three.
+    /// </summary>
+    private static readonly string[] EnquiryRoles = ["Sales", "Manager", "Admin"];
+
+    /// <summary>
+    /// The people an enquiry may be handed to: everyone in the caller's reach who works enquiries, busiest last. This
+    /// is the list the console's picker draws, and it is deliberately the same question the assign endpoint asks, so
+    /// the screen cannot offer a person the server will refuse, or hide one it would accept.
+    /// </summary>
+    private static async Task<List<AssignablePersonDto>> AssignableAsync(AppDbContext db, TeamAccess access, CancellationToken ct)
+    {
+        var people = await (
+            from userRole in db.UserRoles
+            join role in db.Roles on userRole.RoleId equals role.Id
+            where EnquiryRoles.Contains(role.Name!)
+            select new { userRole.UserId, Role = role.Name! }).ToListAsync(ct);
+
+        var rolesById = people
+            .GroupBy(row => row.UserId)
+            .ToDictionary(group => group.Key, group => RankedRole(group.Select(row => row.Role)));
+
+        var ids = rolesById.Keys.ToList();
+        var users = await db.Users.AsNoTracking()
+            .Where(user => user.IsActive && ids.Contains(user.Id))
+            .ToListAsync(ct);
+
+        var open = await db.Leads.AsNoTracking()
+            .Where(lead => lead.OwnerId != null && lead.Status != LeadStatus.Closed && lead.Status != LeadStatus.Spam)
+            .GroupBy(lead => lead.OwnerId!.Value)
+            .Select(group => new { OwnerId = group.Key, Count = group.Count() })
+            .ToListAsync(ct);
+
+        return users
+            .Where(user => access.CoversPerson(user.Id))
+            .Select(user => new AssignablePersonDto(user.Id, user.FullName, user.Email ?? string.Empty,
+                rolesById[user.Id], open.FirstOrDefault(row => row.OwnerId == user.Id)?.Count ?? 0))
+            .OrderBy(row => row.OpenEnquiries)
+            .ThenBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The strongest of a person's roles for the purpose of taking an enquiry, so a manager reads as one.</summary>
+    private static string RankedRole(IEnumerable<string> roles)
+    {
+        var held = roles.ToList();
+        foreach (var role in new[] { "Admin", "Manager", "Sales" })
+            if (held.Contains(role, StringComparer.OrdinalIgnoreCase)) return role;
+        return held.FirstOrDefault() ?? string.Empty;
+    }
+
+    private static async Task<bool> CanTakeEnquiriesAsync(AppDbContext db, Guid userId, CancellationToken ct) =>
+        await (
+            from userRole in db.UserRoles
+            join role in db.Roles on userRole.RoleId equals role.Id
+            where userRole.UserId == userId && EnquiryRoles.Contains(role.Name!)
+            select role.Id).AnyAsync(ct);
 
     /// <summary>
     /// An enquiry carries a visitor's name, phone, email and the assistant transcript. A salesperson or an editor
@@ -95,17 +170,66 @@ public static class LeadEndpoints
                     ? null
                     : JsonSerializer.Serialize(request.AssistantContext, ContextJson)
             };
+            // Two presses of one button are one enquiry. A visitor who taps Send twice, or whose connection retries,
+            // must not fill the board with the same person twice: an identical submission inside a minute is the same
+            // enquiry, and the answer is the row that already exists. Nothing is lost, because the second press asked
+            // for exactly what the first one did.
+            var justNow = DateTimeOffset.UtcNow.AddMinutes(-1);
+            var already = await db.Leads.AsNoTracking()
+                .Where(existing => existing.Email == lead.Email
+                                   && existing.PropertyId == lead.PropertyId
+                                   && existing.ProjectId == lead.ProjectId
+                                   // A message is optional, and SQL never matches NULL to NULL: an enquiry with no
+                                   // message would never be seen as the same one twice.
+                                   && (existing.Message == lead.Message ||
+                                       (existing.Message == null && lead.Message == null))
+                                   && existing.CreatedAt >= justNow)
+                .OrderByDescending(existing => existing.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+            if (already is not null)
+            {
+                var alreadyOwner = already.OwnerId is null ? null :
+                    await db.Users.AsNoTracking().Where(u => u.Id == already.OwnerId)
+                        .Select(u => u.FullName).FirstOrDefaultAsync(ct);
+                return Results.Ok(new
+                {
+                    already.Id,
+                    status = already.Status.ToString().ToLowerInvariant(),
+                    owner = alreadyOwner,
+                    nextStep = already.NextStep,
+                    nextStepDueAt = already.NextStepDueAt,
+                    duplicate = true
+                });
+            }
+
             db.Leads.Add(lead);
 
             var owner = await routing.AssignAsync(lead, ct);
             await db.SaveChangesAsync(ct);
 
-            if (owner is not null)
+            // How the enquiry reached its first desk, written down like every later move, so the board can answer
+            // "who put it here" for the routing rule as well as for a person.
+            db.LeadAssignments.Add(new LeadAssignment
             {
-                var propertyTitle = request.PropertyId is null ? null :
-                    await db.Properties.Where(p => p.Id == request.PropertyId).Select(p => p.Title).FirstOrDefaultAsync(ct);
+                LeadId = lead.Id,
+                FromOwnerId = null,
+                ToOwnerId = lead.OwnerId,
+                ByUserId = null,
+                // No name: the routing rule is not a person, and "The routing rule" printed in an Arabic console is
+                // an internal phrase in the wrong language. The row still records the move - by nobody, at that time.
+                ByUserName = string.Empty,
+                At = lead.AssignedAt ?? DateTimeOffset.UtcNow,
+                Reason = lead.RoutingReason ?? string.Empty
+            });
+            await db.SaveChangesAsync(ct);
+
+            var propertyTitle = request.PropertyId is null ? null :
+                await db.Properties.Where(p => p.Id == request.PropertyId).Select(p => p.Title).FirstOrDefaultAsync(ct);
+            if (owner is not null)
                 await routing.NotifyOwnerAsync(lead, owner, propertyTitle, "Enhance", ct);
-            }
+            // The workspace's admin hears about every enquiry, whoever it was routed to. This is the copy that was
+            // missing: without it a workspace whose enquiries go to a broker nobody watches hears nothing at all.
+            await routing.NotifyAdminAsync(lead, owner, propertyTitle, "Enhance", ct);
 
             return Results.Created($"/api/admin/leads/{lead.Id}", new
             {
@@ -153,11 +277,24 @@ public static class LeadEndpoints
             var total = await query.CountAsync(ct);
             var items = await query.OrderByDescending(l => l.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
             var now = DateTimeOffset.UtcNow;
+            // Who last put each enquiry where it is, for the rows on this page only. One query for the page rather
+            // than one per row, and grouped here rather than in SQL: a grouped "latest per lead" is a different
+            // shape on every provider.
+            var pageIds = items.Select(l => l.Id).ToList();
+            var moves = await db.LeadAssignments.AsNoTracking()
+                .Where(move => pageIds.Contains(move.LeadId))
+                .OrderByDescending(move => move.At)
+                .Select(move => new { move.LeadId, move.ByUserName, move.At })
+                .ToListAsync(ct);
+            var lastMove = moves.GroupBy(move => move.LeadId)
+                .ToDictionary(group => group.Key, group => group.First());
+
             var mapped = items.Select(l => new LeadDto(l.Id, l.Name, l.Email, l.Phone, l.Message,
                 l.Status.ToString().ToLowerInvariant(), l.IsVip, l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt,
                 l.OwnerId, l.Owner?.FullName, l.NextStep, l.NextStepDueAt, l.RoutingReason, l.FollowUpCount,
                 l.NextStepDueAt is not null && l.NextStepDueAt <= now && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam,
-                ParseContext(l.AssistantContextJson))).ToList();
+                ParseContext(l.AssistantContextJson), l.AssignedAt,
+                lastMove.TryGetValue(l.Id, out var move) ? move.ByUserName : null)).ToList();
             return Results.Ok(new PagedResult<LeadDto>(mapped, currentPage, size, total));
         });
 
@@ -188,6 +325,17 @@ public static class LeadEndpoints
             return Results.NoContent();
         })
         .WithName("SetLeadVip");
+
+        // Who this person may hand an enquiry to. The picker used to read the routing board, which only carries
+        // people in the Sales and Manager roles, so a workspace whose only staff account was its admin was offered a
+        // dropdown with nothing in it but the name already on the row. This answers the question the picker asks.
+        admin.MapGet("/assignable", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            return Results.Ok(new { people = await AssignableAsync(db, access, ct) });
+        })
+        .WithName("GetAssignablePeople");
 
         admin.MapGet("/routing", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
         {
@@ -242,21 +390,67 @@ public static class LeadEndpoints
             var lead = await db.Leads.Include(l => l.Property).Include(l => l.Project)
                 .FirstOrDefaultAsync(l => l.Id == id, ct);
             if (lead is null || !MayWork(access, lead)) return ApiResults.NotFound("Lead not found.");
-            var owner = await db.Users.FirstOrDefaultAsync(u => u.Id == request.OwnerId, ct);
-            if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
-            // Handing work out is inside the team: a manager cannot pass an enquiry to another team's desk, and
-            // cannot reach for one that belongs to another team in the first place.
-            if (!access.CoversPerson(owner.Id))
-                return ApiResults.Forbidden("That person is not on your team.");
 
-            lead.OwnerId = owner.Id;
+            // Two people handing the same enquiry out at once. The second one is answering a board that has already
+            // moved, so it is refused by name instead of quietly overwriting the first move: an enquiry that changes
+            // hands twice in a second and only records the last one is how it ends up on a desk nobody chose.
+            if (request.SawOwnerId is not null)
+            {
+                Guid? saw = Guid.TryParse(request.SawOwnerId, out var parsed) ? parsed : null;
+                if (saw != lead.OwnerId)
+                    return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                        "Somebody else moved this enquiry while you were looking at it. Reload the board to see who has it now.",
+                        "lead.moved_on");
+            }
+
+            AppUser? owner = null;
+            if (request.OwnerId is { } ownerId)
+            {
+                owner = await db.Users.FirstOrDefaultAsync(u => u.Id == ownerId, ct);
+                if (owner is null) return ApiResults.NotFound("That person is not in this workspace.");
+                // Handing work out is inside the team: a manager cannot pass an enquiry to another team's desk, and
+                // cannot reach for one that belongs to another team in the first place.
+                if (!access.CoversPerson(owner.Id))
+                    return ApiResults.Forbidden("That person is not on your team.");
+                if (!await CanTakeEnquiriesAsync(db, owner.Id, ct))
+                    return ApiResults.Coded(StatusCodes.Status400BadRequest, "Bad request",
+                        $"{owner.FullName} does not work enquiries. Give them the Sales or Manager role, or hand it to somebody who has one.",
+                        "lead.not_an_enquiry_role", new Dictionary<string, object?> { ["person"] = owner.FullName });
+            }
+
+            var fromOwnerId = lead.OwnerId;
+            var byName = CurrentUserName(principal);
+            lead.OwnerId = request.OwnerId;
             lead.AssignedAt = DateTimeOffset.UtcNow;
-            lead.RoutingReason = "Reassigned by hand";
+            lead.RoutingReason = request.OwnerId is null ? "Unowned: waiting for the admin to assign" : "Reassigned by hand";
             lead.NextStep ??= "Call the customer and confirm what they are looking for.";
             lead.NextStepDueAt ??= DateTimeOffset.UtcNow.AddDays(1);
+
+            db.LeadAssignments.Add(new LeadAssignment
+            {
+                LeadId = lead.Id,
+                FromOwnerId = fromOwnerId,
+                ToOwnerId = lead.OwnerId,
+                ByUserId = CurrentUserId(principal),
+                ByUserName = byName,
+                At = lead.AssignedAt.Value,
+                Reason = lead.RoutingReason
+            });
             await db.SaveChangesAsync(ct);
-            await routing.NotifyOwnerAsync(lead, owner, lead.Property?.Title, "Enhance", ct);
-            return Results.NoContent();
+
+            if (owner is not null)
+                await routing.NotifyOwnerAsync(lead, owner, lead.Property?.Title, "Enhance", ct);
+
+            // The row answers with what it now holds, so the screen shows the move it just made instead of repeating
+            // what it hoped happened.
+            return Results.Ok(new
+            {
+                lead.Id,
+                ownerId = lead.OwnerId,
+                ownerName = owner?.FullName,
+                assignedAt = lead.AssignedAt,
+                movedBy = byName
+            });
         })
         .WithName("AssignLead");
 
