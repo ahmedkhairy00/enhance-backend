@@ -75,9 +75,6 @@ public static class DemoTenantSeed
 
             tenantContext.Set(tenant);
 
-            // A demo company is a workspace like any other: it gets the same page, menu and brand identity, so
-            // its hero is editable the moment it exists.
-            await Features.Tenancy.WorkspaceDefaults.ApplyAsync(db, tenant.Id, company.Name, ct);
 
             var now = DateTimeOffset.UtcNow;
             var billedInUsd = company.Currency == "AED";
@@ -118,6 +115,12 @@ public static class DemoTenantSeed
                 await users.AddToRoleAsync(user, person.Role);
                 staff[person.Mailbox] = user;
             }
+
+            // A demo company is a workspace like any other: it gets the same page, menu, brand identity and first
+            // team, managed by its admin, so it is editable and assignable the moment it exists.
+            var demoAdmin = staff.Values.FirstOrDefault();
+            await Features.Tenancy.WorkspaceDefaults.ApplyAsync(db, tenant.Id, company.Name, demoAdmin?.Id,
+                demoAdmin?.FullName, ct);
 
             var project = new Project
             {

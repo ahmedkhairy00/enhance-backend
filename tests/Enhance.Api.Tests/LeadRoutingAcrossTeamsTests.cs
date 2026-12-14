@@ -35,6 +35,11 @@ public sealed class LeadRoutingAcrossTeamsTests
         var ownerId = me.GetProperty("id").GetGuid();
         var slug = me.GetProperty("tenant").GetProperty("slug").GetString()!;
 
+        // The workspace starts with one team managed by its owner; these scenarios build their own teams by hand.
+        var starting = await (await api.GetAsync("/api/admin/teams", ownerToken)).BodyAsync();
+        foreach (var team in starting.EnumerateArray())
+            Assert.True((await api.DeleteAsync($"/api/admin/teams/{team.GetProperty("id").GetGuid()}", ownerToken)).IsSuccessStatusCode);
+
         async Task<(Guid Id, string Token, string Name)> PersonAsync(string role, string name)
         {
             var personEmail = $"routing-{Guid.NewGuid().ToString("N")[..8]}@routing.local";

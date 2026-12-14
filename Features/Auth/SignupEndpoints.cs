@@ -95,7 +95,7 @@ public static class SignupEndpoints
 
             // A workspace with no page cannot hold a hero, and the menu has nothing to point at: give it the
             // structure now, so the first thing the owner opens is editable.
-            await WorkspaceDefaults.ApplyAsync(db, tenant.Id, request.CompanyName, ct);
+            await WorkspaceDefaults.ApplyAsync(db, tenant.Id, request.CompanyName, owner.Id, request.FullName, ct);
 
             return Results.Created($"/api/tenants/{tenant.Slug}",
                 new SignupResult(tenant.Slug, email, plan.Code, "trialing", trialEndsAt, trialDays));
