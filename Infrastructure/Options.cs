@@ -34,6 +34,21 @@ public sealed class ImageKitOptions
 
     /// <summary>The private key, a deployment secret. Never in the repository.</summary>
     public string PrivateKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Removes what a host panel puts around a pasted value: the newline that came with the copy, and the quotes the
+    /// panel showed it in. Only the edges are touched - a key's own characters are never altered. A stray newline
+    /// inside the private key produces a 401 that reads exactly like a wrong key, which is a false trail worth
+    /// closing here rather than in the log.
+    /// </summary>
+    public void TrimPasted()
+    {
+        PrivateKey = TrimPasted(PrivateKey);
+        PublicKey = TrimPasted(PublicKey);
+        UrlEndpoint = TrimPasted(UrlEndpoint);
+    }
+
+    private static string TrimPasted(string value) => value.Trim().Trim('"').Trim();
 }
 
 public sealed class S3Options
