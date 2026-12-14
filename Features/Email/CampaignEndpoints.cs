@@ -92,7 +92,7 @@ public static class CampaignEndpoints
                     .Where(m => m.PropertyId == property.Id && m.Kind == MediaKind.Image && m.Status == MediaStatus.Ready)
                     .OrderByDescending(m => m.IsCover).ThenBy(m => m.SortOrder)
                     .FirstOrDefaultAsync(ct);
-                if (cover is not null) hero = storage.PublicUrl(cover.StorageKey);
+                if (cover is not null) hero = MediaAddress.Of(cover, storage);
             }
 
             var blocks = CampaignBlocks.Starter(hero, $"{email.PublicWebUrl.TrimEnd('/')}/properties", property?.Id);
