@@ -51,6 +51,23 @@ public sealed class ImageKitMediaStoreTests
             }));
 
     [Fact]
+    public async Task A_key_pasted_from_a_panel_is_trimmed_before_it_is_sent()
+    {
+        var recorder = new Recorder(HttpStatusCode.OK,
+            """{"fileId":"file_abc","filePath":"/enahnce/properties/1/2/original.webp","url":"https://ik.imagekit.io/lhzdndsnw/enahnce/properties/1/2/original.webp"}""");
+        // Exactly what a panel hands over: the quotes it showed the value in, and the newline that came with the copy.
+        // Both end up inside the base64 if they are not trimmed, and the 401 that follows reads like a wrong key.
+        var store = Store(recorder, privateKey: "\"private_test_key\"\n");
+
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("webp-bytes"));
+        await store.SaveAsync(content, "enahnce/properties/1/2/original.webp", "image/webp");
+
+        var auth = recorder.Last!.Headers.Authorization;
+        Assert.Equal("Basic", auth!.Scheme);
+        Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes("private_test_key:")), auth.Parameter);
+    }
+
+    [Fact]
     public async Task An_upload_sends_the_bytes_under_the_path_the_row_will_store()
     {
         var recorder = new Recorder(HttpStatusCode.OK,

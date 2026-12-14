@@ -23,6 +23,9 @@ public sealed class ImageKitMediaStore : IMediaStore
     public ImageKitMediaStore(HttpClient http, IOptions<ImageKitOptions> options)
     {
         _options = options.Value;
+        // Trimmed before the guards below, so a value that is only whitespace is still refused as missing, and a
+        // value that arrived with a newline or quotes is used as the key it actually is.
+        _options.TrimPasted();
 
         if (string.IsNullOrWhiteSpace(_options.PrivateKey))
             throw new InvalidOperationException(
