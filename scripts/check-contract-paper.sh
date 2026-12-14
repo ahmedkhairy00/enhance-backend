@@ -142,7 +142,10 @@ for language in ("ar", "en"):
         continue
     rows = rows_of(pdf)
     rtl = language == "ar"
-    marker = re.compile(r"\d+[.)]")
+    # A number in an Arabic line comes out of the page as "1." when the stop sits to its right and as ".1" when it
+    # sits to its left: the page stores glyphs in the order they are drawn, so which side the stop landed on says
+    # nothing about the defect. Both are the marker; a bare number is not, so the stop is still required.
+    marker = re.compile(r"\d{1,3}[.)]|[.)]\d{1,3}")
 
     # A numbered clause: the number starts the clause, so on an Arabic page it is the rightmost token of its line and on
     # an English page the leftmost. The other way round prints the sentence first and the number at the far end.
@@ -161,9 +164,34 @@ for language in ("ar", "en"):
 
     # The party line: a Latin name inside a sentence stays on the line that introduces it instead of being pushed to a
     # line of its own at the far end.
-    lines = [" ".join(t for _, t in row) for row in rows.values()]
-    check(any("Ahmed" in line and "Khairy" in line for line in lines),
-          f"{language}: the representative's Latin name is split from the line that introduces it")
+    # The party line: the words that introduce the representative must be followed by the name, not left dangling.
+    # The assertion is deliberately the weaker, honest one. The defect was the label stranded away from its value -
+    # the name pushed onto a line of its own at the far end, or the label left after the address - so what is checked
+    # is that the label is immediately followed, in reading order, by a word of the name. Requiring the whole name on
+    # one line would fail a correct page on an ordinary word wrap, and it would still pass the old page, where the
+    # name and the label sat on one line in the wrong order. Do not tighten it back.
+    # The words the paper prints before the name, as the page stores them: the Arabic label in the glyph order the
+    # month name below is stored in, and the English phrase itself rather than the bare preposition, so it cannot be
+    # matched inside some other word.
+    introducer = ["هلثميو"] if rtl else ["represented", "by"]
+    found_label = False
+    for row in rows.values():
+        order = sorted(row, key=lambda token: -token[0]) if rtl else sorted(row, key=lambda token: token[0])
+        texts = [t for _, t in order]
+        for position in range(len(texts)):
+            window = texts[position:position + len(introducer)]
+            if len(window) < len(introducer) or not all(word in window[i] for i, word in enumerate(introducer)):
+                continue
+            found_label = True
+            following = texts[position + len(introducer)] if position + len(introducer) < len(texts) else ""
+            check("Ahmed" in following or "Khairy" in following,
+                  f"{language}: the words that introduce the representative are followed by '{following}', not by his "
+                  f"name - the label is detached from its value")
+    # A loop that never finds the label asserts nothing, so a page that lost the introduction altogether would pass.
+    # The label has to be on the paper for the assertion above to mean anything.
+    check(found_label,
+          f"{language}: the words that introduce the representative are not on the page at all "
+          f"({[t for row in rows.values() for _, t in row][:40]})")
 
     # The frozen date: day, month, year in the order the language reads a date, and no clock on a signed paper.
     footer = rows[max(rows)]
