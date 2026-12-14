@@ -34,7 +34,14 @@ public sealed record UserDto(Guid Id, string Email, string FullName, string? Job
     /// The mobile number on the account, in international form, or null. The account screen shows it and the password
     /// reset sends its code here; a person with none still resets with the emailed link alone.
     /// </summary>
-    string? PhoneNumber = null);
+    string? PhoneNumber = null,
+    /// <summary>
+    /// The person's photo, as the address the media store serves it from, or null when they have none. The account
+    /// screen shows it and every list that names a person can use it. It is the same value the avatar upload writes
+    /// (storage.PublicUrl), so a client never has to know where the bytes live - and when the store moves, this
+    /// field does not change.
+    /// </summary>
+    string? AvatarUrl = null);
 
 public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, UserDto User);
 
@@ -96,7 +103,8 @@ public static class AuthEndpoints
             return Results.Ok(new LoginResponse(token, expiresAt,
                 new UserDto(user.Id, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive,
                     RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct),
-                    Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)), PhoneNumbers.Normalize(user.PhoneNumber))));
+                    Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)), PhoneNumbers.Normalize(user.PhoneNumber),
+                    user.AvatarUrl)));
         })
         .WithName("Login")
         .AllowAnonymous()
@@ -111,7 +119,8 @@ public static class AuthEndpoints
             var roles = await users.GetRolesAsync(user);
             return Results.Ok(new UserDto(user.Id, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive,
                 RuleSet.Ordered(roles).ToArray(), user.CreatedAt, await TenantRefAsync(db, user.TenantId, ct),
-                Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)), PhoneNumbers.Normalize(user.PhoneNumber)));
+                Domain.Validation.RoleLabels.Of(RuleSet.Ordered(roles)), PhoneNumbers.Normalize(user.PhoneNumber),
+                user.AvatarUrl));
         })
         .WithName("Me")
         .RequireAuthorization();
