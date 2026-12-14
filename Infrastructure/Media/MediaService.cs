@@ -1,6 +1,7 @@
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Infrastructure.Storage;
+using Enhance.Api.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -9,17 +10,19 @@ namespace Enhance.Api.Infrastructure.Media;
 public sealed class MediaService
 {
     private readonly AppDbContext _db;
-    private readonly IStorageService _storage;
+    private readonly IMediaStore _media;
+    private readonly ITenantContext _tenant;
     private readonly ImagePipeline _images;
     private readonly FfmpegRunner _ffmpeg;
     private readonly MediaOptions _options;
     private readonly ILogger<MediaService> _log;
 
-    public MediaService(AppDbContext db, IStorageService storage, ImagePipeline images, FfmpegRunner ffmpeg,
-        IOptions<MediaOptions> options, ILogger<MediaService> log)
+    public MediaService(AppDbContext db, IMediaStore media, ITenantContext tenant, ImagePipeline images,
+        FfmpegRunner ffmpeg, IOptions<MediaOptions> options, ILogger<MediaService> log)
     {
         _db = db;
-        _storage = storage;
+        _media = media;
+        _tenant = tenant;
         _images = images;
         _ffmpeg = ffmpeg;
         _options = options.Value;
@@ -42,8 +45,10 @@ public sealed class MediaService
             IsCover = isCover
         };
 
+        // One folder per workspace, then per unit or development, so a single ImageKit account serves every workspace
+        // and nothing has to know which workspace a file belongs to from its name alone.
         var owner = propertyId.HasValue ? $"properties/{propertyId}" : $"projects/{projectId}";
-        var baseKey = $"{owner}/{asset.Id}";
+        var baseKey = $"{_tenant.Slug ?? "workspace"}/{owner}/{asset.Id}";
         var extension = Path.GetExtension(fileName);
         if (string.IsNullOrWhiteSpace(extension)) extension = isVideo ? ".mp4" : ".bin";
 
@@ -61,8 +66,12 @@ public sealed class MediaService
                 // No re-encode happens on this path, so the key keeps the uploaded extension.
                 var passthroughKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
                 await using (var read = File.OpenRead(temp))
-                    await _storage.SaveAsync(read, passthroughKey, contentType, ct);
-                asset.StorageKey = passthroughKey;
+                {
+                    var stored = await _media.SaveAsync(read, passthroughKey, contentType, ct);
+                    asset.StorageKey = stored.FilePath;
+                    asset.StorageFileId = stored.FileId;
+                    asset.StorageUrl = stored.Url;
+                }
                 asset.Status = MediaStatus.Ready;
                 asset.Error = null;
                 _log.LogInformation("Stored video {Key} without transcoding", baseKey);
@@ -96,8 +105,10 @@ public sealed class MediaService
         asset.SizeBytes = payload.Length;
         payload.Position = 0;
         var originalKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
-        await _storage.SaveAsync(payload, originalKey, contentType, ct);
-        asset.StorageKey = originalKey;
+        var original = await _media.SaveAsync(payload, originalKey, contentType, ct);
+        asset.StorageKey = original.FilePath;
+        asset.StorageFileId = original.FileId;
+        asset.StorageUrl = original.Url;
 
         try
         {
@@ -135,12 +146,14 @@ public sealed class MediaService
         {
             var key = $"{baseKey}/{variant.Label}.webp";
             using var content = new MemoryStream(variant.Bytes);
-            await _storage.SaveAsync(content, key, variant.ContentType, ct);
+            var stored = await _media.SaveAsync(content, key, variant.ContentType, ct);
             asset.Variants.Add(new MediaVariant
             {
                 MediaAssetId = asset.Id,
                 Label = variant.Label,
-                StorageKey = key,
+                StorageKey = stored.FilePath,
+                StorageFileId = stored.FileId,
+                StorageUrl = stored.Url,
                 ContentType = variant.ContentType,
                 Width = variant.Width,
                 Height = variant.Height,
@@ -174,19 +187,23 @@ public sealed class MediaService
                 var posterKey = $"{baseKey}/poster.webp";
                 var heroVariant = poster.Variants.FirstOrDefault(v => v.Label == "hero") ?? poster.Variants.Last();
                 using var posterContent = new MemoryStream(heroVariant.Bytes);
-                await _storage.SaveAsync(posterContent, posterKey, heroVariant.ContentType, ct);
+                var storedPosterFile = await _media.SaveAsync(posterContent, posterKey, heroVariant.ContentType, ct);
+                asset.PosterFileId = storedPosterFile.FileId;
+                asset.PosterUrl = storedPosterFile.Url;
                 asset.PosterKey = posterKey;
 
                 foreach (var variant in poster.Variants)
                 {
                     var key = $"{baseKey}/poster-{variant.Label}.webp";
                     using var content = new MemoryStream(variant.Bytes);
-                    await _storage.SaveAsync(content, key, variant.ContentType, ct);
+                    var storedVariant = await _media.SaveAsync(content, key, variant.ContentType, ct);
                     asset.Variants.Add(new MediaVariant
                     {
                         MediaAssetId = asset.Id,
                         Label = $"poster-{variant.Label}",
-                        StorageKey = key,
+                        StorageKey = storedVariant.FilePath,
+                        StorageFileId = storedVariant.FileId,
+                        StorageUrl = storedVariant.Url,
                         ContentType = variant.ContentType,
                         Width = variant.Width,
                         Height = variant.Height,
@@ -207,7 +224,11 @@ public sealed class MediaService
 
             var videoKey = $"{baseKey}/720.mp4";
             await using (var videoStream = File.OpenRead(videoTemp))
-                await _storage.SaveAsync(videoStream, videoKey, "video/mp4", ct);
+            {
+                var storedVideo = await _media.SaveAsync(videoStream, videoKey, "video/mp4", ct);
+                asset.StorageFileId = storedVideo.FileId;
+                asset.StorageUrl = storedVideo.Url;
+            }
 
             asset.Variants.Add(new MediaVariant
             {

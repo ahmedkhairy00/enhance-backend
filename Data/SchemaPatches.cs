@@ -12,6 +12,10 @@ public static class SchemaPatches
 {
     private static readonly (string Table, string Column, string SqliteType, string SqlServerType)[] Columns =
     {
+        ("MediaAssets", "StorageFileId", "TEXT", "nvarchar(120)"),
+        ("MediaAssets", "StorageUrl", "TEXT", "nvarchar(600)"),
+        ("MediaVariants", "StorageFileId", "TEXT", "nvarchar(120)"),
+        ("MediaVariants", "StorageUrl", "TEXT", "nvarchar(600)"),
         ("Projects", "ApprovalReference", "TEXT", "nvarchar(120)"),
         ("Projects", "ApprovalAuthority", "TEXT", "nvarchar(160)"),
         ("Projects", "ImageUrl", "TEXT", "nvarchar(600)"),
