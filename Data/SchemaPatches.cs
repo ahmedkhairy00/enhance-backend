@@ -14,6 +14,16 @@ public static class SchemaPatches
     {
         ("MediaAssets", "StorageFileId", "TEXT", "nvarchar(120)"),
         ("MediaAssets", "StorageUrl", "TEXT", "nvarchar(600)"),
+        // The poster frame of a video, and its id in the store. They went into the entity with the media store and
+        // were left out of this list, so a database created before them failed every query that touched a media
+        // asset: the model asks for a column the table does not have. The coverage test keeps this from happening
+        // again.
+        ("MediaAssets", "PosterFileId", "TEXT", "nvarchar(120)"),
+        ("MediaAssets", "PosterUrl", "TEXT", "nvarchar(600)"),
+        // The poster frame of a video, and its id in the store. They went into the entity with the media store and
+        // were left out of this list, so a database created before them failed every query that touched a media
+        // asset: the model asks for a column the table does not have. The coverage test below the model keeps this
+        // from happening again.
         ("MediaVariants", "StorageFileId", "TEXT", "nvarchar(120)"),
         ("MediaVariants", "StorageUrl", "TEXT", "nvarchar(600)"),
         ("Projects", "ApprovalReference", "TEXT", "nvarchar(120)"),
@@ -559,6 +569,23 @@ END
 #pragma warning restore EF1002
         logger.LogInformation("Schema patch applied: unique contract template index by type and language");
     }
+
+    /// <summary>
+    /// The additive columns this class creates, for the coverage test that keeps the model and these patches in step.
+    /// A column the model has, the migrations do not create and this list does not add is a database that fails every
+    /// query on its table once it is deployed to the provider that runs migrations.
+    /// </summary>
+    public static IReadOnlyList<(string Table, string Column, string SqliteType, string SqlServerType)> AdditiveColumns => Columns;
+
+    /// <summary>
+    /// The whole tables the SQL in this file creates, for the same coverage test: a table the model declares and the
+    /// migrations do not create has to be declared here, or the test cannot tell it apart from an oversight.
+    /// </summary>
+    public static IReadOnlyList<string> CreatedTables { get; } = new[]
+    {
+        "ContractDocuments", "ContractTemplates", "Contracts", "Developers", "LeadAssignments",
+        "OwnerPasswordResetTokens", "PasswordResetTokens", "Teams", "Viewings",
+    };
 
     public static async Task ApplyAsync(AppDbContext db, ILogger logger, CancellationToken ct = default)
     {
