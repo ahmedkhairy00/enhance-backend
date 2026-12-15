@@ -225,11 +225,14 @@ public static class LeadEndpoints
 
             var propertyTitle = request.PropertyId is null ? null :
                 await db.Properties.Where(p => p.Id == request.PropertyId).Select(p => p.Title).FirstOrDefaultAsync(ct);
+            // Three audiences, each told once: the person who has it, the workspace's admin, and the manager of the
+            // team it landed on. Each call returns the addresses it actually reached, so the next one can skip them
+            // and a manager who is also the owner - or the admin - gets one message, not three.
+            var told = new List<string>();
             if (owner is not null)
-                await routing.NotifyOwnerAsync(lead, owner, propertyTitle, "Enhance", ct);
-            // The workspace's admin hears about every enquiry, whoever it was routed to. This is the copy that was
-            // missing: without it a workspace whose enquiries go to a broker nobody watches hears nothing at all.
-            await routing.NotifyAdminAsync(lead, owner, propertyTitle, "Enhance", ct);
+                told.AddRange(await routing.NotifyOwnerAsync(lead, owner, propertyTitle, "Enhance", ct));
+            told.AddRange(await routing.NotifyAdminAsync(lead, owner, propertyTitle, "Enhance", ct));
+            await routing.NotifyTeamAsync(lead, owner, propertyTitle, "Enhance", told, ct);
 
             return Results.Created($"/api/admin/leads/{lead.Id}", new
             {
@@ -438,8 +441,12 @@ public static class LeadEndpoints
             });
             await db.SaveChangesAsync(ct);
 
+            // Handing an enquiry to somebody moves it onto a team, so that team's manager hears about it too - unless
+            // he is the person it was handed to, in which case he already has the copy above.
+            var told = new List<string>();
             if (owner is not null)
-                await routing.NotifyOwnerAsync(lead, owner, lead.Property?.Title, "Enhance", ct);
+                told.AddRange(await routing.NotifyOwnerAsync(lead, owner, lead.Property?.Title, "Enhance", ct));
+            await routing.NotifyTeamAsync(lead, owner, lead.Property?.Title, "Enhance", told, ct);
 
             // The row answers with what it now holds, so the screen shows the move it just made instead of repeating
             // what it hoped happened.
