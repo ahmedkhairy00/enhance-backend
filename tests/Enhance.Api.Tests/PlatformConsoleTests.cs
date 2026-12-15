@@ -1,4 +1,8 @@
 using System.Net;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -185,5 +189,94 @@ public sealed class PlatformConsoleTests
         Assert.True(row.GetProperty("isTrial").GetBoolean());
         var days = (row.GetProperty("trialEndsAt").GetDateTimeOffset() - DateTimeOffset.UtcNow).TotalDays;
         Assert.InRange(days, 13.9, 14.1);
+    }
+
+    /// <summary>
+    /// The console's figures count across the whole platform, so they read through the per-workspace filter - and that
+    /// also stopped them noticing that a workspace was removed. A person inside a deleted company was counted as a
+    /// person the platform has. This seeds a workspace with one of everything, reads the summary, removes the
+    /// workspace, and reads it again: the same rows have to stop being counted, while still existing in the database.
+    /// </summary>
+    [Fact]
+    public async Task The_summary_stops_counting_what_lives_inside_a_removed_workspace()
+    {
+        using var api = new Api(_factory);
+        var before = await SettledSummaryAsync(api);
+
+        // A workspace and one row of every kind the summary counts, written directly so the test owns exactly what it
+        // is measuring and does not depend on four other screens accepting a payload.
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        var tenantId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Tenants.Add(new Tenant { Id = tenantId, Slug = $"counting-{tag}", Name = $"Counting {tag}", Plan = "standard", IsActive = true });
+            db.Users.Add(new AppUser
+            {
+                Id = Guid.NewGuid(), TenantId = tenantId, UserName = $"person-{tag}@example.test",
+                NormalizedUserName = $"PERSON-{tag}@EXAMPLE.TEST", Email = $"person-{tag}@example.test",
+                NormalizedEmail = $"PERSON-{tag}@EXAMPLE.TEST", EmailConfirmed = true, SecurityStamp = Guid.NewGuid().ToString()
+            });
+            db.Properties.Add(new Property { TenantId = tenantId, Slug = $"counting-unit-{tag}", Title = "Counting unit" });
+            db.Projects.Add(new Project { TenantId = tenantId, Slug = $"counting-project-{tag}", Name = "Counting project" });
+            db.Leads.Add(new Lead { TenantId = tenantId, Name = "Counting lead", Email = $"lead-{tag}@example.test" });
+            db.MediaAssets.Add(new MediaAsset { TenantId = tenantId, StorageKey = $"counting/{tag}.webp", SizeBytes = 50_000_000 });
+            await db.SaveChangesAsync();
+        }
+
+        // While the workspace is live, every figure carries it.
+        var live = await SettledSummaryAsync(api);
+        Assert.Equal(before.Users + 1, live.Users);
+        Assert.Equal(before.Properties + 1, live.Properties);
+        Assert.Equal(before.Projects + 1, live.Projects);
+        Assert.Equal(before.Leads + 1, live.Leads);
+        Assert.True(live.StorageBytes >= before.StorageBytes + 50_000_000);
+
+        var removed = await api.DeleteAsync($"/api/platform/workspaces/{tenantId}", _factory.OperatorToken);
+        Assert.True(removed.IsSuccessStatusCode, await removed.TextAsync());
+
+        // Removed: the rows are still in the database, and none of them is work the platform is carrying any more.
+        var after = await SettledSummaryAsync(api);
+        // The counts come back exactly. Storage is measured as "at least my fifty megabytes are gone", because the
+        // API keeps seeding its own content in the background and those bytes are not this test's business.
+        Assert.True(before.Users == after.Users && before.Properties == after.Properties && before.Projects == after.Projects
+                    && before.Leads == after.Leads && after.StorageBytes <= live.StorageBytes - 50_000_000,
+            $"users before={before.Users} live={live.Users} after={after.Users} | props before={before.Properties} live={live.Properties} after={after.Properties} | projects before={before.Projects} live={live.Projects} after={after.Projects} | leads before={before.Leads} live={live.Leads} after={after.Leads} | bytes before={before.StorageBytes} live={live.StorageBytes} after={after.StorageBytes}");
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.True(await db.Users.IgnoreQueryFilters().AnyAsync(u => u.TenantId == tenantId));
+            Assert.True(await db.Properties.IgnoreQueryFilters().AnyAsync(p => p.TenantId == tenantId));
+            Assert.True(await db.Leads.IgnoreQueryFilters().AnyAsync(l => l.TenantId == tenantId));
+        }
+    }
+
+    /// <summary>
+    /// The summary once it has stopped moving. The API seeds its own content after it starts serving, so the first
+    /// reads after start-up can grow under a test; two consecutive equal readings mean the platform's numbers are
+    /// settled and a delta measured across them means what it says.
+    /// </summary>
+    private async Task<(int Users, int Properties, int Projects, int Leads, long StorageBytes)> SettledSummaryAsync(Api api)
+    {
+        var previous = await SummaryAsync(api);
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(150);
+            var next = await SummaryAsync(api);
+            if (next.Equals(previous)) return next;
+            previous = next;
+        }
+        return previous;
+    }
+
+    private async Task<(int Users, int Properties, int Projects, int Leads, long StorageBytes)> SummaryAsync(Api api)
+    {
+        var response = await api.GetAsync("/api/platform/summary", _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.BodyAsync();
+        return (body.GetProperty("users").GetInt32(), body.GetProperty("properties").GetInt32(),
+            body.GetProperty("projects").GetInt32(), body.GetProperty("leads").GetInt32(),
+            body.GetProperty("storageBytes").GetInt64());
     }
 }

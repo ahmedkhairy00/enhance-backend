@@ -88,17 +88,19 @@ public static class PlatformEndpoints
             var total = await live.CountAsync(ct);
             var active = await live.CountAsync(t => t.IsActive, ct);
             var since = DateTimeOffset.UtcNow.AddDays(-30);
+            // The workspaces still on the platform, read once and used by every figure below.
+            var liveWorkspaces = await live.Select(t => t.Id).ToListAsync(ct);
 
             return Results.Ok(new PlatformSummaryDto(
                 new PlatformWorkspaceTotalsDto(total, active, total - active,
                     await live.CountAsync(t => t.CreatedAt >= since, ct),
                     await db.Tenants.CountAsync(t => t.DeletedAt != null, ct)),
-                await db.Users.IgnoreQueryFilters().CountAsync(u => u.DeletedAt == null, ct),
-                await db.Properties.IgnoreQueryFilters().CountAsync(p => p.DeletedAt == null, ct),
-                await db.Projects.IgnoreQueryFilters().CountAsync(p => p.DeletedAt == null, ct),
-                await db.Leads.IgnoreQueryFilters().CountAsync(l => l.DeletedAt == null, ct),
-                await db.EmailCampaigns.IgnoreQueryFilters().CountAsync(ct),
-                await db.MediaAssets.IgnoreQueryFilters().SumAsync(m => (long?)m.SizeBytes, ct) ?? 0));
+                await InLiveWorkspaces(db.Users.IgnoreQueryFilters(), liveWorkspaces).CountAsync(u => u.DeletedAt == null, ct),
+                await InLiveWorkspaces(db.Properties.IgnoreQueryFilters(), liveWorkspaces).CountAsync(p => p.DeletedAt == null, ct),
+                await InLiveWorkspaces(db.Projects.IgnoreQueryFilters(), liveWorkspaces).CountAsync(p => p.DeletedAt == null, ct),
+                await InLiveWorkspaces(db.Leads.IgnoreQueryFilters(), liveWorkspaces).CountAsync(l => l.DeletedAt == null, ct),
+                await InLiveWorkspaces(db.EmailCampaigns.IgnoreQueryFilters(), liveWorkspaces).CountAsync(ct),
+                await InLiveWorkspaces(db.MediaAssets.IgnoreQueryFilters(), liveWorkspaces).SumAsync(m => (long?)m.SizeBytes, ct) ?? 0));
         })
         .WithName("PlatformSummary")
         .ConsoleComponent(ComponentRegistry.PlatformWorkspaces);
@@ -448,6 +450,19 @@ public static class PlatformEndpoints
     /// answers it and no list of another workspace's rows is ever built in memory. Soft deleted rows are excluded
     /// by hand, because lifting the query filter lifts that half of it too.
     /// </summary>
+    /// <summary>
+    /// The rows that belong to a workspace the platform still carries.
+    ///
+    /// Every figure on this console counts across the whole platform, which is why it opts out of the per-workspace
+    /// query filter with <c>IgnoreQueryFilters</c> - and that opt-out also drops the workspace being gone. A row's own
+    /// <c>DeletedAt</c> says nothing about the workspace it sits in, so a person inside a removed company was counted
+    /// as a person the platform has, and the same for units, projects, enquiries and stored bytes. This puts the
+    /// workspace back into the question, as one predicate every figure shares, so a new figure cannot forget it.
+    /// </summary>
+    private static IQueryable<T> InLiveWorkspaces<T>(IQueryable<T> rows, IReadOnlyCollection<Guid> liveWorkspaces)
+        where T : ITenantEntity =>
+        rows.Where(row => liveWorkspaces.Contains(row.TenantId));
+
     private static IQueryable<PlatformWorkspaceDto> Project(AppDbContext db, IQueryable<Tenant> tenants) =>
         tenants.Select(t => new PlatformWorkspaceDto(
             t.Id, t.Name, t.Slug, t.IsActive, t.CreatedAt, t.Plan,
