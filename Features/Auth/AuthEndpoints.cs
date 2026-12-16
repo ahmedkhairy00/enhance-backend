@@ -82,7 +82,10 @@ public static class AuthEndpoints
                 // Removal is checked first so a person is told what actually happened to their workspace, not that it
                 // is switched off: a removed workspace is both, and "deleted" is the true one.
                 if (workspace?.DeletedAt is not null) return ApiResults.Forbidden("This workspace has been deleted.");
-                if (workspace is null || !workspace.IsActive) return ApiResults.Forbidden("This workspace is switched off.");
+                // A code as well as the sentence: the console says this in the reader's language, and a generic
+                // "not allowed" would tell a switched-off person to check their password or ask for permission.
+                if (workspace is null || !workspace.IsActive)
+                    return ApiResults.Forbidden("This workspace is switched off.", "auth.workspace_off");
 
                 tenant.Set(workspace);
                 http.Items["tenant"] = workspace.Slug;
@@ -91,7 +94,8 @@ public static class AuthEndpoints
 
             var user = await users.FindByEmailAsync(request.Email.Trim());
             if (user is null) return ApiResults.Unauthorized();
-            if (!user.IsActive) return ApiResults.Forbidden("This account is disabled.");
+            if (!user.IsActive)
+                    return ApiResults.Forbidden("This account is disabled.", "auth.account_disabled");
             if (!await users.CheckPasswordAsync(user, request.Password)) return ApiResults.Unauthorized();
 
             var roles = await users.GetRolesAsync(user);

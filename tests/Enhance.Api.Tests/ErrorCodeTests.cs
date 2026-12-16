@@ -87,4 +87,32 @@ public sealed class ErrorCodeTests
         var parameters = json.GetProperty("errorCodes").GetProperty("password").GetProperty("params");
         Assert.True(parameters.GetProperty("min").GetInt32() > 0);
     }
+
+    [Fact]
+    public async Task A_switched_off_account_is_refused_with_the_code_that_says_so()
+    {
+        using var api = new Api(_factory);
+
+        var email = $"switched-off-{Guid.NewGuid().ToString("N")[..6]}@alpha.local";
+        var created = await api.PostAsync("/api/admin/users", NewUser(email), _factory.AlphaAdminToken,
+            ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.BodyAsync()).GetProperty("id").GetString();
+
+        // Signing in once proves the account and the password are good, so the refusal below is about being switched off.
+        var before = await api.PostAsync("/api/auth/login", new { email, password = "Test-Member-Pass1" });
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+
+        var off = await api.PatchAsync($"/api/admin/users/{id}/active", new { isActive = false },
+            _factory.AlphaAdminToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.NoContent, off.StatusCode);
+
+        var refused = await api.PostAsync("/api/auth/login", new { email, password = "Test-Member-Pass1" });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        var body = await refused.BodyAsync();
+
+        // The code, because a console in Arabic has to say this in Arabic. The sentence stays for the log.
+        Assert.Equal("auth.account_disabled", body.GetProperty("errorCode").GetString());
+        Assert.Contains("disabled", body.GetProperty("detail").GetString()!);
+    }
 }
