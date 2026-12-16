@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Enhance.Api.Domain;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -67,8 +68,14 @@ public sealed class FirstOwnerSetupTests : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, await LoginAsync(client, owner));
     }
 
+    /// <summary>
+    /// What the property really is: an outsider cannot tell from the response whether this deployment already has a
+    /// platform owner. The bodies are compared with the trace identifier taken out, because AddProblemDetails stamps a
+    /// fresh one on every response and it is not part of the answer. Do not "fix" this back to a byte comparison: two
+    /// identical bodies are not something any HTTP response can produce while that stamp is there.
+    /// </summary>
     [Fact]
-    public async Task A_wrong_key_and_an_existing_owner_give_the_same_answer()
+    public async Task An_outsider_cannot_tell_a_wrong_key_from_a_platform_that_already_has_an_owner()
     {
         await WithOwnerAsync();
         using var client = _api.Client();
@@ -78,7 +85,18 @@ public sealed class FirstOwnerSetupTests : IClassFixture<ApiFactory>
 
         Assert.Equal(HttpStatusCode.Forbidden, wrongKey.StatusCode);
         Assert.Equal(wrongKey.StatusCode, ownerExists.StatusCode);
-        Assert.Equal(await wrongKey.Content.ReadAsStringAsync(), await ownerExists.Content.ReadAsStringAsync());
+        Assert.Equal(await AnswerAsync(wrongKey), await AnswerAsync(ownerExists));
+    }
+
+    /// <summary>The response as a caller can read it, minus the per-response trace identifier.</summary>
+    private static async Task<string> AnswerAsync(HttpResponseMessage response)
+    {
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var fields = document.RootElement.EnumerateObject()
+            .Where(property => !string.Equals(property.Name, "traceId", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(property => property.Name, StringComparer.Ordinal)
+            .Select(property => $"{property.Name}={property.Value.GetRawText()}");
+        return string.Join("\n", fields);
     }
 
     [Fact]
