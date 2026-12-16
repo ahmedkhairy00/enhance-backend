@@ -87,4 +87,47 @@ public sealed class ErrorCodeTests
         var parameters = json.GetProperty("errorCodes").GetProperty("password").GetProperty("params");
         Assert.True(parameters.GetProperty("min").GetInt32() > 0);
     }
+
+    [Fact]
+    public async Task A_switched_off_account_is_refused_with_the_code_that_says_so()
+    {
+        using var api = new Api(_factory);
+
+        // A workspace of its own. The shared fixture sits at its seat ceiling, so a new member there fails for a reason
+        // that has nothing to do with the rule this test is about - and a test that needs a spare seat is a test that
+        // breaks again the next time somebody adds a case.
+        var ownerEmail = $"switch-off-{Guid.NewGuid():N}@switchoff.local";
+        var signup = await api.PostAsync("/api/auth/signup", new
+        {
+            companyName = "Switch Off Realty", fullName = "Switch Off Owner", email = ownerEmail,
+            password = ApiFactory.MemberPassword
+        });
+        Assert.True(signup.IsSuccessStatusCode, await signup.TextAsync());
+
+        var owner = (await (await api.PostAsync("/api/auth/login",
+                new { email = ownerEmail, password = ApiFactory.MemberPassword })).BodyAsync())
+            .GetProperty("token").GetString()!;
+        var slug = (await (await api.GetAsync("/api/auth/me", owner)).BodyAsync())
+            .GetProperty("tenant").GetProperty("slug").GetString()!;
+
+        var email = $"switched-off-{Guid.NewGuid().ToString("N")[..6]}@switchoff.local";
+        var created = await api.PostAsync("/api/admin/users", NewUser(email), owner, slug);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var id = (await created.BodyAsync()).GetProperty("id").GetString();
+
+        // Signing in once proves the account and the password are good, so the refusal below is about being switched off.
+        var before = await api.PostAsync("/api/auth/login", new { email, password = "Test-Member-Pass1" });
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+
+        var off = await api.PatchAsync($"/api/admin/users/{id}/active", new { isActive = false }, owner, slug);
+        Assert.Equal(HttpStatusCode.NoContent, off.StatusCode);
+
+        var refused = await api.PostAsync("/api/auth/login", new { email, password = "Test-Member-Pass1" });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        var body = await refused.BodyAsync();
+
+        // The code, because a console in Arabic has to say this in Arabic. The sentence stays for the log.
+        Assert.Equal("auth.account_disabled", body.GetProperty("errorCode").GetString());
+        Assert.Contains("disabled", body.GetProperty("detail").GetString()!);
+    }
 }
