@@ -44,6 +44,9 @@ public static class SchemaPatches
         ("Leads", "IsVip", "INTEGER", "bit"),
         // The team a campaign was composed for, so a manager's send reaches their team's customers and no one else's.
         ("EmailCampaigns", "TeamId", "TEXT", "uniqueidentifier"),
+        // The teams a campaign is addressed to, comma separated, empty for the whole workspace. A target, not a list
+        // of people: who is on a team is read at the moment the send builds the list.
+        ("EmailCampaigns", "AudienceTeamIds", "TEXT", "nvarchar(400)"),
         ("Leads", "VipSince", "TEXT", "datetimeoffset"),
         // The same mark on a unit and on a project, so the campaign picker has a "best of" to start from.
         ("Properties", "IsVip", "INTEGER", "bit"),
