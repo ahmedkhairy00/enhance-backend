@@ -68,8 +68,12 @@ public static class FirstOwnerEndpoints
             // The account is created the way signup and the workspace list create one - the workspace factory, the
             // same hashing, the same slug rules - and the role is granted through UserManager, which is the path the
             // seeder uses. Nothing here is a second implementation of either.
+            //
+            // The workspace is named "Platform owner" on purpose: every user row carries a workspace, so the operator
+            // needs one, and a name that reads like a brokerage ("Enhance", or anything a customer might have) would
+            // put a company in the platform list that is not one. The slug follows the name: platform-owner.
             var created = await workspaces.CreateAsync(
-                new[] { new WorkspaceRow("Enhance", fullName, email, request.Password, null) }, null, false, ct);
+                new[] { new WorkspaceRow("Platform owner", fullName, email, request.Password, null) }, null, false, ct);
 
             if (created.Created != 1 || created.Results.Count == 0 || created.Results[0].OwnerEmail is null)
             {
