@@ -282,4 +282,85 @@ public sealed class CampaignTeamAudienceTests
         Assert.Contains(workspace.ManagerB.Email, to);
         Assert.DoesNotContain(workspace.BrokerA.Email, to);
     }
+
+    [Fact]
+    public async Task A_team_deleted_before_the_send_narrows_it_to_the_surviving_one_and_says_so()
+    {
+        await using var harness = new OwnershipHarness();
+        var workspace = await BuildAsync(harness);
+
+        var campaign = await CampaignAsync(harness, workspace, AudienceKind.Users, workspace.TeamA, workspace.TeamB);
+
+        using (var db = harness.AsCompany(workspace.TenantId))
+        {
+            var gone = await db.Teams.FirstAsync(team => team.Id == workspace.TeamA);
+            gone.DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var sent = await SendAsync(harness, workspace, campaign.Id);
+        var to = sent.Sent.Select(message => message.To).ToList();
+
+        // The team that is gone contributes nobody. The campaign still reaches the team that survives, and no further.
+        Assert.DoesNotContain(workspace.BrokerA.Email, to);
+        Assert.Contains(workspace.ManagerB.Email, to);
+        Assert.Contains(workspace.BrokerB.Email, to);
+
+        using var check = harness.AsCompany(workspace.TenantId);
+        var after = await check.EmailCampaigns.AsNoTracking().FirstAsync(row => row.Id == campaign.Id);
+        Assert.NotNull(after.StatusReason);
+        Assert.Contains("no longer exist", after.StatusReason!);
+        // What it actually used is what the record now says, not a team that is gone.
+        Assert.Equal(new[] { workspace.TeamB }, CampaignTarget.Parse(after.AudienceTeamIds));
+    }
+
+    [Fact]
+    public async Task A_target_whose_teams_are_all_gone_sends_to_nobody_and_records_why()
+    {
+        await using var harness = new OwnershipHarness();
+        var workspace = await BuildAsync(harness);
+
+        var campaign = await CampaignAsync(harness, workspace, AudienceKind.Users, workspace.TeamA, workspace.TeamB);
+
+        using (var db = harness.AsCompany(workspace.TenantId))
+        {
+            foreach (var id in new[] { workspace.TeamA, workspace.TeamB })
+                (await db.Teams.FirstAsync(team => team.Id == id)).DeletedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var sent = await SendAsync(harness, workspace, campaign.Id);
+
+        // The one thing this must never do is read as "no target, so mail the whole workspace".
+        Assert.Empty(sent.Sent);
+
+        using var check = harness.AsCompany(workspace.TenantId);
+        var after = await check.EmailCampaigns.AsNoTracking().FirstAsync(row => row.Id == campaign.Id);
+        Assert.Equal(CampaignStatus.Failed, after.Status);
+        Assert.Equal(0, after.TotalCount);
+        Assert.False(string.IsNullOrWhiteSpace(after.StatusReason));
+        Assert.Contains("nothing was sent", after.StatusReason!);
+    }
+
+    [Fact]
+    public async Task A_campaign_with_no_target_at_all_still_reaches_the_whole_workspace()
+    {
+        await using var harness = new OwnershipHarness();
+        var workspace = await BuildAsync(harness);
+
+        var campaign = await CampaignAsync(harness, workspace, AudienceKind.Users);
+        Assert.Null(campaign.AudienceTeamIds);
+
+        var sent = await SendAsync(harness, workspace, campaign.Id);
+        var to = sent.Sent.Select(message => message.To).ToList();
+
+        // No target is the whole workspace, which is what a campaign always meant and is not a fault.
+        Assert.Contains(workspace.AdminEmail, to);
+        Assert.Contains(workspace.BrokerA.Email, to);
+        Assert.Contains(workspace.BrokerB.Email, to);
+
+        using var check = harness.AsCompany(workspace.TenantId);
+        var after = await check.EmailCampaigns.AsNoTracking().FirstAsync(row => row.Id == campaign.Id);
+        Assert.Null(after.StatusReason);
+    }
 }

@@ -36,6 +36,36 @@ public sealed class CampaignDelivery
         var campaign = await _db.EmailCampaigns.FirstOrDefaultAsync(c => c.Id == campaignId, ct);
         if (campaign is null || campaign.Status is CampaignStatus.Sent) return;
 
+        // A target that was set and no longer resolves must never become "nobody was named, so mail everyone": an
+        // explicitly narrowed campaign that widens is a message to the whole workspace that cannot be recalled. The
+        // surviving teams are mailed, and when none survive nothing is sent and the campaign says why.
+        var named = CampaignTarget.Of(campaign);
+        if (named.Count > 0)
+        {
+            var live = await CampaignTarget.LiveTeamsAsync(_db, named, ct);
+            if (live.Count == 0)
+            {
+                campaign.Status = CampaignStatus.Failed;
+                campaign.StatusReason =
+                    "None of the teams this campaign was addressed to still exists, so nothing was sent.";
+                campaign.CompletedAt = DateTimeOffset.UtcNow;
+                campaign.TotalCount = 0;
+                await _db.SaveChangesAsync(ct);
+                _log.LogWarning("Campaign {CampaignId} was addressed to {Teams} team(s) that no longer exist; nothing was sent",
+                    campaignId, named.Count);
+                return;
+            }
+
+            if (live.Count < named.Count)
+            {
+                campaign.StatusReason = named.Count - live.Count == 1
+                    ? "One of the teams this campaign was addressed to no longer exists, so it was sent to the rest."
+                    : $"{named.Count - live.Count} of the teams this campaign was addressed to no longer exist, so it was sent to the rest.";
+                // What the send actually used, so the record does not keep pointing at a team that is gone.
+                campaign.AudienceTeamIds = CampaignTarget.Format(live);
+            }
+        }
+
         if (!await _db.EmailRecipients.AnyAsync(r => r.CampaignId == campaignId, ct))
         {
             var targets = await CampaignAudience.ResolveAsync(_db, campaign, ct);

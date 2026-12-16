@@ -35,6 +35,12 @@ public class EmailCampaign : ITenantEntity
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
 
+    /// <summary>
+    /// Why a campaign ended the way it did, in a line a person can read: the teams it was addressed to that no longer
+    /// exist, and whether anything was sent. Null when there is nothing to explain.
+    /// </summary>
+    public string? StatusReason { get; set; }
+
     public Guid CreatedByUserId { get; set; }
     public AppUser? CreatedBy { get; set; }
 

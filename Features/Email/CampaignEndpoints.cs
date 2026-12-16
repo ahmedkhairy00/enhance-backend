@@ -17,12 +17,13 @@ namespace Enhance.Api.Features.Email;
 public sealed record CampaignDto(Guid Id, string Name, string Subject, string? Preheader, string Audience,
     string? AudienceRole, string Status, int TotalCount, int SentCount, int FailedCount, int SkippedCount, int BlockCount,
     DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt,
-    IReadOnlyList<Guid> TeamIds, IReadOnlyList<string> TeamNames);
+    IReadOnlyList<Guid> TeamIds, IReadOnlyList<string> TeamNames, string? StatusReason);
 
 public sealed record CampaignDetailDto(Guid Id, string Name, string Subject, string? Preheader, string HtmlBody,
     string? TextBody, IReadOnlyList<CampaignBlock> Blocks, string Audience, string? AudienceRole, string Status,
     int TotalCount, int SentCount, int FailedCount, int SkippedCount, DateTimeOffset CreatedAt,
-    IReadOnlyList<CampaignRecipientDto> Recipients, IReadOnlyList<Guid> TeamIds, IReadOnlyList<string> TeamNames);
+    IReadOnlyList<CampaignRecipientDto> Recipients, IReadOnlyList<Guid> TeamIds, IReadOnlyList<string> TeamNames,
+    string? StatusReason);
 
 public sealed record CampaignRecipientDto(string Email, string? Name, string Status, DateTimeOffset? SentAt, string? Error);
 
@@ -130,7 +131,7 @@ public static class CampaignEndpoints
                 campaign.AudienceRole, campaign.Status.ToString().ToLowerInvariant(), campaign.TotalCount,
                 campaign.SentCount, campaign.FailedCount, campaign.SkippedCount, campaign.CreatedAt, recipients,
                 CampaignTarget.Of(campaign), CampaignTarget.Of(campaign).Select(id => names.GetValueOrDefault(id, string.Empty))
-                    .Where(name => name.Length > 0).ToList()));
+                    .Where(name => name.Length > 0).ToList(), campaign.StatusReason));
         });
 
         // The live preview. The server renders the email with the same composer the worker uses, so what the composer
@@ -387,7 +388,8 @@ public static class CampaignEndpoints
             c.Audience.ToString().ToLowerInvariant(), c.AudienceRole, c.Status.ToString().ToLowerInvariant(),
             c.TotalCount, c.SentCount, c.FailedCount, c.SkippedCount,
             CampaignBlocks.Parse(c.BlocksJson).Blocks.Count, c.CreatedAt, c.StartedAt, c.CompletedAt, teams,
-            teams.Select(id => teamNames.GetValueOrDefault(id, string.Empty)).Where(name => name.Length > 0).ToList());
+            teams.Select(id => teamNames.GetValueOrDefault(id, string.Empty)).Where(name => name.Length > 0).ToList(),
+            c.StatusReason);
     }
 
     /// <summary>The names of the teams a set of campaigns names, for the list and the composer's edit view.</summary>

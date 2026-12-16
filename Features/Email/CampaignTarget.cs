@@ -69,6 +69,21 @@ public static class CampaignTarget
     }
 
     /// <summary>
+    /// The teams of a target that still exist and are switched on. A team that was deleted or turned off keeps its id
+    /// in the campaign's target - the record of what was asked for - but it is not a team the send may use.
+    /// </summary>
+    public static async Task<IReadOnlyList<Guid>> LiveTeamsAsync(AppDbContext db, IReadOnlyCollection<Guid> teamIds,
+        CancellationToken ct)
+    {
+        if (teamIds.Count == 0) return Array.Empty<Guid>();
+        var ids = teamIds.ToList();
+        return await db.Teams.AsNoTracking()
+            .Where(team => ids.Contains(team.Id) && team.IsActive)
+            .Select(team => team.Id)
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
     /// The people on those teams: every member, plus each team's manager. Null when no team is named, which is the
     /// whole workspace.
     ///
@@ -79,7 +94,11 @@ public static class CampaignTarget
         CancellationToken ct)
     {
         if (teamIds.Count == 0) return null;
-        var ids = teamIds.ToList();
+
+        // A target that names no living team reaches nobody. It is not the whole workspace: only "no team was named"
+        // means that, and widening an explicitly narrowed campaign is the one failure nobody can take back.
+        var ids = (await LiveTeamsAsync(db, teamIds, ct)).ToList();
+        if (ids.Count == 0) return new HashSet<Guid>();
 
         var members = await db.Users.AsNoTracking()
             .Where(user => user.TeamId != null && ids.Contains(user.TeamId.Value))
