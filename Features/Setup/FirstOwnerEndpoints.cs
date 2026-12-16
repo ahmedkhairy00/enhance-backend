@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Enhance.Api.Common;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
 using Enhance.Api.Features.Tenancy;
@@ -8,7 +9,11 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Enhance.Api.Features.Setup;
 
-public sealed record FirstOwnerRequest(string Email, string Password, string Key);
+/// <summary>
+/// What the bootstrap route takes. <paramref name="FullName"/> is optional: a caller that knows the operator's name
+/// gives it, and one that does not leaves it empty rather than the route inventing a person from an email address.
+/// </summary>
+public sealed record FirstOwnerRequest(string Email, string Password, string Key, string? FullName = null);
 
 /// <summary>
 /// The one way to create the first platform owner on a deployment that has none.
@@ -63,7 +68,11 @@ public static class FirstOwnerEndpoints
             if (errors.Any) return errors.Problem();
 
             var email = request.Email!.Trim().ToLowerInvariant();
-            var fullName = email.Split('@')[0];
+            // The name the console shows under the account. A supplied one wins; the local part of the address is only
+            // a fallback, because "name+owner" is not a person's name and the console prints it as one.
+            var fullName = string.IsNullOrWhiteSpace(request.FullName)
+                ? email.Split('@')[0]
+                : request.FullName!.Trim();
 
             // The account is created the way signup and the workspace list create one - the workspace factory, the
             // same hashing, the same slug rules - and the role is granted through UserManager, which is the path the
@@ -72,6 +81,11 @@ public static class FirstOwnerEndpoints
             // The workspace is named "Platform owner" on purpose: every user row carries a workspace, so the operator
             // needs one, and a name that reads like a brokerage ("Enhance", or anything a customer might have) would
             // put a company in the platform list that is not one. The slug follows the name: platform-owner.
+            //
+            // The workspace is active, so its public page answers at /s/platform-owner like any other. This model has
+            // no "created but unpublished" state - a workspace is either active or switched off, and switching this
+            // one off would stop its owner signing in - so the page exists and is empty. Hiding it needs a new field
+            // on Tenant, which is a bigger change than this route should carry.
             var created = await workspaces.CreateAsync(
                 new[] { new WorkspaceRow("Platform owner", fullName, email, request.Password, null) }, null, false, ct);
 
