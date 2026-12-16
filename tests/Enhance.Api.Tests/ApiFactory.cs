@@ -45,6 +45,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>The key the provider callbacks carry in the suite. A real workspace sets its own or leaves it empty.</summary>
     public const string EmailEventsKey = "test-events-key";
 
+    /// <summary>The bootstrap key the first-owner tests use. Configuration only: production never sees this value.</summary>
+    public const string FirstOwnerKey = "test-first-owner-key";
+
     public const string AlphaSlug = "alpha";
 
     /// <summary>A workspace created by public signup, used as "somebody else" in every boundary test.</summary>
@@ -249,6 +252,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Set("Jwt__ExpiryMinutes", "120");
         // The owner's workspace and its catalogue come from the seeder; the demo workspaces would make the set of
         // workspaces unpredictable, so they stay off.
+        // The first-owner route exists only when a key is configured, so the suite configures one. The test that
+        // proves it is absent builds its own host with the key empty.
+        Set("Setup__FirstOwnerKey", FirstOwnerKey);
         Set("Seed__Enabled", "true");
         Set("Seed__DemoTenants", "false");
         Set("Seed__AdminPassword", AdminPassword);
@@ -314,7 +320,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         return await client.SendAsync(request);
     }
 
-    private static async Task<string> TokenAsync(HttpClient client, string email, string password)
+    public static async Task<string> TokenAsync(HttpClient client, string email, string password)
     {
         using var request = Request(HttpMethod.Post, "/api/auth/login", null, null, new { email, password });
         var response = await client.SendAsync(request);
