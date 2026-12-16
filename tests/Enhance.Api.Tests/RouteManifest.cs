@@ -158,6 +158,7 @@ public static class RouteManifest
         new("POST", "/api/admin/users/{id:guid}/avatar", Auth.Admin, "/api/admin/users/11111111-2222-3333-4444-555555555555/avatar"),
         new("POST", "/api/viewings/", Auth.Anonymous, "/api/viewings"),
         new("POST", "/api/auth/login", Auth.Anonymous, "/api/auth/login"),
+        new("POST", "/api/setup/first-owner", Auth.Anonymous, "/api/setup/first-owner"),
         new("POST", "/api/auth/signup", Auth.Anonymous, "/api/auth/signup"),
         new("GET", "/api/billing/plans", Auth.Anonymous, "/api/billing/plans"),
         new("GET", "/api/content/hero", Auth.Anonymous, "/api/content/hero"),

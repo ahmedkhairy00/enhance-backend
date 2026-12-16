@@ -8,6 +8,7 @@ using Enhance.Api.Domain;
 using Enhance.Api.Features.Admin;
 using Enhance.Api.Features.Appointments;
 using Enhance.Api.Features.Auth;
+using Enhance.Api.Features.Setup;
 using Enhance.Api.Features.Tenancy;
 using Enhance.Api.Features.Content;
 using Enhance.Api.Features.Email;
@@ -614,6 +615,7 @@ api.MapAvatarEndpoints();
 api.MapReportEndpoints();
 api.MapReportScheduleEndpoints();
 api.MapPlatformEndpoints();
+api.MapFirstOwnerEndpoints();
 api.MapBillingEndpoints();
 api.MapChunkedUploadEndpoints();
 

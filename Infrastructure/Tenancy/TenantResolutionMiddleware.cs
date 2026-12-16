@@ -37,7 +37,13 @@ public sealed class TenantResolutionMiddleware
         "/api/auth/password/code",
         // The link the operator's provisioning sends: the person setting their first password is not signed in yet and
         // the link names no workspace, so the row is what names it.
-        "/api/auth/password/set"
+        "/api/auth/password/set",
+        // Creating the first platform owner. The one deployment that needs this route has no owner and, on a fresh
+        // install, no workspace either: there is no host that resolves to a tenant and no slug to put in the header,
+        // so requiring one would answer "no workspace was named" exactly where the route is supposed to work. It
+        // reads users with no tenant bound on purpose, because "does any platform owner exist" is a question about
+        // every workspace at once, and it writes the workspace its new owner needs rather than reading one.
+        "/api/setup/first-owner"
     };
 
     private readonly RequestDelegate _next;
