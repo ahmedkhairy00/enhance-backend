@@ -93,18 +93,33 @@ public sealed class ErrorCodeTests
     {
         using var api = new Api(_factory);
 
-        var email = $"switched-off-{Guid.NewGuid().ToString("N")[..6]}@alpha.local";
-        var created = await api.PostAsync("/api/admin/users", NewUser(email), _factory.AlphaAdminToken,
-            ApiFactory.AlphaSlug);
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        // A workspace of its own. The shared fixture sits at its seat ceiling, so a new member there fails for a reason
+        // that has nothing to do with the rule this test is about - and a test that needs a spare seat is a test that
+        // breaks again the next time somebody adds a case.
+        var ownerEmail = $"switch-off-{Guid.NewGuid():N}@switchoff.local";
+        var signup = await api.PostAsync("/api/auth/signup", new
+        {
+            companyName = "Switch Off Realty", fullName = "Switch Off Owner", email = ownerEmail,
+            password = ApiFactory.MemberPassword
+        });
+        Assert.True(signup.IsSuccessStatusCode, await signup.TextAsync());
+
+        var owner = (await (await api.PostAsync("/api/auth/login",
+                new { email = ownerEmail, password = ApiFactory.MemberPassword })).BodyAsync())
+            .GetProperty("token").GetString()!;
+        var slug = (await (await api.GetAsync("/api/auth/me", owner)).BodyAsync())
+            .GetProperty("tenant").GetProperty("slug").GetString()!;
+
+        var email = $"switched-off-{Guid.NewGuid().ToString("N")[..6]}@switchoff.local";
+        var created = await api.PostAsync("/api/admin/users", NewUser(email), owner, slug);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
         var id = (await created.BodyAsync()).GetProperty("id").GetString();
 
         // Signing in once proves the account and the password are good, so the refusal below is about being switched off.
         var before = await api.PostAsync("/api/auth/login", new { email, password = "Test-Member-Pass1" });
         Assert.Equal(HttpStatusCode.OK, before.StatusCode);
 
-        var off = await api.PatchAsync($"/api/admin/users/{id}/active", new { isActive = false },
-            _factory.AlphaAdminToken, ApiFactory.AlphaSlug);
+        var off = await api.PatchAsync($"/api/admin/users/{id}/active", new { isActive = false }, owner, slug);
         Assert.Equal(HttpStatusCode.NoContent, off.StatusCode);
 
         var refused = await api.PostAsync("/api/auth/login", new { email, password = "Test-Member-Pass1" });
