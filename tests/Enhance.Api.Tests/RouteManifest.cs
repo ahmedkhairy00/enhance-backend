@@ -166,6 +166,7 @@ public static class RouteManifest
         new("GET", "/api/content/pages/{slug}", Auth.Anonymous, "/api/content/pages/home"),
         new("GET", "/api/content/site", Auth.Anonymous, "/api/content/site"),
         new("GET", "/api/content/team", Auth.Anonymous, "/api/content/team"),
+        new("GET", "/api/build", Auth.Anonymous, "/api/build"),
         new("GET", "/api/health", Auth.Anonymous, "/api/health"),
         new("POST", "/api/leads", Auth.Anonymous, "/api/leads"),
         new("POST", "/api/public/email/events", Auth.Anonymous, "/api/public/email/events"),

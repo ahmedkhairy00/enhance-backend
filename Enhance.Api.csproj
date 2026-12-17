@@ -48,4 +48,39 @@
     <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
   </ItemGroup>
 
+  <!--
+    Which build this is, written into the assembly while it is built, so a host can answer "which build are you
+    running?" from the assembly it is actually running (Infrastructure/BuildInfo.cs, GET /api/build).
+
+    The commit is read from the repository the build is happening in. A build with no repository behind it - a zip of
+    the tree, a build server without the history - writes "unknown" rather than a guess, and the build still succeeds:
+    a stamp is worth having, but never worth failing a publish over. A build that already knows the commit (a CI that
+    passes -p:BuildCommit=...) is not second-guessed.
+
+    The build time is read when the target runs, which is why the stamp is always current and why the API assembly
+    recompiles on every build rather than staying incremental.
+  -->
+  <Target Name="ReadBuildStamp" BeforeTargets="GetAssemblyAttributes">
+    <PropertyGroup>
+      <BuildTimeUtc>$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))</BuildTimeUtc>
+    </PropertyGroup>
+    <Exec Command="git rev-parse HEAD"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          Condition="'$(BuildCommit)' == '' and Exists('$(MSBuildProjectDirectory)/.git')"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitHead" />
+    </Exec>
+    <PropertyGroup>
+      <BuildCommit Condition="'$(_GitHead)' != ''">$(_GitHead.Trim())</BuildCommit>
+      <BuildCommit Condition="'$(BuildCommit)' == ''">unknown</BuildCommit>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="Commit" Value="$(BuildCommit)" />
+      <AssemblyMetadata Include="BuiltAtUtc" Value="$(BuildTimeUtc)" />
+    </ItemGroup>
+  </Target>
+
 </Project>
