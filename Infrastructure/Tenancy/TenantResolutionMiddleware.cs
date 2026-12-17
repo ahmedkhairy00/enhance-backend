@@ -15,6 +15,10 @@ public sealed class TenantResolutionMiddleware
     /// </summary>
     private static readonly PathString[] TenantFreePaths =
     {
+        // Which build this host is running. It reads the assembly's own attributes and nothing else - no table, no
+        // setting - so it is safe with no tenant bound, and it is most needed exactly when a workspace is not there to
+        // name: a fresh publish, before the seeder has run, or a deployment whose default slug is wrong.
+        "/api/build",
         "/api/health",
         "/api/auth/signup",
         "/api/public/unsubscribe",
