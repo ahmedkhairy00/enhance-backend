@@ -34,7 +34,12 @@ public sealed record AudienceRoleCountDto(string Role, int Count);
 /// The roles are the workspace's own, and a role with nobody in it is listed with a zero.
 /// </summary>
 public sealed record AudiencePreviewDto(int Users, int Leads, int Everyone, IReadOnlyList<AudienceRoleCountDto> Roles,
-    int UnitOwners, int Vips, IReadOnlyList<string> AllowedAudiences);
+    int UnitOwners, int Vips, IReadOnlyList<string> AllowedAudiences,
+    /// <summary>
+    /// True when the caller runs the workspace, so the composer offers him the teams to address. A manager's campaign
+    /// is already his team's and a broker's is already his book: neither is offered a target he cannot use.
+    /// </summary>
+    bool CanTargetTeams);
 
 public static class AdminEndpoints
 {
@@ -318,7 +323,8 @@ public static class AdminEndpoints
         // Outside the Admin group on purpose: sending a campaign is the broker's and the manager's job too, and an
         // audience is only the composer's question asked one step early. What comes back is the audiences this caller
         // may actually use, so the composer offers those rather than guessing from a count.
-        app.MapGet("/admin/audiences", async (AppDbContext db, ClaimsPrincipal user, CancellationToken ct) =>
+        app.MapGet("/admin/audiences", async (AppDbContext db, ClaimsPrincipal user, CancellationToken ct,
+            string? teams = null) =>
         {
             var callerRoles = user.FindAll(ClaimTypes.Role).Select(claim => claim.Value).ToList();
             if (!Enhance.Api.Features.Email.CampaignAudienceRules.MayCompose(callerRoles)) return ApiResults.Forbidden();
@@ -329,7 +335,21 @@ public static class AdminEndpoints
             // workspace, and a workspace with no teams answers as it always did.
             var access = await TeamScope.ResolveAsync(db, user, ct);
             if (access is null) return ApiResults.Forbidden();
-            var visible = access.SeesAll ? null : access.VisibleUserIds;
+            IReadOnlySet<Guid>? visible = access.SeesAll ? null : access.VisibleUserIds;
+
+            // The composer's target, asked as a number before anything is written. A target is only the caller's to
+            // choose when the whole workspace is already his to mail, and a team he cannot see is not a number he may
+            // read - so it is refused rather than answered with another team's.
+            var named = Enhance.Api.Features.Email.CampaignTarget.Parse(teams);
+            if (named.Count > 0)
+            {
+                if (!access.SeesAll) return ApiResults.Forbidden("Your campaign reaches your own team.");
+                var known = await db.Teams.AsNoTracking().Where(team => named.Contains(team.Id))
+                    .Select(team => team.Id).ToListAsync(ct);
+                if (known.Count != named.Count)
+                    return new FieldErrors().Custom("teams", true, "One of those teams is not in this workspace.").Problem();
+                visible = await Enhance.Api.Features.Email.CampaignTarget.MemberIdsAsync(db, known, ct);
+            }
 
             var userRows = db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null);
             var leadRows = db.Leads.AsNoTracking().Where(l => l.Status != LeadStatus.Spam);
@@ -369,9 +389,11 @@ public static class AdminEndpoints
 
             // A broker is not told a number he may not use: reporting zero staff would read as "nobody works here".
             if (!workspaceWide)
-                return Results.Ok(new AudiencePreviewDto(0, leads, leads, Array.Empty<AudienceRoleCountDto>(), 0, vips, allowed));
+                return Results.Ok(new AudiencePreviewDto(0, leads, leads, Array.Empty<AudienceRoleCountDto>(), 0, vips,
+                    allowed, access.SeesAll));
 
-            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners, vips, allowed));
+            return Results.Ok(new AudiencePreviewDto(users, leads, users + leads, roles, unitOwners, vips, allowed,
+                access.SeesAll));
         })
         .RequireAuthorization("Staff")
         .WithTags("Admin");

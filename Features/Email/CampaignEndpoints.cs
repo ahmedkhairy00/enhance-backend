@@ -16,12 +16,14 @@ namespace Enhance.Api.Features.Email;
 
 public sealed record CampaignDto(Guid Id, string Name, string Subject, string? Preheader, string Audience,
     string? AudienceRole, string Status, int TotalCount, int SentCount, int FailedCount, int SkippedCount, int BlockCount,
-    DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt);
+    DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt,
+    IReadOnlyList<Guid> TeamIds, IReadOnlyList<string> TeamNames, string? StatusReason);
 
 public sealed record CampaignDetailDto(Guid Id, string Name, string Subject, string? Preheader, string HtmlBody,
     string? TextBody, IReadOnlyList<CampaignBlock> Blocks, string Audience, string? AudienceRole, string Status,
     int TotalCount, int SentCount, int FailedCount, int SkippedCount, DateTimeOffset CreatedAt,
-    IReadOnlyList<CampaignRecipientDto> Recipients);
+    IReadOnlyList<CampaignRecipientDto> Recipients, IReadOnlyList<Guid> TeamIds, IReadOnlyList<string> TeamNames,
+    string? StatusReason);
 
 public sealed record CampaignRecipientDto(string Email, string? Name, string Status, DateTimeOffset? SentAt, string? Error);
 
@@ -31,7 +33,12 @@ public sealed record CampaignRecipientDto(string Email, string? Name, string Sta
 /// </summary>
 public sealed record CampaignDraftRequest(string Name, string Subject, string? Preheader,
     IReadOnlyList<CampaignBlock>? Blocks, string? HtmlBody, string? TextBody, string Audience, string? AudienceRole,
-    string? CustomRecipients);
+    string? CustomRecipients,
+    /// <summary>
+    /// The teams this campaign is addressed to. Empty is the whole workspace, which is what a campaign always meant.
+    /// Only the caller who runs the workspace chooses them; a manager's campaign is already his team's.
+    /// </summary>
+    IReadOnlyList<Guid>? TeamIds = null);
 
 public sealed record CampaignPreviewRequest(string? Subject, string? Preheader, IReadOnlyList<CampaignBlock>? Blocks,
     string? HtmlBody, string? TextBody);
@@ -72,7 +79,8 @@ public static class CampaignEndpoints
             }
             var total = await query.CountAsync(ct);
             var items = await query.OrderByDescending(c => c.CreatedAt).Skip(skip).Take(size).ToListAsync(ct);
-            return Results.Ok(new PagedResult<CampaignDto>(items.Select(ToDto).ToList(), currentPage, size, total));
+            var names = await TeamNamesAsync(db, items.SelectMany(CampaignTarget.Of), ct);
+            return Results.Ok(new PagedResult<CampaignDto>(items.Select(c => ToDto(c, names)).ToList(), currentPage, size, total));
         });
 
         // Ahead of the id route in reading order, though the guid constraint already keeps them apart.
@@ -117,10 +125,13 @@ public static class CampaignEndpoints
                 .ToListAsync(ct);
 
             var blocks = CampaignBlocks.Parse(campaign.BlocksJson).Blocks;
+            var names = await TeamNamesAsync(db, CampaignTarget.Of(campaign), ct);
             return Results.Ok(new CampaignDetailDto(campaign.Id, campaign.Name, campaign.Subject, campaign.Preheader,
                 campaign.HtmlBody, campaign.TextBody, blocks, campaign.Audience.ToString().ToLowerInvariant(),
                 campaign.AudienceRole, campaign.Status.ToString().ToLowerInvariant(), campaign.TotalCount,
-                campaign.SentCount, campaign.FailedCount, campaign.SkippedCount, campaign.CreatedAt, recipients));
+                campaign.SentCount, campaign.FailedCount, campaign.SkippedCount, campaign.CreatedAt, recipients,
+                CampaignTarget.Of(campaign), CampaignTarget.Of(campaign).Select(id => names.GetValueOrDefault(id, string.Empty))
+                    .Where(name => name.Length > 0).ToList(), campaign.StatusReason));
         });
 
         // The live preview. The server renders the email with the same composer the worker uses, so what the composer
@@ -156,6 +167,9 @@ public static class CampaignEndpoints
                 return new FieldErrors().Required("customRecipients", request.CustomRecipients).Problem();
             if (audience == AudienceKind.Role && !RuleSet.Roles.Contains(request.AudienceRole ?? string.Empty, StringComparer.OrdinalIgnoreCase))
                 return new FieldErrors().In("audienceRole", request.AudienceRole, RuleSet.Roles).Problem();
+            var access = await TeamScope.ResolveAsync(db, principal, ct);
+            if (access is null) return ApiResults.Forbidden();
+            if (await TeamsRefusedAsync(db, access, request.TeamIds, ct) is { } teamsRefused) return teamsRefused;
             // Refused when the campaign is written, not only in the selector: a hand-made request cannot mail a
             // workspace from a broker's account.
             if (!CampaignAudienceRules.MayUse(principal.FindAll(ClaimTypes.Role).Select(c => c.Value), audience))
@@ -179,12 +193,14 @@ public static class CampaignEndpoints
                 Audience = audience,
                 AudienceRole = audience == AudienceKind.Role ? Blank(request.AudienceRole) : null,
                 CustomRecipients = Blank(request.CustomRecipients),
+                AudienceTeamIds = CampaignTarget.Format(request.TeamIds ?? Array.Empty<Guid>()),
                 CreatedByUserId = createdBy,
                 Status = CampaignStatus.Draft
             };
             db.EmailCampaigns.Add(campaign);
             await db.SaveChangesAsync(ct);
-            return Results.Created($"/api/admin/campaigns/{campaign.Id}", ToDto(campaign));
+            var createdNames = await TeamNamesAsync(db, CampaignTarget.Of(campaign), ct);
+            return Results.Created($"/api/admin/campaigns/{campaign.Id}", ToDto(campaign, createdNames));
         });
 
         // Saving a draft. Only a draft: once a campaign is queued its body is what recipients are receiving, so the
@@ -216,6 +232,7 @@ public static class CampaignEndpoints
                     .Code("audience", "campaign.audience_not_allowed",
                         new Dictionary<string, object?> { ["allowed"] = CampaignAudienceRules.AllowedFor(principal.FindAll(ClaimTypes.Role).Select(c => c.Value)) })
                     .Problem();
+            if (await TeamsRefusedAsync(db, access, request.TeamIds, ct) is { } teamsRefused) return teamsRefused;
 
             campaign.Name = request.Name.Trim();
             campaign.Subject = request.Subject.Trim();
@@ -226,8 +243,10 @@ public static class CampaignEndpoints
             campaign.Audience = audience;
             campaign.AudienceRole = audience == AudienceKind.Role ? Blank(request.AudienceRole) : null;
             campaign.CustomRecipients = Blank(request.CustomRecipients);
+            campaign.AudienceTeamIds = CampaignTarget.Format(request.TeamIds ?? Array.Empty<Guid>());
             await db.SaveChangesAsync(ct);
-            return Results.Ok(ToDto(campaign));
+            var savedNames = await TeamNamesAsync(db, CampaignTarget.Of(campaign), ct);
+            return Results.Ok(ToDto(campaign, savedNames));
         });
 
         // A test send goes to one address the person typed, through the same sender a campaign uses. On a workspace
@@ -280,20 +299,12 @@ public static class CampaignEndpoints
                 return ApiResults.Conflict("This campaign has already been sent.");
 
             campaign.Status = CampaignStatus.Queued;
-            // The team the send belongs to, recorded now because the send itself runs with no caller to ask. An admin
-            // composed it for the workspace, so the campaign carries no team and reaches everyone, as it always did.
-            if (access.SeesAll)
-            {
-                campaign.TeamId = null;
-            }
-            else
-            {
-                // The team they run, and their own team for anyone who does not run one.
-                campaign.TeamId = await db.Teams.AsNoTracking()
-                    .Where(team => team.IsActive && team.ManagerUserId == access.ViewerId)
-                    .Select(team => (Guid?)team.Id).FirstOrDefaultAsync(ct)
-                    ?? await TeamScope.TeamOfUserAsync(db, access.ViewerId, ct);
-            }
+            // The target the send belongs to, recorded now because the send itself runs with no caller to ask. An
+            // admin's campaign names its teams, or carries none and reaches the workspace, as it always did; anybody
+            // else is held to the team they run, or the one they are on. CampaignTarget is the one place that decides,
+            // so the number the composer showed and the list the worker builds come from the same target.
+            campaign.AudienceTeamIds = CampaignTarget.Format(await CampaignTarget.ForSendAsync(db, access,
+                CampaignTarget.Parse(campaign.AudienceTeamIds), ct));
             await db.SaveChangesAsync(ct);
             await queue.EnqueueAsync(campaign.Id, ct);
 
@@ -370,8 +381,52 @@ public static class CampaignEndpoints
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static CampaignDto ToDto(EmailCampaign c) => new(c.Id, c.Name, c.Subject, c.Preheader,
-        c.Audience.ToString().ToLowerInvariant(), c.AudienceRole, c.Status.ToString().ToLowerInvariant(),
-        c.TotalCount, c.SentCount, c.FailedCount, c.SkippedCount,
-        CampaignBlocks.Parse(c.BlocksJson).Blocks.Count, c.CreatedAt, c.StartedAt, c.CompletedAt);
+    private static CampaignDto ToDto(EmailCampaign c, IReadOnlyDictionary<Guid, string> teamNames)
+    {
+        var teams = CampaignTarget.Of(c);
+        return new CampaignDto(c.Id, c.Name, c.Subject, c.Preheader,
+            c.Audience.ToString().ToLowerInvariant(), c.AudienceRole, c.Status.ToString().ToLowerInvariant(),
+            c.TotalCount, c.SentCount, c.FailedCount, c.SkippedCount,
+            CampaignBlocks.Parse(c.BlocksJson).Blocks.Count, c.CreatedAt, c.StartedAt, c.CompletedAt, teams,
+            teams.Select(id => teamNames.GetValueOrDefault(id, string.Empty)).Where(name => name.Length > 0).ToList(),
+            c.StatusReason);
+    }
+
+    /// <summary>The names of the teams a set of campaigns names, for the list and the composer's edit view.</summary>
+    private static async Task<Dictionary<Guid, string>> TeamNamesAsync(AppDbContext db, IEnumerable<Guid> ids,
+        CancellationToken ct)
+    {
+        var wanted = ids.Distinct().ToList();
+        if (wanted.Count == 0) return new Dictionary<Guid, string>();
+        return await db.Teams.AsNoTracking().Where(team => wanted.Contains(team.Id))
+            .ToDictionaryAsync(team => team.Id, team => team.Name, ct);
+    }
+
+    /// <summary>
+    /// The teams a campaign names have to be this workspace's own, and only the caller who runs the workspace names
+    /// them: a manager's campaign is already his team's, and a broker's is already his book.
+    /// </summary>
+    private static async Task<IResult?> TeamsRefusedAsync(AppDbContext db, TeamAccess access,
+        IReadOnlyList<Guid>? teamIds, CancellationToken ct)
+    {
+        var named = (teamIds ?? Array.Empty<Guid>()).Distinct().ToList();
+        if (named.Count == 0) return null;
+
+        if (!access.SeesAll)
+            return new FieldErrors().Custom("teamIds", true,
+                    "Your campaign reaches your own team. Ask an admin to write to another team.")
+                .Code("teamIds", "campaign.teams_not_allowed")
+                .Problem();
+
+        if (named.Count > CampaignTarget.MaxTeams)
+            return new FieldErrors().Custom("teamIds", true,
+                $"A campaign can be addressed to at most {CampaignTarget.MaxTeams} teams.").Problem();
+
+        var found = await db.Teams.AsNoTracking().Where(team => named.Contains(team.Id))
+            .Select(team => team.Id).ToListAsync(ct);
+        if (found.Count != named.Count)
+            return new FieldErrors().Custom("teamIds", true, "One of those teams is not in this workspace.").Problem();
+
+        return null;
+    }
 }

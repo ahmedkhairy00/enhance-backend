@@ -35,16 +35,35 @@ public class EmailCampaign : ITenantEntity
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
 
+    /// <summary>
+    /// Why a campaign ended the way it did, in a line a person can read: the teams it was addressed to that no longer
+    /// exist, and whether anything was sent. Null when there is nothing to explain.
+    /// </summary>
+    public string? StatusReason { get; set; }
+
     public Guid CreatedByUserId { get; set; }
     public AppUser? CreatedBy { get; set; }
 
     /// <summary>
-    /// The team this campaign was composed for, recorded when it was queued. A manager's campaign reaches that team's
-    /// customers and nobody else's; an admin's carries no team and reaches the workspace, which is what a campaign
-    /// always did. It is stored rather than worked out at send time because the send runs in the background, where
-    /// there is no caller to ask.
+    /// The single team a campaign was composed for, recorded when it was queued, before a campaign could name more
+    /// than one. A manager's campaign reached that team's customers and nobody else's; an admin's carried no team and
+    /// reached the workspace, which is what a campaign always did.
+    ///
+    /// <para>Nothing writes this any more: a send records its target in <see cref="AudienceTeamIds"/>. It is kept and
+    /// still read so a campaign queued before the target could name teams keeps reaching the team it was composed
+    /// for.</para>
     /// </summary>
     public Guid? TeamId { get; set; }
+
+    /// <summary>
+    /// The teams this campaign is addressed to, comma separated, empty or null for the whole workspace. It holds a
+    /// target, not a list of people: who is on a team is read from the person when the send builds the list, so
+    /// somebody who joins a team before the send is included and somebody who leaves it is not.
+    ///
+    /// <para>Stored rather than worked out at send time because the send runs in the background, where there is no
+    /// caller to ask.</para>
+    /// </summary>
+    public string? AudienceTeamIds { get; set; }
 
     public ICollection<EmailRecipient> Recipients { get; set; } = new List<EmailRecipient>();
 }
