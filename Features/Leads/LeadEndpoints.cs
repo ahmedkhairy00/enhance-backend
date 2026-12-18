@@ -312,7 +312,10 @@ public static class LeadEndpoints
                 return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
             lead.Status = parsed;
             if (parsed == LeadStatus.Contacted && lead.ContactedAt is null) lead.ContactedAt = DateTimeOffset.UtcNow;
+            // Closing stamps the date the work ended, and reopening takes it back: a row that reads "Contacted" while
+            // still carrying a closed date is a row whose closed figure counts work that is open again.
             if (parsed == LeadStatus.Closed) lead.ClosedAt = DateTimeOffset.UtcNow;
+            else if (lead.ClosedAt is not null) lead.ClosedAt = null;
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
