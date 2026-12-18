@@ -1,5 +1,6 @@
 using Enhance.Api.Common;
 using Enhance.Api.Data;
+using Enhance.Api.Domain;
 using Enhance.Api.Infrastructure;
 using Enhance.Api.Infrastructure.Media;
 using Enhance.Api.Infrastructure.Storage;
@@ -73,7 +74,15 @@ public static class MediaEndpoints
                 return ApiResults.BadRequest("The upload stream could not be validated.");
             }
 
-            var asset = await mediaService.UploadAsync(stream, file.FileName, contentType, propertyId, projectId, isCover, ct);
+            MediaAsset asset;
+            try
+            {
+                asset = await mediaService.UploadAsync(stream, file.FileName, contentType, propertyId, projectId, isCover, ct);
+            }
+            catch (InvalidMediaStorageKeyException ex)
+            {
+                return new FieldErrors().Custom("file", true, ex.Message).Problem();
+            }
             asset.SortOrder = sortOrder;
             await db.SaveChangesAsync(ct);
 
