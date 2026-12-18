@@ -22,7 +22,7 @@ public sealed record LeadDto(Guid Id, string Name, string Email, string? Phone, 
     string? Source, Guid? PropertyId, string? PropertyTitle, DateTimeOffset CreatedAt,
     Guid? OwnerId, string? OwnerName, string? NextStep, DateTimeOffset? NextStepDueAt, string? RoutingReason,
     int FollowUpCount, bool IsOverdue, System.Text.Json.JsonElement? AssistantContext,
-    DateTimeOffset? AssignedAt = null, string? LastMovedByName = null);
+    DateTimeOffset? AssignedAt = null, string? LastMovedByName = null, string? PreviousOwnerName = null);
 
 public sealed record LeadStatusRequest(string Status);
 public sealed record LeadVipRequest(bool IsVip);
@@ -287,17 +287,28 @@ public static class LeadEndpoints
             var moves = await db.LeadAssignments.AsNoTracking()
                 .Where(move => pageIds.Contains(move.LeadId))
                 .OrderByDescending(move => move.At)
-                .Select(move => new { move.LeadId, move.ByUserName, move.At })
+                .Select(move => new { move.LeadId, move.FromOwnerId, move.ToOwnerId, move.FromOwnerName, move.ByUserName, move.At })
                 .ToListAsync(ct);
             var lastMove = moves.GroupBy(move => move.LeadId)
                 .ToDictionary(group => group.Key, group => group.First());
+
+            // Who held it before the move that put it where it is. The console promised an admin that switching a
+            // person off keeps their name on the enquiries they touched, so a handover has to leave it readable on
+            // the row. A move from somebody back to themselves is not a change of hands and prints nothing.
+            string? PreviousOwner(Lead lead) =>
+                lastMove.TryGetValue(lead.Id, out var move)
+                && move.FromOwnerId is { } from
+                && from != move.ToOwnerId
+                && !string.IsNullOrWhiteSpace(move.FromOwnerName)
+                    ? move.FromOwnerName
+                    : null;
 
             var mapped = items.Select(l => new LeadDto(l.Id, l.Name, l.Email, l.Phone, l.Message,
                 l.Status.ToString().ToLowerInvariant(), l.IsVip, l.Source, l.PropertyId, l.Property?.Title, l.CreatedAt,
                 l.OwnerId, l.Owner?.FullName, l.NextStep, l.NextStepDueAt, l.RoutingReason, l.FollowUpCount,
                 l.NextStepDueAt is not null && l.NextStepDueAt <= now && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam,
                 ParseContext(l.AssistantContextJson), l.AssignedAt,
-                lastMove.TryGetValue(l.Id, out var move) ? move.ByUserName : null)).ToList();
+                lastMove.TryGetValue(l.Id, out var move) ? move.ByUserName : null, PreviousOwner(l))).ToList();
             return Results.Ok(new PagedResult<LeadDto>(mapped, currentPage, size, total));
         });
 
@@ -422,6 +433,12 @@ public static class LeadEndpoints
             }
 
             var fromOwnerId = lead.OwnerId;
+            // Named now, while the row is still there to read: the point of the line is that the enquiry keeps saying
+            // who held it before, after that person has left the board or been switched off.
+            var fromOwnerName = fromOwnerId is { } previousOwner
+                ? await db.Users.AsNoTracking().Where(u => u.Id == previousOwner)
+                    .Select(u => u.FullName).FirstOrDefaultAsync(ct)
+                : null;
             var byName = CurrentUserName(principal);
             lead.OwnerId = request.OwnerId;
             lead.AssignedAt = DateTimeOffset.UtcNow;
@@ -433,6 +450,7 @@ public static class LeadEndpoints
             {
                 LeadId = lead.Id,
                 FromOwnerId = fromOwnerId,
+                FromOwnerName = fromOwnerName,
                 ToOwnerId = lead.OwnerId,
                 ByUserId = CurrentUserId(principal),
                 ByUserName = byName,
@@ -456,7 +474,9 @@ public static class LeadEndpoints
                 ownerId = lead.OwnerId,
                 ownerName = owner?.FullName,
                 assignedAt = lead.AssignedAt,
-                movedBy = byName
+                movedBy = byName,
+                // A move from somebody back to themselves is not a change of hands, and the row does not print it.
+                previousOwnerName = fromOwnerId is { } previous && previous != lead.OwnerId ? fromOwnerName : null
             });
         })
         .WithName("AssignLead");

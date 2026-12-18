@@ -51,6 +51,9 @@ public static class SchemaPatches
         // that had been deleted or switched off before it went out.
         ("EmailCampaigns", "StatusReason", "TEXT", "nvarchar(300)"),
         ("Leads", "VipSince", "TEXT", "datetimeoffset"),
+        // Who held an enquiry before the move that put it where it is, named at the time of the move. A database that
+        // predates the column reads NULL on every old row, which is the truth: those moves were not recorded.
+        ("LeadAssignments", "FromOwnerName", "TEXT", "nvarchar(160)"),
         // The same mark on a unit and on a project, so the campaign picker has a "best of" to start from.
         ("Properties", "IsVip", "INTEGER", "bit"),
         // The market category of a unit (apartment, land, administrative office...). Null on every unit that
@@ -200,6 +203,7 @@ CREATE TABLE IF NOT EXISTS "LeadAssignments" (
     "TenantId" TEXT NOT NULL,
     "LeadId" TEXT NOT NULL,
     "FromOwnerId" TEXT NULL,
+    "FromOwnerName" TEXT NULL,
     "ToOwnerId" TEXT NULL,
     "ByUserId" TEXT NULL,
     "ByUserName" TEXT NOT NULL,
@@ -218,6 +222,7 @@ BEGIN
         [TenantId] uniqueidentifier NOT NULL,
         [LeadId] uniqueidentifier NOT NULL,
         [FromOwnerId] uniqueidentifier NULL,
+        [FromOwnerName] nvarchar(160) NULL,
         [ToOwnerId] uniqueidentifier NULL,
         [ByUserId] uniqueidentifier NULL,
         [ByUserName] nvarchar(160) NOT NULL,

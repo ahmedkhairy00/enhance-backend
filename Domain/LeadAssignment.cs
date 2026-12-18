@@ -23,6 +23,14 @@ public class LeadAssignment : ITenantEntity
     /// <summary>The owner it left, or null when nobody had it.</summary>
     public Guid? FromOwnerId { get; set; }
 
+    /// <summary>
+    /// The owner it left, named as they read at the time. A snapshot for the same reason as
+    /// <see cref="ByUserName"/>: the console tells an admin that switching a person off keeps their name on every
+    /// enquiry they touched, and a handover is exactly the moment that promise is kept or broken. An id alone would
+    /// print nothing once the account is off the screen.
+    /// </summary>
+    public string? FromOwnerName { get; set; }
+
     /// <summary>The owner it went to, or null when it was put back in the unassigned pool.</summary>
     public Guid? ToOwnerId { get; set; }
 
