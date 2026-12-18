@@ -1,5 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using Enhance.Api.Data;
+using Enhance.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -153,5 +157,46 @@ public sealed class AdvisorHandoverTests
             (await api.PatchAsync($"/api/admin/users/{advisor}/active", new { isActive = false }, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.PostAsync($"/api/admin/users/{advisor}/handover", null, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_closed_enquiry_stops_holding_the_account_open()
+    {
+        using var api = new Api(_factory);
+        var advisor = await AdvisorAsync(api, $"closed-{Guid.NewGuid():N}@alpha.local");
+        var finished = await LeadForAsync(api, advisor, "Finished Buyer");
+        var stillOpen = await LeadForAsync(api, advisor, "Still Open Buyer");
+
+        // Closing is the console's status control: the same route, the same body.
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await api.PatchAsync($"/api/admin/leads/{finished}/status", new { status = "Closed" }, _factory.OperatorToken)).StatusCode);
+
+        // One open enquiry left, so the refusal names one and not two: finished work is not a reason to hold an account
+        // open, which is the whole point of putting a status control on the row.
+        var refused = await api.PatchAsync($"/api/admin/users/{advisor}/active", new { isActive = false }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(1, (await refused.BodyAsync()).GetProperty("openLeads").GetInt32());
+
+        // The handover takes the open one and leaves the finished one where it is.
+        var handover = await api.PostAsync($"/api/admin/users/{advisor}/handover", null, _factory.OperatorToken);
+        Assert.Equal(1, (await handover.BodyAsync()).GetProperty("moved").GetInt32());
+        Assert.Equal(advisor, (await LeadAsync(api, finished)).GetProperty("ownerId").GetGuid());
+        Assert.NotEqual(advisor, (await LeadAsync(api, stillOpen)).GetProperty("ownerId").GetGuid());
+
+        // And now the account can be switched off, with the finished work still theirs.
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await api.PatchAsync($"/api/admin/users/{advisor}/active", new { isActive = false }, _factory.OperatorToken)).StatusCode);
+        var after = await LeadAsync(api, finished);
+        Assert.Equal(advisor, after.GetProperty("ownerId").GetGuid());
+        Assert.Equal("closed", after.GetProperty("status").GetString());
+
+        // Reopening takes the closed date back, so a row cannot read open while still carrying the day it closed.
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await api.PatchAsync($"/api/admin/leads/{finished}/status", new { status = "Contacted" }, _factory.OperatorToken)).StatusCode);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var row = await db.Leads.IgnoreQueryFilters().FirstAsync(l => l.Id == finished);
+        Assert.Null(row.ClosedAt);
+        Assert.Equal(LeadStatus.Contacted, row.Status);
     }
 }
