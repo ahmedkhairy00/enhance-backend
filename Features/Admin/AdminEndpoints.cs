@@ -283,12 +283,19 @@ public static class AdminEndpoints
         // rule itself, never by a bulk update, and each move records its reason the way the router records it. It is
         // here, behind the same door as switching the person off, because it is the same job.
         admin.MapPost("/users/{id:guid}/handover", async (Guid id, UserManager<AppUser> users, AppDbContext db,
-            Enhance.Api.Infrastructure.Leads.LeadRoutingService routing, CancellationToken ct) =>
+            Enhance.Api.Infrastructure.Leads.LeadRoutingService routing, ClaimsPrincipal principal, CancellationToken ct) =>
         {
             var user = await users.FindByIdAsync(id.ToString());
             if (user is null) return ApiResults.NotFound("User not found.");
 
-            var result = await routing.HandoverAsync(id, ct);
+            // Who pressed it, recorded on every move this makes: the enquiry keeps the name of the person it came
+            // from, and the row also says who handed it on, the way a hand-made reassignment already does.
+            var byUserId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId)
+                ? actorId
+                : (Guid?)null;
+            var byUserName = principal.FindFirstValue(ClaimTypes.Name) ?? string.Empty;
+
+            var result = await routing.HandoverAsync(id, byUserId, byUserName, ct);
             return Results.Ok(new
             {
                 userId = id,

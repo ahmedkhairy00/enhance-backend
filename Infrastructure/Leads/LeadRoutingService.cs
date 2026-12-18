@@ -241,8 +241,17 @@ public sealed class LeadRoutingService
     /// being emptied left out so nothing comes back to them. When nobody else can take an enquiry it goes to the
     /// unassigned pool the admin already assigns from, which is the point of the whole thing: after this, no enquiry
     /// sits on an account nobody can sign in as, and none of them is invisible to the board.
+    ///
+    /// <para>Every move writes the same record a hand-made reassignment writes. The console tells the admin that a
+    /// person who is switched off keeps their name on the enquiries they touched; a handover is the one moment that
+    /// could make that false, and it did: the row changed owner and nothing on it said who held it before. The row is
+    /// written here, with the name as it read at the time, so the record answers after the account is off the screen.</para>
     /// </summary>
-    public async Task<HandoverResult> HandoverAsync(Guid fromUserId, CancellationToken ct = default)
+    /// <param name="fromUserId">The person being emptied.</param>
+    /// <param name="byUserId">The signed-in admin who pressed the button, or null when nothing human asked for it.</param>
+    /// <param name="byUserName">Their name at the time, for the same reason the previous owner's is kept.</param>
+    public async Task<HandoverResult> HandoverAsync(Guid fromUserId, Guid? byUserId = null, string? byUserName = null,
+        CancellationToken ct = default)
     {
         var leads = await _db.Leads
             .Where(l => l.OwnerId == fromUserId && l.Status != LeadStatus.Closed && l.Status != LeadStatus.Spam)
@@ -252,6 +261,13 @@ public sealed class LeadRoutingService
         // The book stays in the team it was worked in: an account being emptied hands its enquiries to its own
         // colleagues first, and only an enquiry whose unit names nobody falls through to the admin.
         var teamId = await TeamScope.TeamOfUserAsync(_db, fromUserId, ct);
+
+        // The name as it reads now. The account is about to be switched off, so a join at read time would depend on a
+        // row that is about to leave every screen; the record keeps its own copy instead.
+        var fromName = await _db.Users.AsNoTracking()
+            .Where(user => user.Id == fromUserId)
+            .Select(user => user.FullName)
+            .FirstOrDefaultAsync(ct) ?? string.Empty;
 
         var rows = new List<HandoverRow>(leads.Count);
         foreach (var lead in leads)
@@ -263,6 +279,18 @@ public sealed class LeadRoutingService
                 lead.AssignedAt = null;
                 lead.RoutingReason = "Unowned: waiting for the admin to assign";
             }
+
+            _db.LeadAssignments.Add(new LeadAssignment
+            {
+                LeadId = lead.Id,
+                FromOwnerId = fromUserId,
+                FromOwnerName = fromName,
+                ToOwnerId = lead.OwnerId,
+                ByUserId = byUserId,
+                ByUserName = byUserName ?? string.Empty,
+                At = lead.AssignedAt ?? DateTimeOffset.UtcNow,
+                Reason = lead.RoutingReason ?? string.Empty
+            });
 
             rows.Add(new HandoverRow(lead.Id, lead.Name, lead.OwnerId, owner?.FullName, lead.RoutingReason ?? string.Empty));
         }

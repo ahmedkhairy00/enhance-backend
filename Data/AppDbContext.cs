@@ -263,6 +263,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
         b.Entity<LeadAssignment>(e =>
         {
             e.Property(x => x.ByUserName).HasMaxLength(160);
+            e.Property(x => x.FromOwnerName).HasMaxLength(160);
             e.Property(x => x.Reason).HasMaxLength(200);
             e.HasIndex(x => new { x.LeadId, x.At });
             e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.Cascade);

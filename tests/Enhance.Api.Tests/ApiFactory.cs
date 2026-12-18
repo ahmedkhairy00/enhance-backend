@@ -138,6 +138,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var plan = await db.Plans.OrderByDescending(p => p.SortOrder).FirstAsync();
+        // The suite creates a person in every test that needs one, and by the time the phone tests add their own member
+        // the top plan's seats are already spoken for: a workspace that runs out mid-suite fails tests that have
+        // nothing to do with the one that took the last seat. The cap itself is proved on its own workspace in
+        // PlanLimitTests, so the top plan is given room here rather than an exact number.
+        if (plan.MaxUsers < 200)
+        {
+            plan.MaxUsers = 200;
+            await db.SaveChangesAsync();
+        }
         foreach (var subscription in await db.Subscriptions.IgnoreQueryFilters()
                      .Where(s => s.TenantId == AlphaTenantId).ToListAsync())
         {

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Enhance.Api.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Enhance.Api.Tests;
@@ -153,5 +156,57 @@ public sealed class AdvisorHandoverTests
             (await api.PatchAsync($"/api/admin/users/{advisor}/active", new { isActive = false }, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await api.PostAsync($"/api/admin/users/{advisor}/handover", null, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
+    }
+
+    [Fact]
+    public async Task An_enquiry_keeps_the_name_of_the_person_it_came_from()
+    {
+        using var api = new Api(_factory);
+        // One advisor for both halves of this: a person is a seat on the workspace's plan and the suite runs close to
+        // its limit, so a test that adds two people is a test that fails somebody else's.
+        var advisor = await AdvisorAsync(api, $"previous-{Guid.NewGuid():N}@alpha.local");
+        var advisorName = (await UserAsync(api, advisor)).GetProperty("fullName").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(advisorName));
+
+        // By hand: the admin hands one enquiry to the advisor and then takes it back.
+        var byHand = await LeadForAsync(api, advisor, "By Hand Buyer");
+        var me = (await (await api.GetAsync("/api/auth/me", _factory.OperatorToken)).BodyAsync())
+            .GetProperty("id").GetGuid();
+        var moved = await api.PutAsync($"/api/admin/leads/{byHand}/owner",
+            new { ownerId = me, sawOwnerId = advisor.ToString() }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+        Assert.Equal(advisorName, (await moved.BodyAsync()).GetProperty("previousOwnerName").GetString());
+        Assert.Equal(advisorName, (await LeadAsync(api, byHand)).GetProperty("previousOwnerName").GetString());
+
+        // And by the switch-off's own handover, which is the case the console promises an admin about.
+        var handedOver = await LeadForAsync(api, advisor, "Handed Over Buyer");
+        var handover = await api.PostAsync($"/api/admin/users/{advisor}/handover", null, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, handover.StatusCode);
+
+        // The row answers who holds it now and who held it before. Switching a person off promises that their name
+        // stays on every enquiry they touched; a handover is the moment that promise is kept or broken, and it used to
+        // be broken: the row changed owner and nothing on it said who it came from.
+        var row = await LeadAsync(api, handedOver);
+        Assert.Equal(advisorName, row.GetProperty("previousOwnerName").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(row.GetProperty("lastMovedByName").GetString()));
+        Assert.NotEqual(advisor, row.GetProperty("ownerId").GetGuid());
+
+        // And the record behind the row, so the fact does not depend on the enquiry still being on a page.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var move = await db.LeadAssignments.IgnoreQueryFilters()
+                .Where(m => m.LeadId == handedOver).OrderByDescending(m => m.At).FirstAsync();
+            Assert.Equal(advisor, move.FromOwnerId);
+            Assert.Equal(advisorName, move.FromOwnerName);
+            Assert.NotNull(move.ByUserId);
+            Assert.False(string.IsNullOrWhiteSpace(move.ByUserName));
+            Assert.False(string.IsNullOrWhiteSpace(move.Reason));
+        }
+
+        // Switching the account off afterwards takes nothing away from the record.
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await api.PatchAsync($"/api/admin/users/{advisor}/active", new { isActive = false }, _factory.OperatorToken)).StatusCode);
+        Assert.Equal(advisorName, (await LeadAsync(api, handedOver)).GetProperty("previousOwnerName").GetString());
     }
 }
