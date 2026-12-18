@@ -67,7 +67,7 @@ public sealed class MediaService
                 var passthroughKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
                 await using (var read = File.OpenRead(temp))
                 {
-                    var stored = await _media.SaveAsync(read, passthroughKey, contentType, ct);
+                    var stored = await SaveToStoreAsync(read, passthroughKey, contentType, ct);
                     asset.StorageKey = stored.FilePath;
                     asset.StorageFileId = stored.FileId;
                     asset.StorageUrl = stored.Url;
@@ -105,7 +105,7 @@ public sealed class MediaService
         asset.SizeBytes = payload.Length;
         payload.Position = 0;
         var originalKey = $"{baseKey}/original{extension.ToLowerInvariant()}";
-        var original = await _media.SaveAsync(payload, originalKey, contentType, ct);
+        var original = await SaveToStoreAsync(payload, originalKey, contentType, ct);
         asset.StorageKey = original.FilePath;
         asset.StorageFileId = original.FileId;
         asset.StorageUrl = original.Url;
@@ -117,6 +117,10 @@ public sealed class MediaService
 
             asset.Status = MediaStatus.Ready;
             asset.Error = null;
+        }
+        catch (InvalidMediaStorageKeyException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -146,7 +150,7 @@ public sealed class MediaService
         {
             var key = $"{baseKey}/{variant.Label}.webp";
             using var content = new MemoryStream(variant.Bytes);
-            var stored = await _media.SaveAsync(content, key, variant.ContentType, ct);
+            var stored = await SaveToStoreAsync(content, key, variant.ContentType, ct);
             asset.Variants.Add(new MediaVariant
             {
                 MediaAssetId = asset.Id,
@@ -187,7 +191,7 @@ public sealed class MediaService
                 var posterKey = $"{baseKey}/poster.webp";
                 var heroVariant = poster.Variants.FirstOrDefault(v => v.Label == "hero") ?? poster.Variants.Last();
                 using var posterContent = new MemoryStream(heroVariant.Bytes);
-                var storedPosterFile = await _media.SaveAsync(posterContent, posterKey, heroVariant.ContentType, ct);
+                var storedPosterFile = await SaveToStoreAsync(posterContent, posterKey, heroVariant.ContentType, ct);
                 asset.PosterFileId = storedPosterFile.FileId;
                 asset.PosterUrl = storedPosterFile.Url;
                 asset.PosterKey = posterKey;
@@ -196,7 +200,7 @@ public sealed class MediaService
                 {
                     var key = $"{baseKey}/poster-{variant.Label}.webp";
                     using var content = new MemoryStream(variant.Bytes);
-                    var storedVariant = await _media.SaveAsync(content, key, variant.ContentType, ct);
+                    var storedVariant = await SaveToStoreAsync(content, key, variant.ContentType, ct);
                     asset.Variants.Add(new MediaVariant
                     {
                         MediaAssetId = asset.Id,
@@ -225,7 +229,7 @@ public sealed class MediaService
             var videoKey = $"{baseKey}/720.mp4";
             await using (var videoStream = File.OpenRead(videoTemp))
             {
-                var storedVideo = await _media.SaveAsync(videoStream, videoKey, "video/mp4", ct);
+                var storedVideo = await SaveToStoreAsync(videoStream, videoKey, "video/mp4", ct);
                 asset.StorageFileId = storedVideo.FileId;
                 asset.StorageUrl = storedVideo.Url;
             }
@@ -249,6 +253,9 @@ public sealed class MediaService
             if (File.Exists(temp)) File.Delete(temp);
         }
     }
+
+    private Task<StoredMedia> SaveToStoreAsync(Stream content, string path, string contentType, CancellationToken ct) =>
+        MediaStoreWriter.SaveAsync(_media, content, path, contentType, _log, ct);
 
     /// <summary>True when videos are stored as uploaded instead of transcoded (Media:VideoMode).</summary>
     public bool VideoPassthrough => _options.VideoMode.Equals("Passthrough", StringComparison.OrdinalIgnoreCase);

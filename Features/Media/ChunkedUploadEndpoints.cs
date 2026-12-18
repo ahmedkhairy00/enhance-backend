@@ -196,8 +196,16 @@ public static class ChunkedUploadEndpoints
                 return ApiResults.Conflict(quotaError);
             }
 
-            var asset = await mediaService.UploadAsync(stream, session.FileName, session.ContentType,
-                session.PropertyId, session.ProjectId, session.IsCover, ct);
+            MediaAsset asset;
+            try
+            {
+                asset = await mediaService.UploadAsync(stream, session.FileName, session.ContentType,
+                    session.PropertyId, session.ProjectId, session.IsCover, ct);
+            }
+            catch (InvalidMediaStorageKeyException ex)
+            {
+                return new FieldErrors().Custom("file", true, ex.Message).Problem();
+            }
             asset.SortOrder = session.SortOrder;
             session.Status = UploadSessionStatus.Completed;
             session.MediaAssetId = asset.Id;
