@@ -18,6 +18,12 @@ public sealed class PlatformConsoleTests
 
     public PlatformConsoleTests(ApiFactory factory) => _factory = factory;
 
+    /// <summary>
+    /// The media the removal test plants. A size nothing else in the fixture comes near, so the console's storage
+    /// figure can be checked by arithmetic - before plus this, and then before again - instead of by a margin.
+    /// </summary>
+    private const long CountingMediaBytes = 50_000_000;
+
     private async Task<string> PersonAsync(Api api, string email, string role)
     {
         var created = await api.PostAsync("/api/admin/users",
@@ -196,12 +202,19 @@ public sealed class PlatformConsoleTests
     /// also stopped them noticing that a workspace was removed. A person inside a deleted company was counted as a
     /// person the platform has. This seeds a workspace with one of everything, reads the summary, removes the
     /// workspace, and reads it again: the same rows have to stop being counted, while still existing in the database.
+    ///
+    /// Every figure is compared as an exact number, storage included. The platform's storage is the sum of what its
+    /// live workspaces hold, so removing one has to put the figure back exactly where it was before that workspace
+    /// existed; "it went down by at least the bytes I added" would also pass on a summary that was still counting
+    /// somebody else's bytes, and it is the assertion that kept this test marginal for a week. The fixture waits for
+    /// the content seed to finish before any test runs (see ApiFactory) because the seed's photographs land in this
+    /// figure while they are being stored - that, not the assertion, is what used to move it between two reads.
     /// </summary>
     [Fact]
     public async Task The_summary_stops_counting_what_lives_inside_a_removed_workspace()
     {
         using var api = new Api(_factory);
-        var before = await SettledSummaryAsync(api);
+        var before = await SummaryAsync(api);
 
         // A workspace and one row of every kind the summary counts, written directly so the test owns exactly what it
         // is measuring and does not depend on four other screens accepting a payload.
@@ -220,28 +233,30 @@ public sealed class PlatformConsoleTests
             db.Properties.Add(new Property { TenantId = tenantId, Slug = $"counting-unit-{tag}", Title = "Counting unit" });
             db.Projects.Add(new Project { TenantId = tenantId, Slug = $"counting-project-{tag}", Name = "Counting project" });
             db.Leads.Add(new Lead { TenantId = tenantId, Name = "Counting lead", Email = $"lead-{tag}@example.test" });
-            db.MediaAssets.Add(new MediaAsset { TenantId = tenantId, StorageKey = $"counting/{tag}.webp", SizeBytes = 50_000_000 });
+            db.MediaAssets.Add(new MediaAsset { TenantId = tenantId, StorageKey = $"counting/{tag}.webp", SizeBytes = CountingMediaBytes });
             await db.SaveChangesAsync();
         }
 
         // While the workspace is live, every figure carries it.
-        var live = await SettledSummaryAsync(api);
+        var live = await SummaryAsync(api);
         Assert.Equal(before.Users + 1, live.Users);
         Assert.Equal(before.Properties + 1, live.Properties);
         Assert.Equal(before.Projects + 1, live.Projects);
         Assert.Equal(before.Leads + 1, live.Leads);
-        Assert.True(live.StorageBytes >= before.StorageBytes + 50_000_000);
+        Assert.Equal(before.StorageBytes + CountingMediaBytes, live.StorageBytes);
 
         var removed = await api.DeleteAsync($"/api/platform/workspaces/{tenantId}", _factory.OperatorToken);
         Assert.True(removed.IsSuccessStatusCode, await removed.TextAsync());
 
         // Removed: the rows are still in the database, and none of them is work the platform is carrying any more.
-        var after = await SettledSummaryAsync(api);
-        // The counts come back exactly. Storage is measured as "at least my fifty megabytes are gone", because the
-        // API keeps seeding its own content in the background and those bytes are not this test's business.
-        Assert.True(before.Users == after.Users && before.Properties == after.Properties && before.Projects == after.Projects
-                    && before.Leads == after.Leads && after.StorageBytes <= live.StorageBytes - 50_000_000,
-            $"users before={before.Users} live={live.Users} after={after.Users} | props before={before.Properties} live={live.Properties} after={after.Properties} | projects before={before.Projects} live={live.Projects} after={after.Projects} | leads before={before.Leads} live={live.Leads} after={after.Leads} | bytes before={before.StorageBytes} live={live.StorageBytes} after={after.StorageBytes}");
+        var after = await SummaryAsync(api);
+        Assert.Equal(before.Users, after.Users);
+        Assert.Equal(before.Properties, after.Properties);
+        Assert.Equal(before.Projects, after.Projects);
+        Assert.Equal(before.Leads, after.Leads);
+        // Storage is the figure the old assertion was loose about: not one byte of the removed workspace's media may
+        // still be counted, so the platform's total is exactly what it was before the workspace existed.
+        Assert.Equal(before.StorageBytes, after.StorageBytes);
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -249,25 +264,10 @@ public sealed class PlatformConsoleTests
             Assert.True(await db.Users.IgnoreQueryFilters().AnyAsync(u => u.TenantId == tenantId));
             Assert.True(await db.Properties.IgnoreQueryFilters().AnyAsync(p => p.TenantId == tenantId));
             Assert.True(await db.Leads.IgnoreQueryFilters().AnyAsync(l => l.TenantId == tenantId));
+            // The media is still there too, at its full size: the workspace stopped being counted, it was not emptied.
+            var media = await db.MediaAssets.IgnoreQueryFilters().SingleAsync(m => m.TenantId == tenantId);
+            Assert.Equal(CountingMediaBytes, media.SizeBytes);
         }
-    }
-
-    /// <summary>
-    /// The summary once it has stopped moving. The API seeds its own content after it starts serving, so the first
-    /// reads after start-up can grow under a test; two consecutive equal readings mean the platform's numbers are
-    /// settled and a delta measured across them means what it says.
-    /// </summary>
-    private async Task<(int Users, int Properties, int Projects, int Leads, long StorageBytes)> SettledSummaryAsync(Api api)
-    {
-        var previous = await SummaryAsync(api);
-        for (var attempt = 0; attempt < 20; attempt++)
-        {
-            await Task.Delay(150);
-            var next = await SummaryAsync(api);
-            if (next.Equals(previous)) return next;
-            previous = next;
-        }
-        return previous;
     }
 
     private async Task<(int Users, int Properties, int Projects, int Leads, long StorageBytes)> SummaryAsync(Api api)
