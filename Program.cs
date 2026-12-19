@@ -571,6 +571,9 @@ api.MapGet("/health", (Enhance.Api.Data.StartupState startup) => Results.Ok(new
 {
     status = startup.Problems.Count == 0 ? "ok" : "degraded",
     problems = startup.Problems,
+    // The content seed runs after the API is listening, so "the site is up" and "the site has its content" are two
+    // different moments. This names which one the process is in: pending, running, finished, failed or stopped.
+    seed = startup.Seed,
     // The exact string every email header will put in its img src, so "the logo is broken" can be checked against
     // what this process really built rather than against what the panel says the setting is.
     emailLogo = Enhance.Api.Infrastructure.Email.EmailTemplates.LogoUrl,

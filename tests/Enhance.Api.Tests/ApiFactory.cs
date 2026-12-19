@@ -89,6 +89,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             return login.IsSuccessStatusCode;
         }, TimeSpan.FromSeconds(120));
 
+        // And then wait for the seed to finish. The account above is created early in the seed; the catalogue's
+        // photographs come after it and go through the image pipeline one at a time, so the platform's storage figure
+        // keeps growing for a while after the API answers. A test that reads the console's totals is only measuring
+        // the product once nothing is writing under it, which is what the suite starts against from here on.
+        await WaitForAsync(() => Task.FromResult(SeedSettled()), TimeSpan.FromSeconds(180));
+
         OperatorToken = await TokenAsync(client, AdminEmail, AdminPassword);
         var me = await GetJsonAsync(client, "/api/auth/me", OperatorToken);
         AlphaTenantId = me.GetProperty("tenant").GetProperty("id").GetGuid();
@@ -295,6 +301,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     private static void Set(string key, string value) => Environment.SetEnvironmentVariable(key, value);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.UseEnvironment("Testing");
+
+    /// <summary>True once the content seed has finished, given up or been cut off by shutdown.</summary>
+    private bool SeedSettled() =>
+        Services.GetRequiredService<StartupState>().Seed is "finished" or "failed" or "stopped";
 
     private static async Task WaitForAsync(Func<Task<bool>> condition, TimeSpan? timeout = null)
     {
