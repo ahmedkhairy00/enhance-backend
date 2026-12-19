@@ -238,6 +238,7 @@ public static class RouteManifest
         new("PATCH", "/api/admin/viewings/{id:guid}/status", Auth.Staff, "/api/admin/viewings/11111111-2222-3333-4444-555555555555/status"),
         new("GET", "/api/billing/subscription", Auth.Manager, "/api/billing/subscription"),
         new("POST", "/api/me/avatar", Auth.Staff, "/api/me/avatar"),
+        new("DELETE", "/api/me/avatar", Auth.Staff, "/api/me/avatar"),
         new("GET", "/api/sales/workspace", Auth.Staff, "/api/sales/workspace"),
     };
 

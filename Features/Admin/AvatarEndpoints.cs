@@ -37,6 +37,24 @@ public static class AvatarEndpoints
         .RequireAuthorization("Staff")
         .WithName("UploadMyAvatar");
 
+        // Taking the photo off again, back to initials. The address on the person is cleared and the file is left
+        // where it is, which is the opposite of what the upload above does with a replaced picture: a picture that
+        // has already been sent in a mail or is still in a cache is not safe to delete the moment somebody asks,
+        // and a file nothing points at costs almost nothing. Answering twice is the same as answering once.
+        app.MapDelete("/me/avatar", async (AppDbContext db, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var me))
+                return ApiResults.Forbidden();
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == me, ct);
+            if (user is null) return ApiResults.NotFound("That person is not in this workspace.");
+
+            user.AvatarUrl = null;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { user.Id, avatarUrl = user.AvatarUrl });
+        })
+        .RequireAuthorization("Staff")
+        .WithName("RemoveMyAvatar");
+
         return app;
     }
 
