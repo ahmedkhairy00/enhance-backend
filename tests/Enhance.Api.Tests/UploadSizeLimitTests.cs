@@ -15,6 +15,7 @@ namespace Enhance.Api.Tests;
 /// The shipped default is asserted separately, from the repository's own appsettings.json, so a limit quietly raised in
 /// production cannot stay green.
 /// </summary>
+[Collection(UploadSizeLimitCollection.Name)]
 public sealed class UploadSizeLimitTests
 {
     private const long SmallLimitBytes = 2 * 1024 * 1024;
@@ -86,4 +87,15 @@ public sealed class UploadSizeLimitTests
         Assert.True(listed.IsSuccessStatusCode, await listed.TextAsync());
         Assert.Equal(before, (await listed.BodyAsync()).GetProperty("total").GetInt32());
     }
+}
+
+/// <summary>
+/// Its own collection with parallelisation off, so the process-wide <c>Media__MaxUploadBytes</c> this class sets while
+/// its second instance starts cannot be inherited by another collection building a host in that window. No fixture:
+/// the class still stands up its own application, it just no longer does it beside somebody else's.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class UploadSizeLimitCollection
+{
+    public const string Name = "upload-size-limit";
 }
