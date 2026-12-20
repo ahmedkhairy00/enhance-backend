@@ -403,6 +403,10 @@ public static class AdminEndpoints
                 access.SeesAll));
         })
         .RequireAuthorization("Staff")
+        // The route's policy says every staff role may call it, and the handler then refuses an editor: composing a
+        // campaign is the campaigns switch, not the whole console. Declared here so the permission map says the same
+        // thing the handler does, instead of offering an editor a picker that answers 403 on the click.
+        .RequireComponent(ComponentRegistry.AdminCampaigns)
         .WithTags("Admin");
 
         // Deleted records: the way back for anything with commercial meaning. This is the only screen that reads
