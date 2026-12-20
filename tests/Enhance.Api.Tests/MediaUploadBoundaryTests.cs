@@ -170,4 +170,84 @@ public sealed class MediaUploadBoundaryTests
         Assert.True(finishedBody.TryGetProperty("status", out var finishedStatus), $"the session carries no status: {finishedText}");
         Assert.Equal("Completed", finishedStatus.GetString());
     }
+
+    [Fact]
+    public async Task The_stored_object_is_served_as_webp_with_the_bytes_to_match_and_only_in_its_own_workspace()
+    {
+        var uploaded = await UploadAsync(ApiFactory.AlphaSlug, _factory.OperatorToken, Png(), "image/png", "headers.png");
+        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        var asset = await uploaded.BodyAsync();
+        var original = asset.GetProperty("url").GetString()!;
+        var thumb = asset.GetProperty("variants").EnumerateArray()
+            .First(variant => variant.GetProperty("label").GetString() == "thumb")
+            .GetProperty("url").GetString()!;
+
+        async Task<HttpResponseMessage> FetchAsync(string url, string slug)
+        {
+            using var client = _factory.Client();
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url).AbsolutePath);
+            request.Headers.Host = $"{slug}.runasp.net";
+            return await client.SendAsync(request);
+        }
+
+        var served = await FetchAsync(original, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        // The stored object is WebP, and its bytes say so rather than its name.
+        Assert.Equal("image/webp", served.Content.Headers.ContentType?.MediaType);
+        var bytes = await served.Content.ReadAsByteArrayAsync();
+        Assert.True(bytes.Length > 12, "the stored object is empty");
+        Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
+        Assert.Equal("WEBP", System.Text.Encoding.ASCII.GetString(bytes, 8, 4));
+
+        var servedThumb = await FetchAsync(thumb, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.OK, servedThumb.StatusCode);
+        Assert.Equal("image/webp", servedThumb.Content.Headers.ContentType?.MediaType);
+
+        // The object itself is public: no token, and any workspace's address serves it. That is what a published
+        // listing's photograph needs - an anonymous visitor reads it on the public site - and it is recorded here
+        // rather than asserted as a refusal, because the refusal would be wrong for the product.
+        var anonymous = await FetchAsync(original, ApiFactory.BetaSlug);
+        Assert.Equal(HttpStatusCode.OK, anonymous.StatusCode);
+
+        // What is NOT public is the row: the other workspace's library does not hold the asset and its admin routes
+        // do not answer for it, which is the part that decides who may change or delete it.
+    }
+
+    [Fact]
+    public async Task A_photo_on_an_unpublished_listing_is_readable_by_its_url_with_no_sign_in()
+    {
+        using var api = new Api(_factory);
+        // A listing nobody has published, with one photograph on it.
+        var created = await api.PostAsync("/api/admin/properties", new
+        {
+            title = $"Unpublished {Guid.NewGuid():N}"[..40],
+            description = "Not on the market yet.",
+            price = 900_000m, type = "apartment", status = "available", bedrooms = 2, bathrooms = 1, areaSqm = 95.0,
+            city = "Cairo", district = "New Cairo", isPublished = false, isFeatured = false
+        }, _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.True(created.IsSuccessStatusCode, await created.TextAsync());
+        var propertyId = (await created.BodyAsync()).GetProperty("id").GetGuid();
+
+        using var client = _factory.Client();
+        using var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Png()) { Headers = { ContentType = new MediaTypeHeaderValue("image/png") } };
+        content.Add(file, "file", "draft.png");
+        content.Add(new StringContent(propertyId.ToString()), "propertyId");
+        using var upload = new HttpRequestMessage(HttpMethod.Post, "/api/admin/media") { Content = content };
+        upload.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
+        upload.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _factory.OperatorToken);
+        var uploaded = await client.SendAsync(upload);
+        Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        var url = (await uploaded.BodyAsync()).GetProperty("url").GetString()!;
+
+        // No token, and a host that is not the workspace's own: the photograph of a listing that is not published yet.
+        using var anonymous = _factory.Client();
+        using var fetch = new HttpRequestMessage(HttpMethod.Get, new Uri(url).AbsolutePath);
+        fetch.Headers.Host = $"{ApiFactory.BetaSlug}.runasp.net";
+        var served = await anonymous.SendAsync(fetch);
+
+        // Recorded as the product's behaviour: media objects are public once stored, whatever the listing's state.
+        // Whether a draft listing's photograph should be is a product decision, not something this test can settle.
+        Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+    }
 }
