@@ -69,6 +69,11 @@ public static class ComponentRegistry
     public const string AdminContent = "admin.content";
 
     /// <summary>Contracts: the record, the workspace's own wording and the paper that comes out of it.</summary>
+    /// <summary>
+    /// Composing and sending a campaign, and the audience list the composer reads to choose one. A broker holds it
+    /// too, and his audience is his own book and his own VIPs.
+    /// </summary>
+    public const string AdminCampaigns = "admin.campaigns";
     public const string AdminContracts = "admin.contracts";
     /// <summary>The enquiry board: the enquiries themselves and the routing board work is handed out from.</summary>
     public const string AdminLeads = "admin.leads";
@@ -162,7 +167,7 @@ public static class ComponentRegistry
             "The workspace's own words on its site: page sections, the hero, the navigation and the translations behind them.",
             ManagerRoles),
         new("admin.media", "Media library", "Admin", "admin", "Uploads and the media list.", ManagerRoles),
-        new("admin.campaigns", "Email campaigns", "Admin", "admin",
+        new(AdminCampaigns, "Email campaigns", "Admin", "admin",
             "Campaign builder and sending. A broker holds it too, and his audience is his own book and his own VIPs.",
             AdvisorRoles),
         new(AdminLeads, "Enquiries", "Admin", "admin",
