@@ -137,10 +137,16 @@ public static class PasswordResetEndpoints
             var now = DateTimeOffset.UtcNow;
             var row = await db.PasswordResetTokens.FirstOrDefaultAsync(t =>
                 t.TokenHash == hash && t.CodeHash == null && t.UsedAt == null && t.SupersededAt == null && t.ExpiresAt > now, ct);
-            if (row is null) return ApiResults.BadRequest("That link is not valid, or it has expired. Ask for a new one.");
+            // The same refusal the redeem route gives, in the same shape: a sentence for the log and a stable code for
+            // the screen, so a client that says this in Arabic says it from the code rather than from the English
+            // sentence. An expired link and one that never existed are one condition here - the lookup cannot tell
+            // them apart, and telling the caller which would tell a stranger whether a token was ever issued.
+            if (row is null) return ApiResults.Coded(StatusCodes.Status400BadRequest, "Bad request",
+                "That link is not valid, or it has expired. Ask for a new one.", "reset_link_invalid");
 
             var user = await db.Users.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == row.UserId, ct);
-            if (user is null) return ApiResults.BadRequest("That link is not valid, or it has expired. Ask for a new one.");
+            if (user is null) return ApiResults.Coded(StatusCodes.Status400BadRequest, "Bad request",
+                "That link is not valid, or it has expired. Ask for a new one.", "reset_link_invalid");
             if (!user.IsActive) return ApiResults.Forbidden("This account is switched off.");
 
             foreach (var validator in users.PasswordValidators)
