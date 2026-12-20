@@ -234,7 +234,8 @@ public static class ViewingEndpoints
                 return ApiResults.Forbidden("That appointment belongs to another advisor.");
 
             if (!Enum.TryParse<ViewingStatus>(request.Status, true, out var next))
-                return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
+                return new FieldErrors().Custom("status", true, $"Unknown status '{request.Status}'.")
+                    .Code("status", "viewing.status_unknown").Problem();
             if (!AllowedTransitions[viewing.Status].Contains(next))
                 return ApiResults.Conflict($"A viewing that is {viewing.Status.ToString().ToLowerInvariant()} cannot become {next.ToString().ToLowerInvariant()}.");
 
