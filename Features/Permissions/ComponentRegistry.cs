@@ -48,6 +48,12 @@ public static class ComponentRegistry
     public const string AdminListings = "admin.listings";
 
     /// <summary>
+    /// Reading the catalogue, separate from writing it. A broker sells what the workspace lists, so this is the one
+    /// listing switch they hold by default; creating, editing and removing stay with <see cref="AdminListings"/>.
+    /// </summary>
+    public const string AdminListingsRead = "admin.listings.read";
+
+    /// <summary>
     /// Creating an account. It is a privilege rather than a role, on purpose: an admin hands it to a manager who is
     /// hiring, and takes it back the same way. Creating is separate from reading the people list, because reading who
     /// works here and deciding who may join are two different amounts of trust.
@@ -162,6 +168,9 @@ public static class ComponentRegistry
             "The signed-in person's own numbers: their listings, their enquiries and their own row on the board.",
             StaffRoles),
         new(AdminReportsScheduled, "Scheduled report emails", "Admin", "admin", "Who the sales, KPI and project report reaches by email on the 1st, the 16th and at each fiscal boundary.", ManagerRoles),
+        new(AdminListingsRead, "View the catalogue", "Admin", "admin",
+            "Reading the units and projects this workspace sells. A broker holds this by default: somebody who cannot see what is for sale cannot answer a buyer, and cannot name the unit on a contract.",
+            ["Admin", "Manager", "Sales"]),
         new("admin.properties", "Properties", "Admin", "admin", "The property list and editor.", ManagerRoles),
         new(AdminContent, "Site text and pages", "Admin", "admin",
             "The workspace's own words on its site: page sections, the hero, the navigation and the translations behind them.",

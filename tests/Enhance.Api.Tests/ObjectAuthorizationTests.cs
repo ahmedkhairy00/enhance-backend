@@ -142,8 +142,10 @@ public sealed class ObjectAuthorizationTests
         var colleague = await ColleagueAsync();
         using var api = new Api(_factory);
 
-        // The property editor is Admin only, so a salesperson does not reach the detail at all.
-        Assert.Equal(HttpStatusCode.Forbidden,
+        // A salesperson reads a colleague's unit, because the catalogue belongs to the workspace rather than to the
+        // person who added it - a broker quotes and sells the whole book. What they may not do is change it, which
+        // the PUT at the end of this test still refuses.
+        Assert.Equal(HttpStatusCode.OK,
             (await api.GetAsync($"/api/admin/properties/{colleague.PropertyId}", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
         // The media library and the site settings are the site's content: a salesperson is refused at the door,
         // and the manager who edits the site is let in. The catalogue reads below stay open to the workspace.
