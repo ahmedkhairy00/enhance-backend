@@ -142,7 +142,7 @@ public sealed class AdminIdRouteMatrixTests
             ("campaign delete", "DELETE", "managers"),
             ("project put", "PUT", "managers"),
             ("project delete", "DELETE", "admin"),
-            ("property get", "GET", "managers"),
+            ("property get", "GET", "readers"),
             ("property put", "PUT", "managers"),
             ("property delete", "DELETE", "admin"),
             ("person active", "PATCH", "admin"),
@@ -260,6 +260,9 @@ public sealed class AdminIdRouteMatrixTests
             {
                 "admin" => kind == "admin",
                 "managers" => kind is "admin" or "managers",
+                // A read the console may make: the catalogue is the workspace's, so a broker reads it and an editor -
+                // who writes the site rather than sells it - still does not.
+                "readers" => kind is "admin" or "managers" || (kind == "staff" && name == "Sales"),
                 "owner" => kind is "admin" or "managers" or "owner",
                 _ => true
             };
