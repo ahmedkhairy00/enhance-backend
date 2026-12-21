@@ -26,14 +26,19 @@ public static class ContentEndpoints
         // the email address never is, and the photograph only appears when someone uploaded one.
         group.MapGet("/team", async (AppDbContext db, CancellationToken ct) =>
         {
-            // The tenant owner is not "the team": on a fresh workspace that would be a one-card block under
-            // "meet our advisors". Staff accounts only.
-            var ownerRoleId = await db.Roles.Where(r => r.Name == "PlatformOwner").Select(r => r.Id).FirstOrDefaultAsync(ct);
-            var ownerIds = ownerRoleId == Guid.Empty
+            // "Meet our advisors" is the people a visitor would actually deal with: the salespeople and the managers
+            // who run them. Not the owner, not an editor, not whoever an admin added for the office. Listing every
+            // active account published internal staff as the firm's advisors, and the only way to take somebody off
+            // the page was to switch their account off - which also stops them working.
+            var publicRoles = new[] { "Sales", "Manager" };
+            var shownRoleIds = await db.Roles.Where(r => publicRoles.Contains(r.Name!))
+                .Select(r => r.Id).ToListAsync(ct);
+            var shownIds = shownRoleIds.Count == 0
                 ? new List<Guid>()
-                : await db.UserRoles.Where(ur => ur.RoleId == ownerRoleId).Select(ur => ur.UserId).ToListAsync(ct);
+                : await db.UserRoles.Where(ur => shownRoleIds.Contains(ur.RoleId))
+                    .Select(ur => ur.UserId).Distinct().ToListAsync(ct);
             var rows = await db.Users.AsNoTracking()
-                .Where(u => u.IsActive && !ownerIds.Contains(u.Id))
+                .Where(u => u.IsActive && shownIds.Contains(u.Id))
                 .OrderBy(u => u.FullName)
                 .Select(u => new { u.FullName, u.JobTitle, u.AvatarUrl })
                 .ToListAsync(ct);
