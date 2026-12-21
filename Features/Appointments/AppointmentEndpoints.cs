@@ -200,6 +200,19 @@ public static class AppointmentEndpoints
         // Moving an appointment to another time. The caller has to be allowed to touch this appointment at all -
         // the same question the status route asks - and the new time has to pass the same rules create passes, so a
         // broker can move their own diary without gaining the power to move a colleague's.
+        // A wrong path that blames the calendar is worse than a bare refusal: the status of an appointment is written
+        // at /api/admin/viewings/{id}/status, and a caller who patches this path with a real viewing id used to get
+        // "that appointment is not on the calendar" - which sends them looking for a row that is there. This answers
+        // the path question when the row exists, and says the row is missing only when it is.
+        appointments.MapPatch("/{id:guid}/status", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var exists = await db.Viewings.AsNoTracking().AnyAsync(v => v.Id == id, ct);
+            if (!exists) return ApiResults.NotFound("That appointment is not on the calendar.");
+            return ApiResults.BadRequest(
+                $"An appointment's status is written at PATCH /api/admin/viewings/{id}/status, not on this path.");
+        })
+        .WithName("SetAppointmentStatusWrongPath");
+
         appointments.MapPatch("/{id:guid}/time", async (Guid id, AppointmentMoveRequest request, AppDbContext db,
             ViewingSchedule schedule, ClaimsPrincipal principal, CancellationToken ct) =>
         {
