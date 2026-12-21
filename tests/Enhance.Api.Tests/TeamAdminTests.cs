@@ -273,8 +273,11 @@ public sealed class TeamAdminTests
         var overview = await (await api.GetAsync("/api/admin/overview", managerToken, ApiFactory.AlphaSlug)).BodyAsync();
         Assert.Equal("team", overview.GetProperty("scope").GetString());
         Assert.Equal(1, overview.GetProperty("leads").GetInt32());
-        // The people beside those numbers are the team, not the workspace.
+        Assert.True(overview.GetProperty("leadsScope").GetString() == "team", "the enquiries are the team's, and the board says so");
+        // The people beside those numbers are the team, not the workspace - and the payload now says so, so the tile
+        // can be labelled with whose count it is instead of reading as a workspace total.
         Assert.Equal(2, overview.GetProperty("users").GetInt32());
+        Assert.Equal("team", overview.GetProperty("usersScope").GetString());
 
         // The admin still reads the workspace, and gets the per-team comparison the dashboard shows beside it.
         var adminReports = await (await api.GetAsync("/api/admin/reports", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
