@@ -73,13 +73,25 @@
           StandardErrorImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_GitHead" />
     </Exec>
+    <!--
+      Only a sha is a commit. A host without git on its PATH answers this command with the shell's own complaint, and
+      stamping that as the commit is how /api/build came to report "'git' is not recognized as an internal or external
+      command" instead of a build. So the output is checked for the shape of a sha, then a value the build was told
+      (BUILD_COMMIT, or SourceRevisionId from a CI or a SourceLink-aware build) is used, and when neither is there the
+      metadata is simply not written - the route then answers null, which is the truth.
+    -->
     <PropertyGroup>
-      <BuildCommit Condition="'$(_GitHead)' != ''">$(_GitHead.Trim())</BuildCommit>
-      <BuildCommit Condition="'$(BuildCommit)' == ''">unknown</BuildCommit>
+      <_GitHeadTrimmed>$([System.String]::Copy('$(_GitHead)').Trim())</_GitHeadTrimmed>
+      <BuildCommit Condition="'$(_GitHeadTrimmed)' != '' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_GitHeadTrimmed)', '^[0-9a-fA-F]{40}$'))">$(_GitHeadTrimmed)</BuildCommit>
+      <BuildCommit Condition="'$(BuildCommit)' == ''">$(BUILD_COMMIT)</BuildCommit>
+      <BuildCommit Condition="'$(BuildCommit)' == ''">$(SourceRevisionId)</BuildCommit>
+      <!-- A version that changes on every build, so two deploys of the same commit are still two different builds. -->
+      <BuildVersion>1.0.0+$(BuildTimeUtc)</BuildVersion>
     </PropertyGroup>
     <ItemGroup>
-      <AssemblyMetadata Include="Commit" Value="$(BuildCommit)" />
+      <AssemblyMetadata Include="Commit" Value="$(BuildCommit)" Condition="'$(BuildCommit)' != ''" />
       <AssemblyMetadata Include="BuiltAtUtc" Value="$(BuildTimeUtc)" />
+      <AssemblyMetadata Include="BuildVersion" Value="$(BuildVersion)" />
     </ItemGroup>
   </Target>
 

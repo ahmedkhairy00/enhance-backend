@@ -32,10 +32,11 @@ public sealed class BuildInfoTests
         using var document = JsonDocument.Parse(text);
         var body = document.RootElement;
 
-        // The commit is the build's own, or the word the build writes when it had no repository to read one from.
+        // The commit is the build's own sha, or null when the build could not read one. It is never a message from a
+        // command that failed, which is what a host without git on its PATH used to publish here.
         var commit = body.GetProperty("commit").GetString();
-        Assert.True(commit == BuildInfo.Unknown || (commit!.Length == 40 && commit.All(Uri.IsHexDigit)),
-            $"commit is neither a 40-character sha nor \"unknown\": {commit}");
+        Assert.True(commit is null || (commit.Length == 40 && commit.All(Uri.IsHexDigit)),
+            $"commit is neither a 40-character sha nor null: {commit}");
 
         Assert.Equal(BuildInfo.Version, body.GetProperty("version").GetString());
         Assert.False(string.IsNullOrWhiteSpace(BuildInfo.Version));
@@ -43,12 +44,28 @@ public sealed class BuildInfoTests
         // The build time is a real UTC instant, and it is not in the future: a stamp that reads later than now is a
         // stamp from the wrong clock, which would make "is this build newer than the one I merged?" unanswerable.
         var built = body.GetProperty("builtAtUtc").GetString();
-        if (built != BuildInfo.Unknown)
+        if (built is not null)
         {
             Assert.True(DateTimeOffset.TryParse(built, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal,
                     out var builtAt), $"builtAtUtc is not a timestamp: {built}");
             Assert.True(builtAt <= DateTimeOffset.UtcNow.AddMinutes(1), $"builtAtUtc is in the future: {built}");
         }
+    }
+
+    [Fact]
+    public void A_commit_is_a_sha_and_a_failed_command_is_not_one()
+    {
+        // What the host's build machine actually stamped when git was not on its PATH. Publishing it made the route
+        // that exists to answer "which build is live?" answer with the shell's complaint instead.
+        const string complaint = "'git' is not recognized as an internal or external command,\noperable program or batch file.";
+        Assert.Null(BuildInfo.CommitFrom(complaint));
+        Assert.Null(BuildInfo.CommitFrom(""));
+        Assert.Null(BuildInfo.CommitFrom(null));
+        Assert.Null(BuildInfo.CommitFrom("main"));
+
+        const string sha = "0bfe97624bfcf9baeb49b9ec800ee834b0755f1d";
+        Assert.Equal(sha, BuildInfo.CommitFrom(sha));
+        Assert.Equal(sha, BuildInfo.CommitFrom($"  {sha}\n"));
     }
 
     [Fact]
