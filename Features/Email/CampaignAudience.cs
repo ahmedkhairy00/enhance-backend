@@ -38,6 +38,12 @@ public static class CampaignAudience
         // The teams the campaign names and the people on them. Null is "no team named", the whole workspace.
         var members = await CampaignTarget.MemberIdsAsync(db, CampaignTarget.Of(campaign), ct);
 
+        // A broker's campaign is his own book and nothing else. The target narrows a workspace-wide sender; it cannot
+        // widen a broker, and "no team named" must not turn his audience into the whole workspace's customers: the
+        // composer counts his book, and a count that is smaller than the send is a client of a colleague receiving a
+        // message from somebody they never dealt with. The same boundary every team-scoped screen shows him.
+        var ownBookOnly = !CampaignAudienceRules.ComposesForTheWorkspace(composerRoles);
+
         if (campaign.Audience is AudienceKind.Users or AudienceKind.Everyone)
         {
             var userQuery = db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null);
@@ -51,6 +57,7 @@ public static class CampaignAudience
         if (campaign.Audience is AudienceKind.Leads or AudienceKind.Everyone)
         {
             var leadQuery = db.Leads.AsNoTracking().Where(l => l.Status != LeadStatus.Spam);
+            if (ownBookOnly) leadQuery = leadQuery.Where(l => l.OwnerId == campaign.CreatedByUserId);
             if (members is not null) leadQuery = leadQuery.Where(l => l.OwnerId != null && members.Contains(l.OwnerId.Value));
             var leads = await leadQuery
                 .Select(l => new { l.Email, l.Name })
@@ -62,6 +69,7 @@ public static class CampaignAudience
         if (campaign.Audience is AudienceKind.Vip)
         {
             var vipQuery = db.Leads.AsNoTracking().Where(l => l.IsVip && l.Status != LeadStatus.Spam);
+            if (ownBookOnly) vipQuery = vipQuery.Where(l => l.OwnerId == campaign.CreatedByUserId);
             if (members is not null) vipQuery = vipQuery.Where(l => l.OwnerId != null && members.Contains(l.OwnerId.Value));
             var vips = await vipQuery
                 .Select(l => new { l.Email, l.Name })
