@@ -343,6 +343,50 @@ public sealed class ContractTests
         await EnsureTemplateAsync(api);
     }
 
+    /// <summary>
+    /// The ordinary sequence is print the contract, hand it over, then mark it signed. A status change says what the
+    /// parties did to the paper, not what the paper says, so it must leave the version and the frozen copy alone.
+    /// </summary>
+    [Fact]
+    public async Task A_status_change_leaves_the_version_and_the_printed_copy_alone()
+    {
+        using var api = new Api(_factory);
+        await EnsureTemplateAsync(api);
+        var id = await CreateAsync(api, _factory.OperatorToken);
+
+        var created = await api.GetAsync($"/api/admin/contracts/{id}", _factory.OperatorToken);
+        Assert.Equal(1, (await created.BodyAsync()).GetProperty("version").GetInt32());
+
+        var printed = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, printed.StatusCode);
+        var printedDocument = await printed.BodyAsync();
+        var documentId = printedDocument.GetProperty("id").GetGuid();
+        var body = printedDocument.GetProperty("body").GetString()!;
+        Assert.Equal(1, printedDocument.GetProperty("contractVersion").GetInt32());
+
+        var issued = await api.PatchAsync($"/api/admin/contracts/{id}/status", new { status = "issued" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        Assert.Equal(1, (await issued.BodyAsync()).GetProperty("version").GetInt32());
+
+        // The copy printed before the change is still the copy the screen gets, with the same text.
+        var again = await api.PostAsync($"/api/admin/contracts/{id}/documents", new { language = "en" }, _factory.OperatorToken);
+        var againDocument = await again.BodyAsync();
+        Assert.Equal(documentId, againDocument.GetProperty("id").GetGuid());
+        Assert.Equal(body, againDocument.GetProperty("body").GetString());
+
+        var signed = await api.PatchAsync($"/api/admin/contracts/{id}/status", new { status = "signed" }, _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, signed.StatusCode);
+        Assert.Equal(1, (await signed.BodyAsync()).GetProperty("version").GetInt32());
+
+        // And a real change to the record still starts a new version, so the rule only removed the status bump.
+        var resources = await _factory.ResourcesAsync();
+        var edited = await api.PutAsync($"/api/admin/contracts/{id}", Payload(resources.AlphaPropertyId, total: 3_400_000m), _factory.OperatorToken);
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+        Assert.Equal(2, (await edited.BodyAsync()).GetProperty("version").GetInt32());
+
+        await EnsureTemplateAsync(api);
+    }
+
     [Fact]
     public async Task The_contract_body_is_the_workspaces_own_and_an_unknown_token_is_refused()
     {

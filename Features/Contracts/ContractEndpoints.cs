@@ -256,7 +256,10 @@ public static class ContractEndpoints
 
             contract.Status = next;
             contract.UpdatedAt = DateTimeOffset.UtcNow;
-            contract.Version += 1;
+            // The version counts the wording and the values a page prints, and a status change is neither. Bumping it
+            // here would move the contract past the copy already printed for signature - so the ordinary sequence,
+            // print the contract then mark it signed, would orphan the paper the buyer is holding. The update route
+            // beside this one already refuses to bump a save that changed nothing, for the same reason.
             await db.SaveChangesAsync(ct);
 
             contract = await LoadAsync(db, id, ct);
