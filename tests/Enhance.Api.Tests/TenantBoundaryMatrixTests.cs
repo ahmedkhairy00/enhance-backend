@@ -28,6 +28,8 @@ public sealed class TenantBoundaryMatrixTests
 {
     private readonly ApiFactory _factory;
 
+    private static string Diagnostic = "(none)";
+
     public TenantBoundaryMatrixTests(ApiFactory factory) => _factory = factory;
 
     /// <summary>
@@ -112,18 +114,38 @@ public sealed class TenantBoundaryMatrixTests
             var property = await FirstFromList(api, f, "/api/admin/properties?pageSize=100");
             if (property is null) return null;
             var availability = await api.GetAsync($"/api/viewings/availability?propertyId={property}", slug: ApiFactory.AlphaSlug);
+            Diagnostic = $"availability={(int)availability.StatusCode}";
             if (!availability.IsSuccessStatusCode) return null;
             var slots = await availability.BodyAsync();
             if (!slots.TryGetProperty("slots", out var list) || list.ValueKind != JsonValueKind.Array) return null;
             var slot = list.EnumerateArray().FirstOrDefault(s =>
                 s.TryGetProperty("available", out var free) && free.GetBoolean() &&
                 s.TryGetProperty("startsAt", out _));
+            Diagnostic += $" slots={list.GetArrayLength()}";
             if (slot.ValueKind == JsonValueKind.Undefined) return null;
-            var booked = await api.PostAsync("/api/viewings", new
+            // The picker is anonymous, so it answers for the unit's own diary; the booking then also has to fit the
+            // advisor the routing gives it, who may be booked elsewhere at that hour. So a slot the picker offered can
+            // come back 409 with the times that would work, and the fixture takes one of those. Without this the row
+            // could not be produced at all when the first offered slot happened to clash, which is what made this test
+            // depend on the hour it ran and on what the seed had already booked.
+            var startsAt = slot.GetProperty("startsAt").GetString();
+            HttpResponseMessage? booked = null;
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                propertyId = property, name = "Boundary Visitor", email = $"view-{Guid.NewGuid():N}@alpha.local",
-                phone = "+201000000000", startsAt = slot.GetProperty("startsAt").GetString(), notes = (string?)null
-            }, slug: ApiFactory.AlphaSlug);
+                booked = await api.PostAsync("/api/viewings", new
+                {
+                    propertyId = property, name = "Boundary Visitor", email = $"view-{Guid.NewGuid():N}@alpha.local",
+                    phone = "+201000000000", startsAt, notes = (string?)null
+                }, slug: ApiFactory.AlphaSlug);
+                if (booked.IsSuccessStatusCode) break;
+                if ((int)booked.StatusCode != 409) break;
+                var refusal = await booked.BodyAsync();
+                if (!refusal.TryGetProperty("alternatives", out var next) || next.ValueKind != JsonValueKind.Array) break;
+                var alternative = next.EnumerateArray().Select(a => a.GetString()).FirstOrDefault(a => a is not null);
+                if (alternative is null) break;
+                startsAt = alternative;
+            }
+            Diagnostic += $" booked={(int)booked!.StatusCode} {await booked.TextAsync()}";
             return booked.IsSuccessStatusCode ? IdOf(await booked.BodyAsync()) : null;
         }, "/api/admin/appointments"),
         new("NavItem", new[] { "content/nav" }, (api, f) => FirstFromList(api, f, "/api/admin/content/nav"), "/api/admin/content/nav",
@@ -278,7 +300,7 @@ public sealed class TenantBoundaryMatrixTests
             var id = await c.Resolve(api, _factory);
             if (id is null)
             {
-                problems.Add($"{c.Entity}: no row could be produced, so the boundary was not exercised");
+                problems.Add($"{c.Entity}: no row could be produced, so the boundary was not exercised [{Diagnostic}]");
                 continue;
             }
 
