@@ -82,6 +82,21 @@ public sealed class TenantResolutionMiddleware
             return;
         }
 
+        if (!await ResolveAnonymousAsync(context, tenantContext, tenants)) return;
+
+        await _next(context);
+    }
+
+    /// <summary>
+    /// Choose the workspace for a caller who has no token to speak for them: the X-Tenant header first, then the
+    /// address. Answers false when it has already answered the caller (an unknown workspace, or none named at all).
+    ///
+    /// This is public because a request that carries a token which does not authenticate is anonymous in the end, and
+    /// the binding middleware runs after authentication and is the only place that knows it. Skipping resolution on
+    /// the header alone left such a request with no workspace at all, and a public read answered 500.
+    /// </summary>
+    public static async Task<bool> ResolveAnonymousAsync(HttpContext context, ITenantContext tenantContext, TenantStore tenants)
+    {
         // For anonymous callers the header is a convenience, such as a preview or a single address that serves
         // several public sites; otherwise the host decides.
         var candidate = context.Request.Headers[HeaderName].FirstOrDefault();
@@ -101,7 +116,7 @@ public sealed class TenantResolutionMiddleware
                     detail = $"No active tenant matches '{candidate}'.",
                     status = 404
                 });
-                return;
+                return false;
             }
         }
 
@@ -120,15 +135,13 @@ public sealed class TenantResolutionMiddleware
                 detail = "No workspace was named. Call the workspace's own address, or send the X-Tenant header with its slug.",
                 status = 404
             });
-            return;
+            return false;
         }
 
         tenantContext.Set(tenant);
         context.Items["tenant"] = tenant.Slug;
         context.Response.Headers["X-Tenant"] = tenant.Slug;
-
-        _log.LogDebug("Tenant resolved: {Slug} (dedicated db: {Dedicated})", tenant.Slug, tenant.ConnectionString is not null);
-        await _next(context);
+        return true;
     }
 
     private static string? ResolveFromHost(string host)

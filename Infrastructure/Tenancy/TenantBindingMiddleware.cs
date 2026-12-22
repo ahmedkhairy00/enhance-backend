@@ -30,6 +30,13 @@ public sealed class TenantBindingMiddleware
     {
         if (context.User.Identity?.IsAuthenticated != true)
         {
+            // A token that did not authenticate is an anonymous caller, and it is still a caller: the resolution
+            // middleware skipped it because the header said Bearer, so the workspace is chosen here, exactly as it is
+            // for a request with no header at all. Without this a public read answered 500 to anybody whose browser
+            // still held an expired or foreign token - the site fell back to older copy and only they saw it.
+            var carried = context.Request.Headers.Authorization.ToString()
+                .StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
+            if (carried && !await TenantResolutionMiddleware.ResolveAnonymousAsync(context, tenant, tenants)) return;
             await _next(context);
             return;
         }
