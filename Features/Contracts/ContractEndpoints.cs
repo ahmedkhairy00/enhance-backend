@@ -249,7 +249,8 @@ public static class ContractEndpoints
             if (!MayRead(access, contract)) return NotYours();
 
             if (!Enum.TryParse<ContractStatus>(request.Status, true, out var next))
-                return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
+                return new FieldErrors().Custom("status", true, $"Unknown status '{request.Status}'.")
+                    .Code("status", "contract.status_unknown").Problem();
             if (!AllowedTransitions[contract.Status].Contains(next))
                 return ApiResults.Conflict(
                     $"A contract that is {contract.Status.ToString().ToLowerInvariant()} cannot become {next.ToString().ToLowerInvariant()}.");

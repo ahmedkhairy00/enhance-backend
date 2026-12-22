@@ -320,7 +320,8 @@ public static class LeadEndpoints
                 .FirstOrDefaultAsync(l => l.Id == id, ct);
             if (lead is null || !MayWork(access, lead)) return ApiResults.NotFound("Lead not found.");
             if (!Enum.TryParse<LeadStatus>(request.Status, true, out var parsed))
-                return ApiResults.BadRequest($"Unknown status '{request.Status}'.");
+                return new FieldErrors().Custom("status", true, $"Unknown status '{request.Status}'.")
+                    .Code("status", "lead.status_unknown").Problem();
             lead.Status = parsed;
             if (parsed == LeadStatus.Contacted && lead.ContactedAt is null) lead.ContactedAt = DateTimeOffset.UtcNow;
             // Closing stamps the date the work ended, and reopening takes it back: a row that reads "Contacted" while
