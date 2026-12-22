@@ -1,8 +1,10 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Enhance.Api.Features.Permissions;
@@ -10,10 +12,35 @@ using Enhance.Api.Features.Teams;
 
 namespace Enhance.Api.Features.Admin;
 
-public sealed record AdminOverviewDto(
-    int Properties, int PublishedProperties, int Projects, int Leads, int NewLeads, int Users, int ActiveUsers,
-    int MediaAssets, long StorageBytes, int Campaigns, int Translations, string Tenant, int Tenants,
-    string Scope = "workspace");
+/// <summary>
+/// The board's figures. A count whose route this person may not read is absent rather than zero: the screen drew a
+/// refusal as 0, and "0 properties" on a workspace holding two is not a missing figure but a false one. Enquiries are
+/// the one figure that is scoped rather than withheld - a broker's book, a manager's team, an admin's workspace - so
+/// they carry the scope they were counted at, and the tile can say whose they are.
+/// </summary>
+public sealed record AdminOverviewDto
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Properties { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? PublishedProperties { get; init; }
+    /// <summary>Whose units the count is: the workspace's, the caller's team's, or the caller's own.</summary>
+    public string PropertiesScope { get; init; } = "workspace";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Projects { get; init; }
+    public int Leads { get; init; }
+    public int NewLeads { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Users { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? ActiveUsers { get; init; }
+    /// <summary>Whose people the count is, when there is a count at all.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? UsersScope { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? MediaAssets { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? StorageBytes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Campaigns { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Translations { get; init; }
+    public string Tenant { get; init; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Tenants { get; init; }
+    public string Scope { get; init; } = "workspace";
+    /// <summary>Whose enquiries the two enquiry counts are: the workspace's, the caller's team's, or the caller's own.</summary>
+    public string LeadsScope { get; init; } = "workspace";
+}
 
 public sealed record AdminUserDto(Guid Id, string Email, string FullName, string? JobTitle, bool IsActive,
     string[] Roles, DateTimeOffset CreatedAt, string? AvatarUrl, string[] RoleLabels,
@@ -56,45 +83,74 @@ public static class AdminEndpoints
         // every other screen asks: an admin reads the workspace, a manager reads the team they run, a broker their own
         // book. A screen that refuses the person whose numbers it shows is a broken screen, and a screen that shows a
         // salesperson the whole team's figures is a leak. Scope says which one the caller is looking at.
-        app.MapGet("/admin/overview", async (AppDbContext db, ITenantInfo tenantInfo, ClaimsPrincipal user, CancellationToken ct) =>
+        app.MapGet("/admin/overview", async (AppDbContext db, ITenantInfo tenantInfo, ClaimsPrincipal user,
+            IAuthorizationService authorization, CancellationToken ct) =>
         {
             var access = await TeamScope.ResolveAsync(db, user, ct);
             if (access is null) return ApiResults.Forbidden();
 
             var scope = !access.SeesMoreThanSelf ? "mine" : access.SeesAll ? "workspace" : "team";
-            var visible = scope == "workspace"
-                ? null
-                : scope == "team" ? access.VisibleUserIds : new HashSet<Guid> { access.ViewerId };
+            var visible = !access.SeesMoreThanSelf ? new HashSet<Guid> { access.ViewerId } : access.VisibleUserIds;
 
-            var properties = db.Properties.AsQueryable();
-            var leads = db.Leads.AsQueryable();
-            var users = db.Users.AsQueryable();
-            if (visible is not null)
+            // What this person may read, asked of the same policies and components the routes themselves carry, so the
+            // board and the screen behind it cannot answer differently.
+            var userId = Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var parsed) ? parsed : (Guid?)null;
+            var roles = user.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
+            var components = await ComponentResolver.ResolveAsync(db, userId, roles, ct);
+            async Task<bool> MayReadAsync(string policy, params string[] keys)
             {
-                properties = properties.Where(p => p.AgentId != null && visible.Contains(p.AgentId.Value));
+                if (!(await authorization.AuthorizeAsync(user, policy)).Succeeded) return false;
+                return keys.All(key => components.TryGetValue(key, out var state) && state.Visible);
+            }
+
+            // A count of a thing nobody owns - the units in the workspace, the people in it, its pictures, its
+            // interface text - is the workspace's count for anybody allowed to read the route behind it. It used to be
+            // scoped to the caller and then zeroed for whoever was not "wide", so a manager was told their workspace
+            // held no units and no people while they were allowed to open the screens that list both.
+            var mayProjects = await MayReadAsync("Manager", ComponentRegistry.AdminListings);
+            var mayPeople = await MayReadAsync("Staff", "admin.users");
+            var mayMedia = await MayReadAsync("Manager", "admin.media");
+            var mayCampaigns = await MayReadAsync("Staff", ComponentRegistry.AdminCampaigns);
+            var mayContent = await MayReadAsync("Manager", ComponentRegistry.AdminContent);
+
+            // The scoped figures - enquiries, units, people - count what this person is looking at, and each says which
+            // that is, so a tile can never read as the workspace's while it counts a team. Absent is reserved for a role
+            // with no relationship to the data at all, not for one whose relationship is narrower than the workspace's.
+            var leads = db.Leads.AsQueryable();
+            var properties = db.Properties.AsQueryable();
+            var users = db.Users.AsQueryable();
+            if (!access.SeesAll)
+            {
                 leads = leads.Where(l => l.OwnerId != null && visible.Contains(l.OwnerId.Value));
+                properties = properties.Where(p => p.AgentId != null && visible.Contains(p.AgentId.Value));
                 users = users.Where(u => visible.Contains(u.Id));
             }
 
-            // The back office's own assets - the projects, the media library, the campaigns, the translations - are the
-            // workspace's, so they stay out of a broker's overview; the people beside them are the caller's team.
-            var wide = access.SeesMoreThanSelf;
+            // A broker has no people: the list is not theirs to read and there is no smaller count of it to give them.
+            var seesPeople = access.SeesMoreThanSelf;
 
-            var overview = new AdminOverviewDto(
-                await properties.CountAsync(ct),
-                await properties.CountAsync(p => p.IsPublished, ct),
-                wide ? await db.Projects.CountAsync(ct) : 0,
-                await leads.CountAsync(ct),
-                await leads.CountAsync(l => l.Status == LeadStatus.New),
-                wide ? await users.CountAsync(ct) : 0,
-                wide ? await users.CountAsync(u => u.IsActive, ct) : 0,
-                wide ? await db.MediaAssets.CountAsync(ct) : 0,
-                wide ? await db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0 : 0,
-                wide ? await db.EmailCampaigns.CountAsync(ct) : 0,
-                wide ? await db.Translations.CountAsync(ct) : 0,
-                tenantInfo.Slug,
-                user.IsInRole("PlatformOwner") ? await db.Tenants.CountAsync(t => t.IsActive, ct) : 1,
-                scope);
+            var overview = new AdminOverviewDto
+            {
+                Properties = await properties.CountAsync(ct),
+                PublishedProperties = await properties.CountAsync(p => p.IsPublished, ct),
+                PropertiesScope = scope,
+                Projects = mayProjects ? await db.Projects.CountAsync(ct) : null,
+                Leads = await leads.CountAsync(ct),
+                NewLeads = await leads.CountAsync(l => l.Status == LeadStatus.New, ct),
+                Users = seesPeople ? await users.CountAsync(ct) : null,
+                ActiveUsers = seesPeople ? await users.CountAsync(u => u.IsActive, ct) : null,
+                UsersScope = seesPeople ? scope : null,
+                MediaAssets = mayMedia ? await db.MediaAssets.CountAsync(ct) : null,
+                StorageBytes = mayMedia ? await db.MediaAssets.SumAsync(m => (long?)m.SizeBytes, ct) ?? 0 : null,
+                Campaigns = mayCampaigns ? await db.EmailCampaigns.CountAsync(ct) : null,
+                Translations = mayContent ? await db.Translations.CountAsync(ct) : null,
+                Tenant = tenantInfo.Slug,
+                Tenants = user.IsInRole(ComponentRegistry.OperatorRole)
+                    ? await db.Tenants.CountAsync(t => t.IsActive, ct)
+                    : null,
+                Scope = scope,
+                LeadsScope = scope
+            };
             return Results.Ok(overview);
         })
         .RequireAuthorization("Staff")

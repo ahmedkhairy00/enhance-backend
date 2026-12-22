@@ -737,16 +737,20 @@ public sealed class TeamScopeTests
         // A comparison of one team says nothing, so the manager's payload carries no rows for it.
         Assert.Empty(reports.GetProperty("teams").EnumerateArray());
 
-        // The overview counts the same team: fewer units than the workspace, and more than none.
+        // The overview counts the same team: fewer units than the workspace, and more than none. The number is real;
+        // what made it a lie before was that nothing on the tile said whose it was, so it read as the workspace's.
         var overview = await (await api.GetAsync("/api/admin/overview", workspace.ManagerAToken, workspace.Slug)).BodyAsync();
         Assert.Equal("team", overview.GetProperty("scope").GetString());
         Assert.True(overview.GetProperty("properties").GetInt32() >= 1);
+        Assert.Equal("team", overview.GetProperty("propertiesScope").GetString());
         Assert.Equal(2, overview.GetProperty("users").GetInt32());
+        Assert.Equal("team", overview.GetProperty("usersScope").GetString());
 
         var adminOverview = await (await api.GetAsync("/api/admin/overview", workspace.Token, workspace.Slug)).BodyAsync();
         Assert.Equal("workspace", adminOverview.GetProperty("scope").GetString());
         Assert.True(adminOverview.GetProperty("properties").GetInt32() > overview.GetProperty("properties").GetInt32(),
             "the admin still reads every unit in the workspace");
+        Assert.Equal("workspace", adminOverview.GetProperty("propertiesScope").GetString());
 
         // The admin's report carries one row per team: the units they work and the enquiries they own.
         var adminReports = await (await api.GetAsync("/api/admin/reports", workspace.Token, workspace.Slug)).BodyAsync();

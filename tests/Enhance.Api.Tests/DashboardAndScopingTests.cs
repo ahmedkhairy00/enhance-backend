@@ -74,13 +74,23 @@ public sealed class DashboardAndScopingTests
 
         var overview = await (await api.GetAsync("/api/admin/overview", _factory.SalesToken, ApiFactory.AlphaSlug)).BodyAsync();
         Assert.Equal("mine", overview.GetProperty("scope").GetString());
-        Assert.True(overview.GetProperty("properties").GetInt32() >= 1);
-        Assert.Equal(0, overview.GetProperty("users").GetInt32());
-        Assert.Equal(0, overview.GetProperty("campaigns").GetInt32());
+        // The counts whose routes a salesperson may not read are absent, not zero: the board drew a refusal as a count
+        // and told them their workspace held no units and no campaigns while they were looking at neither screen.
+        Assert.True(overview.GetProperty("properties").GetInt32() >= 1, "the units are the salesperson's own book");
+        Assert.Equal("mine", overview.GetProperty("propertiesScope").GetString());
+        // The people list is not theirs to read and there is no smaller count of it to give them, so it is absent
+        // rather than 0 - a 0 there reads as "this workspace has nobody in it".
+        Assert.False(overview.TryGetProperty("users", out _), "a salesperson has no people count");
+        // Campaigns are the salesperson's own to compose for their book, so that count is one they may read.
+        Assert.True(overview.TryGetProperty("campaigns", out _), "a salesperson may compose campaigns for their own book");
+        // The scoped figures say whose they are, which is what makes them readable.
+        Assert.Equal("mine", overview.GetProperty("leadsScope").GetString());
 
         var adminView = await (await api.GetAsync("/api/admin/overview", _factory.OperatorToken, ApiFactory.AlphaSlug)).BodyAsync();
         Assert.Equal("workspace", adminView.GetProperty("scope").GetString());
-        Assert.True(adminView.GetProperty("properties").GetInt32() > overview.GetProperty("properties").GetInt32());
+        Assert.Equal("workspace", adminView.GetProperty("leadsScope").GetString());
+        Assert.True(adminView.GetProperty("properties").GetInt32() >= 1, "the admin reads the workspace's units");
+        Assert.True(adminView.GetProperty("leads").GetInt32() >= 1, "and the workspace's enquiries, the one just posted included");
     }
 
     [Fact]
