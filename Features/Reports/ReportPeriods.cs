@@ -87,13 +87,22 @@ public static class FiscalCalendar
         if (monthEnd && fiscalMonth == 6) return new(ReportCadence.MidYear, yearStart, day);
         if (monthEnd && fiscalMonth % 3 == 0) return new(ReportCadence.Quarter, yearStart.AddMonths(fiscalMonth - 3), day);
 
+        // The fortnight ends the day before the next one starts. The 16th closes the 1st to the 15th, and the 1st
+        // closes the 16th to the last day of the month before it - fifteen days each, and no day in two reports. This
+        // used to run to the closing day itself, so the 1st and the 16th each appeared in two consecutive reports and
+        // the boundary days were counted twice, which is the one kind of wrong a reader of a report cannot check.
         if (day.Day == 1)
         {
-            var previous = day.AddDays(-1);
-            return new(ReportCadence.Fortnight, new DateOnly(previous.Year, previous.Month, 16), day);
+            var previous = day.AddMonths(-1);
+            var lastDay = new DateOnly(previous.Year, previous.Month, DateTime.DaysInMonth(previous.Year, previous.Month));
+            return new(ReportCadence.Fortnight, new DateOnly(previous.Year, previous.Month, 16), lastDay);
         }
 
-        if (day.Day == 16) return new(ReportCadence.Fortnight, new DateOnly(day.Year, day.Month, 1), day);
+        if (day.Day == 16)
+        {
+            var first = new DateOnly(day.Year, day.Month, 1);
+            return new(ReportCadence.Fortnight, first, first.AddDays(14));
+        }
 
         return null;
     }
