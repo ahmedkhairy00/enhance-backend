@@ -30,9 +30,9 @@ public static class BuildInfoEndpoints
     }
 
     /// <summary>
-    /// Three facts about the build and nothing else. <c>unknown</c> in <paramref name="Commit"/> or
+    /// Three facts about the build and nothing else. A null <paramref name="Commit"/> or
     /// <paramref name="BuiltAtUtc"/> means the build could not write that fact down, which is said plainly rather than
-    /// filled in with a guess.
+    /// filled in with a guess - and rather than with whatever a failed command printed.
     /// </summary>
-    public sealed record BuildResponse(string Commit, string Version, string BuiltAtUtc);
+    public sealed record BuildResponse(string? Commit, string Version, string? BuiltAtUtc);
 }
