@@ -261,9 +261,16 @@ public static class ContentEndpoints
             var saved = 0;
             foreach (var item in request.Translations)
             {
-                if (!active.Contains(item.LanguageCode)) return ApiResults.BadRequest($"Unknown language '{item.LanguageCode}'.");
+                if (!active.Contains(item.LanguageCode))
+                    return new FieldErrors().Custom("languageCode", true, $"Unknown language '{item.LanguageCode}'.")
+                        .Code("languageCode", "translation.language_unknown").Problem();
                 if (string.IsNullOrWhiteSpace(item.Namespace) || string.IsNullOrWhiteSpace(item.EntityKey) || string.IsNullOrWhiteSpace(item.Field))
-                    return ApiResults.BadRequest("namespace, entityKey and field are required.");
+                    return new FieldErrors()
+                        .Custom("namespace", string.IsNullOrWhiteSpace(item.Namespace), "namespace is required.")
+                        .Custom("entityKey", string.IsNullOrWhiteSpace(item.EntityKey), "entityKey is required.")
+                        .Custom("field", string.IsNullOrWhiteSpace(item.Field), "field is required.")
+                        .Code("namespace", "translation.namespace_required")
+                        .Problem();
                 await UpsertTranslationAsync(db, item.LanguageCode, item.Namespace, item.EntityKey, item.Field, item.Value, ct);
                 saved++;
             }
