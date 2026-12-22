@@ -97,10 +97,28 @@ public sealed class TenantResolutionMiddleware
     /// </summary>
     public static async Task<bool> ResolveAnonymousAsync(HttpContext context, ITenantContext tenantContext, TenantStore tenants)
     {
-        // For anonymous callers the header is a convenience, such as a preview or a single address that serves
-        // several public sites; otherwise the host decides.
-        var candidate = context.Request.Headers[HeaderName].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(candidate)) candidate = ResolveFromHost(context.Request.Host.Host);
+        // For anonymous callers the header names the workspace, such as a preview or a single address that serves
+        // several public sites. A read may also take its workspace from the address: reading the site the address
+        // answers for is what a visitor's browser does, and getting that wrong shows the wrong page, not the wrong
+        // row. A write may not. The address is whatever a proxy, a preview host or the deployment's own name
+        // resolves to, and letting it choose the workspace for a write is how a stranger's form submission lands in
+        // whichever workspace the deployment happens to answer for - silently, with the caller naming none. So a
+        // write names its workspace in the header or it is refused, and the refusal says which of the two it wants.
+        var header = context.Request.Headers[HeaderName].FirstOrDefault();
+        var write = IsWrite(context.Request.Method);
+        var candidate = string.IsNullOrWhiteSpace(header) ? null : header;
+        var refusedForBeingAWriteless = false;
+        if (candidate is null)
+        {
+            if (write)
+            {
+                refusedForBeingAWriteless = true;
+            }
+            else
+            {
+                candidate = ResolveFromHost(context.Request.Host.Host);
+            }
+        }
 
         Tenant? tenant = null;
         if (!string.IsNullOrWhiteSpace(candidate))
@@ -132,7 +150,9 @@ public sealed class TenantResolutionMiddleware
             {
                 type = "https://httpstatuses.io/404",
                 title = "Unknown tenant",
-                detail = "No workspace was named. Call the workspace's own address, or send the X-Tenant header with its slug.",
+                detail = refusedForBeingAWriteless
+                    ? "A write must name its workspace. Send the X-Tenant header with the workspace's slug; the address does not choose one for a write."
+                    : "No workspace was named. Call the workspace's own address, or send the X-Tenant header with its slug.",
                 status = 404
             });
             return false;
@@ -143,6 +163,15 @@ public sealed class TenantResolutionMiddleware
         context.Response.Headers["X-Tenant"] = tenant.Slug;
         return true;
     }
+
+    /// <summary>
+    /// Whether this method asks the workspace to change something. Reading is any method that is not one of these,
+    /// which keeps a new verb on the read side by default rather than letting it write into a workspace the address
+    /// chose.
+    /// </summary>
+    private static bool IsWrite(string method) =>
+        HttpMethods.IsPost(method) || HttpMethods.IsPut(method) ||
+        HttpMethods.IsPatch(method) || HttpMethods.IsDelete(method);
 
     private static string? ResolveFromHost(string host)
     {
