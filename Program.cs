@@ -422,6 +422,10 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("passwordCode", http => RateLimitPartition.GetFixedWindowLimiter("passwordcode:" + Address(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = passwordCodePerHour, Window = TimeSpan.FromHours(1) }));
 });
+// The booking form's own ceilings: the route policy counts the address, these count the person asking, so a
+// shared address cannot turn one stranger into thirty appointments. Singleton because the windows have to live
+// across requests, and the limiter is thread safe.
+builder.Services.AddSingleton<Enhance.Api.Features.Viewings.ViewingBookingLimiter>();
 builder.Services.AddEndpointsApiExplorer();
 var swaggerEnabled = config.GetValue("Swagger:Enabled", true);
 if (swaggerEnabled) builder.Services.AddSwaggerGen();

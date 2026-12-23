@@ -74,7 +74,7 @@ public static class ViewingEndpoints
         .AllowAnonymous();
 
         viewings.MapPost("/", async (ViewingRequest request, AppDbContext db, ViewingSchedule schedule,
-            LeadRoutingService routing, CancellationToken ct) =>
+            LeadRoutingService routing, ViewingBookingLimiter bookings, CancellationToken ct) =>
         {
             var errors = new FieldErrors()
                 .Length("name", request.Name, RuleSet.NameMin, RuleSet.NameMax)
@@ -90,6 +90,7 @@ public static class ViewingEndpoints
 
             // Same honeypot as the enquiry form: a bot that fills the hidden field gets a quiet ok and no booking.
             if (!string.IsNullOrWhiteSpace(request.Company)) return Results.Ok(new { status = "ignored" });
+
 
             var property = await db.Properties.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == request.PropertyId && p.IsPublished, ct);
@@ -140,6 +141,18 @@ public static class ViewingEndpoints
             };
             db.Leads.Add(lead);
 
+            // The route's policy already counts requests from one address; these count the address on the form. It
+            // is taken here - after every other check, and after the slot is known to be free - so that an attempt
+            // refused for another reason costs nobody a permit. A visitor who retries because the time was just taken
+            // is not a visitor asking twice.
+            var ceiling = bookings.CeilingFor(request.Email, db.CurrentTenantId);
+            if (ceiling is not null)
+                return ApiResults.Coded(StatusCodes.Status429TooManyRequests, "Too many requests",
+                    ceiling == "workspace"
+                        ? "That email has already asked for several viewings in this workspace this hour. Try again later, or call the office."
+                        : "That email has already asked for several viewings this hour. Try again later, or call the office.",
+                    ViewingBookingLimiter.TooManyBookings,
+                    new Dictionary<string, object?> { ["ceiling"] = ceiling, ["windowHours"] = 1 });
             var viewing = new Viewing
             {
                 PropertyId = property.Id,
