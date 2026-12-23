@@ -46,6 +46,26 @@ public sealed class LeadRoutingService
     public async Task<(AppUser? Owner, string Reason)> PickOwnerAsync(Guid? propertyId, Guid? projectId = null,
         CancellationToken ct = default, Guid? excludeUserId = null, Guid? preferTeamId = null)
     {
+        var ranked = await RankedOwnersAsync(propertyId, projectId, ct, excludeUserId, preferTeamId);
+        return ranked.Count > 0 ? ranked[0] : (null, "Unowned: waiting for the admin to assign");
+    }
+
+    /// <summary>
+    /// The same rule as <see cref="PickOwnerAsync"/>, read as an ordered list instead of one name. A viewing needs the
+    /// whole list: the picker may only offer an hour when somebody could actually take it, and the booking takes the
+    /// first of them who is free. One rule, two readings - the order here is the order the winner comes from.
+    /// </summary>
+    public async Task<IReadOnlyList<(AppUser Owner, string Reason)>> RankedOwnersAsync(Guid? propertyId,
+        Guid? projectId = null, CancellationToken ct = default, Guid? excludeUserId = null, Guid? preferTeamId = null)
+    {
+        var ranked = new List<(AppUser Owner, string Reason)>();
+        void Add(AppUser? person, string reason)
+        {
+            if (person is null || person.Id == excludeUserId) return;
+            if (ranked.Any(row => row.Owner.Id == person.Id)) return;
+            ranked.Add((person, reason));
+        }
+
         // The project's owner comes first: the person who runs that development gets every enquiry on it,
         // whatever advisor happens to be listed on the individual unit.
         Guid? resolvedProject = projectId;
@@ -64,15 +84,15 @@ public sealed class LeadRoutingService
                 .Select(p => p.Owner)
                 .FirstOrDefaultAsync(ct);
             if (projectOwner is { IsActive: true } owner && owner.Id != excludeUserId)
-                return (owner, "Owner of the project");
+                Add(owner, "Owner of the project");
         }
 
         if (property?.Agent is { IsActive: true } advisor && advisor.Id != excludeUserId)
-            return (advisor, "Advisor on the property");
+            Add(advisor, "Advisor on the property");
 
         // Nothing owns it. By default it still goes to a salesperson, which is the behaviour that existed before;
         // set Routing:AssignToLeastLoadedWhenUnowned to false to leave it in the unassigned pool the admin hands out.
-        if (!_assignUnowned) return (null, "Unowned: waiting for the admin to assign");
+        if (!_assignUnowned) return ranked;
 
         if (await TeamScope.WorkspaceHasTeamsAsync(_db, ct))
         {
@@ -83,17 +103,17 @@ public sealed class LeadRoutingService
             {
                 var member = await LeastLoadedAsync(await StaffAsync(team, excludeUserId, ct), ct);
                 if (member is not null)
-                    return (member, Describe(member, await OpenCountAsync(member.Id, ct), "on the team"));
+                    Add(member, Describe(member, await OpenCountAsync(member.Id, ct), "on the team"));
 
                 var manager = await TeamManagerAsync(team, excludeUserId, ct);
-                if (manager is not null) return (manager, "Manager of the team that owns the unit");
+                if (manager is not null) Add(manager, "Manager of the team that owns the unit");
 
                 // A team with no manager, and nobody on it free to take the work. It goes to the admin rather than to
                 // another team's desk: the admin is told about every enquiry anyway, so a team without a manager
                 // loses nothing by the enquiry landing on the desk that already has the copy.
                 var fallbackAdmin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
                 if (fallbackAdmin is not null)
-                    return (fallbackAdmin, "The team that owns the unit has no manager, so it goes to the admin");
+                    Add(fallbackAdmin, "The team that owns the unit has no manager, so it goes to the admin");
             }
 
             // No team owns it, which is what a workspace-level enquiry looks like: it names no unit, so it has no
@@ -102,33 +122,34 @@ public sealed class LeadRoutingService
             // none, so the least busy broker in the workspace is chosen across teams first.
             var broker = await LeastLoadedAsync(await PeopleInRoleAsync("Sales", excludeUserId, ct), ct);
             if (broker is not null)
-                return (broker, Describe(broker, await OpenCountAsync(broker.Id, ct), "across the workspace"));
+                Add(broker, Describe(broker, await OpenCountAsync(broker.Id, ct), "across the workspace"));
 
             // A workspace with managers and no brokers: the manager carries the book himself rather than the enquiry
             // sitting on the owner's desk.
             var managerFree = await LeastLoadedAsync(await PeopleInRoleAsync("Manager", excludeUserId, ct), ct);
             if (managerFree is not null)
-                return (managerFree,
+                Add(managerFree,
                     Describe(managerFree, await OpenCountAsync(managerFree.Id, ct), "across the workspace, no broker free"));
 
             // Nobody sells in this workspace at all: the admin is the last resort, not the first.
             var admin = await LeastLoadedAsync(await AdminsAsync(excludeUserId, ct), ct);
-            if (admin is not null) return (admin, "No salesperson is available, so it goes to the admin");
+            if (admin is not null) Add(admin, "No salesperson is available, so it goes to the admin");
 
-            return (null, "Unowned: waiting for the admin to assign");
+            return ranked;
         }
 
         var everyone = await _db.Users.AsNoTracking().Where(u => u.IsActive).ToListAsync(ct);
-        if (everyone.Count == 0) return (null, "No team member available");
+        if (everyone.Count == 0) return ranked;
 
         var candidates = await StaffAsync(null, excludeUserId, ct);
         if (candidates.Count == 0) candidates = everyone.Where(u => u.Id != excludeUserId).ToList();
-        if (candidates.Count == 0) return (null, "No team member available");
+        if (candidates.Count == 0) return ranked;
 
         var chosen = await LeastLoadedAsync(candidates, ct);
-        if (chosen is null) return (null, "No team member available");
+        if (chosen is null) return ranked;
         var load = await OpenCountAsync(chosen.Id, ct);
-        return (chosen, load == 0 ? "First in the rotation" : $"Least loaded ({load} open)");
+        Add(chosen, load == 0 ? "First in the rotation" : $"Least loaded ({load} open)");
+        return ranked;
     }
 
     private static string Describe(AppUser person, int load, string where) =>

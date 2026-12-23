@@ -29,7 +29,7 @@ public static class ViewingEndpoints
         var viewings = app.MapGroup("/viewings").WithTags("Viewings");
 
         viewings.MapGet("/availability", async (Guid propertyId, Guid? brokerId, int? days, AppDbContext db,
-            ViewingSchedule schedule, CancellationToken ct) =>
+            ViewingSchedule schedule, LeadRoutingService routing, CancellationToken ct) =>
         {
             var property = await db.Properties.AsNoTracking()
                 .FirstOrDefaultAsync(p => p.Id == propertyId && p.IsPublished, ct);
@@ -37,21 +37,18 @@ public static class ViewingEndpoints
 
             var daysAhead = Math.Clamp(days ?? schedule.DaysAhead, 1, schedule.DaysAhead);
             var lastDay = schedule.FirstDay.AddDays(daysAhead - 1);
-            var busy = await BusyStartsAsync(db, propertyId, schedule.DayStartUtc(schedule.FirstDay),
-                schedule.DayEndUtc(lastDay), ct);
+            var windowStart = schedule.DayStartUtc(schedule.FirstDay);
+            var windowEnd = schedule.DayEndUtc(lastDay);
+            var busyRows = await LoadBusyAsync(db, windowStart, windowEnd, ct);
 
-            // A picker that names the broker also has to know when that broker is booked somewhere else: the same hour
-            // is not free for them on another unit, and offering it would book two places at once. Without a broker the
-            // answer is what it always was - this unit's own diary.
-            var brokerBusy = brokerId is { } broker
-                ? await db.Viewings.AsNoTracking()
-                    .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
-                                && v.OwnerId == broker
-                                && v.StartsAt >= schedule.DayStartUtc(schedule.FirstDay)
-                                && v.StartsAt < schedule.DayEndUtc(lastDay))
-                    .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId })
-                    .ToListAsync(ct)
-                : null;
+            // Who could take this viewing, in the order the routing would choose them. The picker used to ask only
+            // whether the unit's own diary was free, and the booking then also needed the advisor the routing picks to
+            // be free at that hour - so it offered times it would go on to refuse. A slot is offered only when the unit
+            // is free and at least one of these people is free; when the workspace routes to nobody, the unit's own
+            // diary is the answer, as it always was.
+            var candidates = brokerId is { } named
+                ? new List<Guid> { named }
+                : (await routing.RankedOwnersAsync(property.Id, property.ProjectId, ct)).Select(row => row.Owner.Id).ToList();
 
             var slots = new List<ViewingSlotDto>();
             foreach (var day in schedule.Days(daysAhead))
@@ -60,11 +57,8 @@ public static class ViewingEndpoints
                 {
                     if (slot < schedule.Earliest) continue;
                     var slotEnd = slot.AddMinutes(schedule.SlotMinutes);
-                    var brokerIsElsewhere = brokerBusy is not null && brokerBusy.Any(booked =>
-                        booked.PropertyId != propertyId && booked.StartsAt < slotEnd &&
-                        slot < booked.StartsAt.AddMinutes(booked.DurationMinutes));
                     slots.Add(new ViewingSlotDto(slot, schedule.Label(slot),
-                        !busy.Contains(slot.UtcTicks) && !brokerIsElsewhere));
+                        SlotIsFree(busyRows, propertyId, candidates, slot, slotEnd)));
                 }
             }
 
@@ -111,11 +105,20 @@ public static class ViewingEndpoints
                     .Code("startsAt", "viewing.too_far_ahead", new Dictionary<string, object?> { ["days"] = schedule.DaysAhead }).Problem();
 
             var end = start.AddMinutes(schedule.SlotMinutes);
-            var (owner, reason) = await routing.PickOwnerAsync(property.Id, property.ProjectId, ct);
+            var ranked = await routing.RankedOwnersAsync(property.Id, property.ProjectId, ct);
+            var candidateIds = ranked.Select(row => row.Owner.Id).ToList();
 
-            if (await IsBusyAsync(db, property.Id, owner?.Id, start, end, ct))
+            // The first person in the routing's order who is free at that hour. The picker promised this hour to the
+            // visitor because somebody could take it; this is the somebody. If the first choice is busy elsewhere the
+            // enquiry goes to the next one rather than refusing a time the page offered.
+            var around = await LoadBusyAsync(db, start.AddHours(-4), end.AddHours(4), ct);
+            var pick = ranked.FirstOrDefault(row => OwnerIsFree(around, property.Id, row.Owner.Id, start, end));
+            var owner = pick.Owner;
+            var reason = owner is null ? "Unowned: waiting for the admin to assign" : pick.Reason;
+
+            if (!SlotIsFree(around, property.Id, candidateIds, start, end))
             {
-                var next = await NextFreeAsync(db, property.Id, owner?.Id, start, schedule, ct);
+                var next = await NextFreeAsync(db, property.Id, candidateIds, start, schedule, ct);
                 return Results.Problem(
                     title: "That time was just taken",
                     detail: next.Count == 0
@@ -176,7 +179,7 @@ public static class ViewingEndpoints
                 // Two requests reached the same advisor and the same slot together. The check above is a
                 // courtesy that gives a good message when it wins the race; the unique index is what holds
                 // when it loses. The answer is the same one the check gives, so the public form can show it.
-                var taken = await NextFreeAsync(db, property.Id, owner?.Id, start, schedule, ct);
+                var taken = await NextFreeAsync(db, property.Id, candidateIds, start, schedule, ct);
                 return Results.Problem(
                     title: "That time was just taken",
                     detail: taken.Count == 0
@@ -333,41 +336,45 @@ public static class ViewingEndpoints
         ex.ToString().Contains("IX_Viewings_Owner_Slot", StringComparison.OrdinalIgnoreCase) ||
         ex.ToString().Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<HashSet<long>> BusyStartsAsync(AppDbContext db, Guid propertyId,
-        DateTimeOffset windowStart, DateTimeOffset windowEnd, CancellationToken ct)
-    {
-        var rows = await db.Viewings.AsNoTracking()
+    /// <summary>Every booked row in a window, once, so the overlap questions below are answered in memory.</summary>
+    private static async Task<List<BusyRow>> LoadBusyAsync(AppDbContext db, DateTimeOffset windowStart,
+        DateTimeOffset windowEnd, CancellationToken ct) =>
+        (await db.Viewings.AsNoTracking()
             .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
                         && v.StartsAt >= windowStart && v.StartsAt < windowEnd)
-            .Select(v => new { v.StartsAt, v.PropertyId })
-            .ToListAsync(ct);
-        return rows.Where(r => r.PropertyId == propertyId).Select(r => r.StartsAt.UtcTicks).ToHashSet();
-    }
+            .Select(v => new BusyRow(v.StartsAt, v.DurationMinutes, v.PropertyId, v.OwnerId))
+            .ToListAsync(ct));
 
-    private static async Task<bool> IsBusyAsync(AppDbContext db, Guid propertyId, Guid? ownerId,
-        DateTimeOffset start, DateTimeOffset end, CancellationToken ct)
+    /// <summary>One booked row, as the overlap tests need it.</summary>
+    private sealed record BusyRow(DateTimeOffset StartsAt, int DurationMinutes, Guid? PropertyId, Guid? OwnerId);
+
+    private static bool OwnerIsFree(IReadOnlyList<BusyRow> rows, Guid propertyId, Guid ownerId,
+        DateTimeOffset start, DateTimeOffset end) =>
+        !rows.Any(v => (v.PropertyId == propertyId || v.OwnerId == ownerId)
+                       && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > start);
+
+    /// <summary>
+    /// A slot the picker may offer: the unit is free, and at least one of the people the routing would choose is free
+    /// at that hour. With nobody to route to, the unit's own diary is the answer.
+    /// </summary>
+    private static bool SlotIsFree(IReadOnlyList<BusyRow> rows, Guid propertyId, IReadOnlyCollection<Guid> candidates,
+        DateTimeOffset start, DateTimeOffset end)
     {
-        // A short window keeps the overlap check in memory, where a duration stored per row is easy to honour.
-        var rows = await db.Viewings.AsNoTracking()
-            .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
-                        && v.StartsAt >= start.AddHours(-4) && v.StartsAt <= end.AddHours(4))
-            .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId, v.OwnerId })
-            .ToListAsync(ct);
-
-        return rows.Any(v => (v.PropertyId == propertyId || (ownerId is not null && v.OwnerId == ownerId))
-                             && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > start);
+        if (rows.Any(v => v.PropertyId == propertyId && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > start))
+            return false;
+        if (candidates.Count == 0) return true;
+        var busy = rows.Where(v => v.OwnerId is { } id && candidates.Contains(id)
+                                   && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > start)
+                       .Select(v => v.OwnerId!.Value).ToHashSet();
+        return busy.Count < candidates.Count;
     }
 
-    private static async Task<IReadOnlyList<DateTimeOffset>> NextFreeAsync(AppDbContext db, Guid propertyId, Guid? ownerId,
-        DateTimeOffset after, ViewingSchedule schedule, CancellationToken ct)
+    private static async Task<IReadOnlyList<DateTimeOffset>> NextFreeAsync(AppDbContext db, Guid propertyId,
+        IReadOnlyCollection<Guid> candidates, DateTimeOffset after, ViewingSchedule schedule, CancellationToken ct)
     {
         // One query for the whole horizon, then the overlap test in memory, instead of a query per candidate slot.
         var lastDay = schedule.FirstDay.AddDays(schedule.DaysAhead - 1);
-        var rows = await db.Viewings.AsNoTracking()
-            .Where(v => (v.Status == ViewingStatus.Requested || v.Status == ViewingStatus.Confirmed)
-                        && v.StartsAt >= schedule.DayStartUtc(schedule.FirstDay) && v.StartsAt < schedule.DayEndUtc(lastDay))
-            .Select(v => new { v.StartsAt, v.DurationMinutes, v.PropertyId, v.OwnerId })
-            .ToListAsync(ct);
+        var rows = await LoadBusyAsync(db, schedule.DayStartUtc(schedule.FirstDay), schedule.DayEndUtc(lastDay), ct);
 
         var free = new List<DateTimeOffset>();
         foreach (var day in schedule.Days(schedule.DaysAhead))
@@ -376,9 +383,7 @@ public static class ViewingEndpoints
             {
                 if (slot <= after || slot < schedule.Earliest) continue;
                 var end = slot.AddMinutes(schedule.SlotMinutes);
-                var clash = rows.Any(v => (v.PropertyId == propertyId || (ownerId is not null && v.OwnerId == ownerId))
-                                          && v.StartsAt < end && v.StartsAt.AddMinutes(v.DurationMinutes) > slot);
-                if (clash) continue;
+                if (!SlotIsFree(rows, propertyId, candidates, slot, end)) continue;
                 free.Add(slot);
                 if (free.Count == 3) return free;
             }
