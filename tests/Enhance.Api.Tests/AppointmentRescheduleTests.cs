@@ -22,10 +22,16 @@ public sealed class AppointmentRescheduleTests
         return body.GetProperty("items")[0].GetProperty("id").GetGuid();
     }
 
-    private static async Task<List<string>> SlotsAsync(Api api, Guid propertyId)
+    /// <summary>
+    /// The hours the picker offers, asked the way the caller is about to use them: when the booking names a broker, the
+    /// picker is asked about that broker, because an hour is only free for the desk if the person whose diary it lands
+    /// on is free in it. Without a broker the answer is about the unit and whoever the routing would choose.
+    /// </summary>
+    private static async Task<List<string>> SlotsAsync(Api api, Guid propertyId, Guid? brokerId = null)
     {
-        var body = await (await api.GetAsync($"/api/viewings/availability?propertyId={propertyId}&days=14",
-            slug: ApiFactory.AlphaSlug)).BodyAsync();
+        var url = $"/api/viewings/availability?propertyId={propertyId}&days=14"
+                  + (brokerId is { } named ? $"&brokerId={named}" : string.Empty);
+        var body = await (await api.GetAsync(url, slug: ApiFactory.AlphaSlug)).BodyAsync();
         return body.GetProperty("slots").EnumerateArray()
             .Where(slot => slot.GetProperty("available").GetBoolean())
             .Select(slot => slot.GetProperty("startsAt").GetString()!)
@@ -39,7 +45,10 @@ public sealed class AppointmentRescheduleTests
     private static async Task<(Guid Id, string StartsAt, List<string> Slots)> BookAsync(Api api, string token,
         Guid propertyId, Guid? brokerId, string email)
     {
-        var slots = await SlotsAsync(api, propertyId);
+        // A booking with no broker named lands on the caller's own diary, so that is the diary the picker has to be
+        // asked about; otherwise it offers hours the desk's own booking refuses, and the test measures that instead.
+        var asked = brokerId ?? await MeAsync(api, token);
+        var slots = await SlotsAsync(api, propertyId, asked);
         foreach (var slot in slots.Take(30))
         {
             var response = await api.PostAsync("/api/admin/appointments", new
@@ -49,7 +58,9 @@ public sealed class AppointmentRescheduleTests
             if (response.StatusCode == HttpStatusCode.Conflict) continue;
             var body = await response.BodyAsync();
             Assert.True(response.StatusCode == HttpStatusCode.Created, await response.TextAsync());
-            var fresh = await SlotsAsync(api, propertyId);
+            // The same diary the booking went on: an hour the picker offers to the unit is not necessarily an hour
+            // the broker whose calendar this is can take.
+            var fresh = await SlotsAsync(api, propertyId, asked);
             return (body.GetProperty("id").GetGuid(), body.GetProperty("startsAt").GetString()!, fresh);
         }
         throw new Xunit.Sdk.XunitException("No free slot was left to book in this suite.");

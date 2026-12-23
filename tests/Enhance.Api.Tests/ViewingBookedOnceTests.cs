@@ -193,7 +193,8 @@ public sealed class ViewingBookedOnceTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
-            builder.UseSetting("RateLimiting:ViewingsPerMinute", "3");
+            // The public writes share one ceiling now; three in the window is small enough to see it work.
+            builder.UseSetting("RateLimiting:PublicWritesPerTenMinutes", "3");
         }
     }
 
@@ -209,8 +210,9 @@ public sealed class ViewingBookedOnceTests
         var slots = await SlotsAsync(api, workspace);
         Assert.NotEmpty(slots);
 
-        // Six bookings in a row from one address, against a limit of three a minute. The first three are ordinary
-        // visitors as far as the limiter is concerned; what matters is that the burst is refused and the first is not.
+        // Six bookings in a row from one address, against a ceiling of three writes in the window. The first three are
+        // ordinary visitors as far as the limiter is concerned; what matters is that the burst is refused and the
+        // first is not.
         var codes = new List<HttpStatusCode>();
         for (var i = 0; i < 6; i++)
         {
