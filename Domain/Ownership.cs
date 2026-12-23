@@ -61,7 +61,16 @@ public class OwnerAccount : ISoftDeletable
 
 /// <summary>
 /// One paper in the owner's file. Verification is an evidence question, not a checkbox: a title deed or a developer
-/// contract, plus the national ID, both stored through the same storage service the listings use.
+/// contract, plus the national ID.
+///
+/// <para><b>Where these files live, before anyone builds the upload.</b> Not in the listings' media root. That root is
+/// served as static files with a week of public cache, which is right for a photograph a visitor is meant to see and
+/// wrong for a national ID: once a URL like that is crawled or pasted into a chat it cannot be taken back, and a cache
+/// header keeps serving it afterwards. Owner papers belong on their own root outside it, streamed through an
+/// authenticated route that decides who may read the file - the way a contract PDF already works, generated on demand
+/// and never readable by URL. So the storage service grows a second root and a private serving route; that is the
+/// cost, and it is small next to a leaked identity document. Nothing writes <see cref="StorageKey"/> yet, which is
+/// exactly why the rule is written here rather than after the fact.</para>
 /// </summary>
 public class OwnerDocument
 {
@@ -73,6 +82,10 @@ public class OwnerDocument
     public Guid? UnitId { get; set; }
 
     public OwnerDocumentKind Kind { get; set; } = OwnerDocumentKind.TitleDeed;
+    /// <summary>
+    /// Where the paper is stored - on the owner-paper root, never the listings' media root. See the note on this class:
+    /// this key is read through an authenticated route, not turned into a public URL.
+    /// </summary>
     public string StorageKey { get; set; } = string.Empty;
     public string OriginalFileName { get; set; } = string.Empty;
     public string ContentType { get; set; } = "application/octet-stream";
