@@ -30,7 +30,7 @@ public sealed class Api : IDisposable
         _teams.Add((id, token ?? _factory.OperatorToken, slug ?? ApiFactory.AlphaSlug));
 
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null,
-        string? token = null, string? slug = null, string? tenantHeader = null)
+        string? token = null, string? slug = null, string? tenantHeader = null, bool addressOnly = false)
     {
         using var request = new HttpRequestMessage(method, path);
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -39,21 +39,34 @@ public sealed class Api : IDisposable
         if (slug is not null) request.Headers.Host = $"{slug}.runasp.net";
         else if (tenantHeader is null) request.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
         if (tenantHeader is not null) request.Headers.Add("X-Tenant", tenantHeader);
+        // A browser on a workspace's site names that workspace twice: it is on the address, and the front sends the
+        // header on every call. A write needs the header, because the address alone may not choose a workspace for
+        // one, so the harness sends both the way the browser does. A test that wants the address and nothing else -
+        // which is the whole point of the rule - passes addressOnly.
+        // Only an anonymous write needs it: a token already names the workspace, and a header naming a different
+        // one is refused by the binding, so adding it to a signed-in call would break the call rather than model it.
+        else if (!addressOnly && token is null && IsWrite(method))
+        {
+            request.Headers.Add("X-Tenant", slug ?? ApiFactory.AlphaSlug);
+        }
         if (body is not null) request.Content = JsonContent.Create(body);
         return await _client.SendAsync(request);
     }
 
+    private static bool IsWrite(HttpMethod method) =>
+        method == HttpMethod.Post || method == HttpMethod.Put || method == HttpMethod.Patch || method == HttpMethod.Delete;
+
     public Task<HttpResponseMessage> GetAsync(string path, string? token = null, string? slug = null,
-        string? tenantHeader = null) => SendAsync(HttpMethod.Get, path, null, token, slug, tenantHeader);
+        string? tenantHeader = null, bool addressOnly = false) => SendAsync(HttpMethod.Get, path, null, token, slug, tenantHeader, addressOnly);
 
     public Task<HttpResponseMessage> PostAsync(string path, object? body = null, string? token = null,
-        string? slug = null, string? tenantHeader = null) => SendAsync(HttpMethod.Post, path, body, token, slug, tenantHeader);
+        string? slug = null, string? tenantHeader = null, bool addressOnly = false) => SendAsync(HttpMethod.Post, path, body, token, slug, tenantHeader, addressOnly);
 
     public Task<HttpResponseMessage> PutAsync(string path, object? body = null, string? token = null,
         string? slug = null) => SendAsync(HttpMethod.Put, path, body, token, slug);
 
     public Task<HttpResponseMessage> PatchAsync(string path, object? body = null, string? token = null,
-        string? slug = null) => SendAsync(HttpMethod.Patch, path, body, token, slug);
+        string? slug = null, bool addressOnly = false) => SendAsync(HttpMethod.Patch, path, body, token, slug, null, addressOnly);
 
     public Task<HttpResponseMessage> DeleteAsync(string path, string? token = null, string? slug = null) =>
         SendAsync(HttpMethod.Delete, path, null, token, slug);
@@ -68,6 +81,10 @@ public sealed class Api : IDisposable
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
         request.Headers.Host = $"{slug ?? ApiFactory.AlphaSlug}.runasp.net";
+        // A provider's callback is an anonymous write too, and it arrives at the workspace's own address with the
+        // header the front sends: without one the request names no workspace and the API refuses it before the key
+        // is ever checked, which would read as "the callback is off" rather than "the key was wrong".
+        request.Headers.Add("X-Tenant", slug ?? ApiFactory.AlphaSlug);
         request.Headers.Add(name, value);
         if (body is not null) request.Content = JsonContent.Create(body);
         return await _client.SendAsync(request);
