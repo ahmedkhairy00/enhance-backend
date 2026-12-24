@@ -194,10 +194,28 @@ public sealed class AppointmentRescheduleTests
         Assert.Contains(withBroker.GetProperty("slots").EnumerateArray(),
             slot => slot.GetProperty("startsAt").GetString() == bookedAt && !slot.GetProperty("available").GetBoolean());
 
-        // Without a broker the same read answers about unit B's own diary, which is what it always did.
+        // Without a broker the read still answers about unit B's own diary: an hour the unit itself has booked is not
+        // offered, whoever happens to be free to take it. What changed is the other half - the picker no longer
+        // promises an hour to a visitor when nobody could take it (ViewingPickerUnionTests holds that side).
+        string? unitSlot = null;
+        foreach (var slot in (await SlotsAsync(api, unitB)).Take(5))
+        {
+            var response = await api.PostAsync("/api/admin/appointments", new
+            {
+                propertyId = unitB, brokerId = (Guid?)null, name = "Unit Diary Tester",
+                email = $"unit-{Guid.NewGuid():N}@example.com", phone = "+201124861015", startsAt = slot,
+                notes = (string?)null
+            }, _factory.OperatorToken, ApiFactory.AlphaSlug);
+            if (response.StatusCode == HttpStatusCode.Conflict) continue;
+            Assert.True(response.StatusCode == HttpStatusCode.Created, await response.TextAsync());
+            unitSlot = slot;
+            break;
+        }
+        Assert.NotNull(unitSlot);
+
         var withoutBroker = await (await api.GetAsync($"/api/viewings/availability?propertyId={unitB}&days=14",
             slug: ApiFactory.AlphaSlug)).BodyAsync();
         Assert.Contains(withoutBroker.GetProperty("slots").EnumerateArray(),
-            slot => slot.GetProperty("startsAt").GetString() == bookedAt && slot.GetProperty("available").GetBoolean());
+            slot => slot.GetProperty("startsAt").GetString() == unitSlot && !slot.GetProperty("available").GetBoolean());
     }
 }

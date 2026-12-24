@@ -29,10 +29,14 @@ public sealed class AdminIdRouteMatrixTests
     /// plan caps how many people it holds, and a case needs a row of someone else's, not a new colleague each time.
     /// The factory is the collection's, so this person lives in the database the rest of the suite uses.
     /// </summary>
-    private static Lazy<Task<(Guid UserId, string Token)>>? _colleague;
-
+    /// <summary>
+    /// A colleague of this case's own. It used to be one person shared by every case, and their diary filled up as
+    /// the matrix ran: an hour the unit's picker offered for somebody else was no longer free for them, so handing
+    /// the appointment over was refused for a reason that had nothing to do with the route under test. A person per
+    /// case keeps the case about the route.
+    /// </summary>
     private Task<(Guid UserId, string Token)> ColleagueAsync() =>
-        (_colleague ??= new Lazy<Task<(Guid UserId, string Token)>>(async () =>
+        (Task.Run(async () =>
         {
             using var api = new Api(_factory);
             var email = $"matrix-{Guid.NewGuid():N}@alpha.local";
@@ -44,7 +48,7 @@ public sealed class AdminIdRouteMatrixTests
             var token = (await (await api.PostAsync("/api/auth/login",
                 new { email, password = ApiFactory.MemberPassword })).BodyAsync()).GetProperty("token").GetString()!;
             return (userId, token);
-        })).Value;
+        }));
 
     private sealed record Rows(Guid UserId, string UserToken, Guid LeadId, Guid PropertyId, Guid ProjectId,
         Guid CampaignId, Guid ViewingId, Guid UploadId, Guid NavId, Guid SectionId, Guid SectionItemId, Guid PermissionId);
@@ -80,9 +84,11 @@ public sealed class AdminIdRouteMatrixTests
             new { fileName = "matrix.jpg", contentType = "image/jpeg", sizeBytes = 2048 }, _factory.ManagerToken);
         var uploadId = (await upload.BodyAsync()).GetProperty("id").GetGuid();
 
-        // The colleague is shared, so their diary fills up across cases: take the first opening that is still free
-        // rather than the first one on the list, and let the booking itself be the judge.
-        var availability = await (await api.GetAsync($"/api/viewings/availability?propertyId={propertyId}&days=14", slug: ApiFactory.AlphaSlug)).BodyAsync();
+        // The colleague is shared, so their diary fills up across cases: ask the picker about that colleague, not
+        // about the unit, and take the first opening it offers. The appointment is booked and then handed to them, so
+        // an hour that is free for somebody else on the unit is the wrong hour to start from - the handover refuses it
+        // for the same reason the picker would not have offered it.
+        var availability = await (await api.GetAsync($"/api/viewings/availability?propertyId={propertyId}&brokerId={userId}&days=14", slug: ApiFactory.AlphaSlug)).BodyAsync();
         HttpResponseMessage? booking = null;
         var viewingId = Guid.Empty;
         foreach (var offered in availability.GetProperty("slots").EnumerateArray().Take(40))
@@ -99,7 +105,8 @@ public sealed class AdminIdRouteMatrixTests
             break;
         }
         Assert.NotNull(booking);
-        Assert.True((await api.PutAsync($"/api/admin/viewings/{viewingId}/owner", new { ownerId = userId }, _factory.OperatorToken)).IsSuccessStatusCode);
+        var ownerPut = await api.PutAsync($"/api/admin/viewings/{viewingId}/owner", new { ownerId = userId }, _factory.OperatorToken);
+        Assert.True(ownerPut.IsSuccessStatusCode, $"owner put answered {(int)ownerPut.StatusCode}: {await ownerPut.TextAsync()}");
 
         var nav = await (await api.GetAsync("/api/admin/content/nav", _factory.OperatorToken)).BodyAsync();
         var navId = nav.ValueKind == System.Text.Json.JsonValueKind.Array && nav.GetArrayLength() > 0
