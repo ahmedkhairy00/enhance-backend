@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using Enhance.Api.Common;
 using Enhance.Api.Data;
@@ -27,14 +28,24 @@ public static class DeveloperEndpoints
     {
         var group = app.MapGroup("/developers").WithTags("Developers");
 
-        group.MapGet("/", async (AppDbContext db, CancellationToken ct, string? q = null) =>
+        group.MapGet("/", async (AppDbContext db, LanguageCatalog languages, HttpContext http, CancellationToken ct,
+            string? q = null, string? lang = null) =>
         {
+            // The same three lines the unit and project reads use - resolve the reader's language, take the default,
+            // load that namespace once - so the three cannot drift apart into three near-identical resolvers.
+            var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, new[] { "developer" }, ct);
+
             var query = db.Developers.AsNoTracking().Where(d => d.Projects.Any(p => p.IsPublished));
             if (!string.IsNullOrWhiteSpace(q)) query = query.Where(d => EF.Functions.Like(d.Name, $"%{q.Trim()}%"));
 
             var rows = await query.OrderBy(d => d.Name).Take(200).ToListAsync(ct);
             var counts = await ProjectCountsAsync(db, rows.Select(d => d.Id).ToList(), publishedOnly: true, ct);
-            return Results.Ok(rows.Select(d => ToDto(d, counts)).ToList());
+            // Ordered by what the reader is reading: a list sorted by the stored English names looks unsorted to
+            // somebody reading Arabic.
+            var comparer = StringComparer.Create(CultureInfo.GetCultureInfo(loc.Language), ignoreCase: true);
+            return Results.Ok(rows.Select(d => ToDto(d, counts, loc)).OrderBy(d => d.Name, comparer).ToList());
         })
         .WithName("ListDevelopers")
         .AllowAnonymous();
@@ -51,7 +62,9 @@ public static class DeveloperEndpoints
 
             var rows = await query.OrderBy(d => d.Name).Take(500).ToListAsync(ct);
             var counts = await ProjectCountsAsync(db, rows.Select(d => d.Id).ToList(), publishedOnly: false, ct);
-            return Results.Ok(rows.Select(d => ToDto(d, counts)).ToList());
+            // The console edits the record itself, so it reads the record itself: the stored text, not a translation
+            // of it. Empty localizer, the same way the admin unit list reads.
+            return Results.Ok(rows.Select(d => ToDto(d, counts, Localizer.Empty)).ToList());
         })
         .WithName("ListDevelopersAdmin");
 
@@ -139,9 +152,18 @@ public static class DeveloperEndpoints
             .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
     }
 
-    private static DeveloperDto ToDto(Developer developer, IReadOnlyDictionary<Guid, int> counts) =>
-        new(developer.Id, developer.Slug, developer.Name, developer.Description, developer.Website, developer.LogoUrl,
-            counts.GetValueOrDefault(developer.Id));
+    /// <summary>
+    /// One developer as a reader sees it. The localizer's fourth argument is the row's own text, so a company with no
+    /// translation in the reader's language keeps its name rather than arriving nameless.
+    /// </summary>
+    private static DeveloperDto ToDto(Developer developer, IReadOnlyDictionary<Guid, int> counts, Localizer loc)
+    {
+        var key = developer.Id.ToString();
+        return new(developer.Id, developer.Slug,
+            loc.T("developer", key, "name", developer.Name),
+            loc.T("developer", key, "description", developer.Description),
+            developer.Website, developer.LogoUrl, counts.GetValueOrDefault(developer.Id));
+    }
 
     private static FieldErrors? Validate(DeveloperUpsertRequest request)
     {
