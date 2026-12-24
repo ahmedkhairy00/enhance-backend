@@ -26,17 +26,23 @@ public static class ContentEndpoints
         // the email address never is, and the photograph only appears when someone uploaded one.
         group.MapGet("/team", async (AppDbContext db, CancellationToken ct) =>
         {
-            // The tenant owner is not "the team": on a fresh workspace that would be a one-card block under
-            // "meet our advisors". Staff accounts only.
-            var ownerRoleId = await db.Roles.Where(r => r.Name == "PlatformOwner").Select(r => r.Id).FirstOrDefaultAsync(ct);
-            var ownerIds = ownerRoleId == Guid.Empty
-                ? new List<Guid>()
-                : await db.UserRoles.Where(ur => ur.RoleId == ownerRoleId).Select(ur => ur.UserId).ToListAsync(ct);
-            var rows = await db.Users.AsNoTracking()
-                .Where(u => u.IsActive && !ownerIds.Contains(u.Id))
-                .OrderBy(u => u.FullName)
-                .Select(u => new { u.FullName, u.JobTitle, u.AvatarUrl })
-                .ToListAsync(ct);
+            // The block is "meet our advisors": the people a visitor would actually deal with, which is Sales and
+            // Manager and nobody else. That is the owner's own answer, given on 21 December - Sales and Manager only,
+            // no Owner, no Editor - and the block hides itself when nobody matches.
+            //
+            // It used to exclude the platform owner's role and show every other active account, which held only by
+            // accident: a workspace whose Admin is not the platform owner published its own owner as an advisor, and
+            // an Editor published too. Naming the roles that belong on the block is what makes the rule hold on every
+            // workspace rather than on the ones that happen to be shaped like the platform's own.
+            var shown = new[] { "Sales", "Manager" };
+            var rows = await (from u in db.Users.AsNoTracking()
+                              join ur in db.UserRoles on u.Id equals ur.UserId
+                              join role in db.Roles on ur.RoleId equals role.Id
+                              where u.IsActive && shown.Contains(role.Name)
+                              select new { u.Id, u.FullName, u.JobTitle, u.AvatarUrl })
+                             .Distinct()
+                             .OrderBy(u => u.FullName)
+                             .ToListAsync(ct);
             return Results.Ok(rows
                 .Where(u => !string.IsNullOrWhiteSpace(u.FullName))
                 .Select(u => new TeamMemberDto(u.FullName, u.JobTitle, u.AvatarUrl))
