@@ -165,6 +165,9 @@ public static class RouteManifest
         new("GET", "/api/content/languages", Auth.Anonymous, "/api/content/languages"),
         new("GET", "/api/content/pages/{slug}", Auth.Anonymous, "/api/content/pages/home"),
         new("GET", "/api/content/site", Auth.Anonymous, "/api/content/site"),
+        // The frame without the pages, which is what the landing page reads; the whole-site route above stays for
+        // anything that still reads it whole.
+        new("GET", "/api/content/site/summary", Auth.Anonymous, "/api/content/site/summary"),
         new("GET", "/api/content/team", Auth.Anonymous, "/api/content/team"),
         new("GET", "/api/build", Auth.Anonymous, "/api/build"),
         new("GET", "/api/health", Auth.Anonymous, "/api/health"),

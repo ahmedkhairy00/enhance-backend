@@ -20,6 +20,15 @@ public sealed record SiteContentDto(string Language, bool IsRtl, string DefaultL
     IReadOnlyList<NavItemDto> Navigation, IReadOnlyList<PageDto> Pages,
     IReadOnlyDictionary<string, string> Strings);
 
+/// <summary>
+/// The site's frame without its pages: what a visitor needs before the page they asked for. The landing page used to
+/// download three complete page documents to render one of them, so this answers with the language, the menu, the
+/// settings and the interface overrides only, and each page fetches its own document.
+/// </summary>
+public sealed record SiteSummaryDto(string Language, bool IsRtl, string DefaultLanguage,
+    IReadOnlyList<LanguageDto> Languages, IReadOnlyDictionary<string, string> Settings,
+    IReadOnlyList<NavItemDto> Navigation, IReadOnlyDictionary<string, string> Strings, bool HasPages);
+
 public sealed record TranslationUpsert(string LanguageCode, string Namespace, string EntityKey, string Field, string Value);
 
 public sealed record TranslationBatchRequest(IReadOnlyList<TranslationUpsert> Translations);

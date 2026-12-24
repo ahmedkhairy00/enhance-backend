@@ -1,8 +1,12 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Enhance.Api.Common;
 using Enhance.Api.Features.Permissions;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Enhance.Api.Features.Content;
 
@@ -51,7 +55,8 @@ public static class ContentEndpoints
         .WithName("ListTeam")
         .AllowAnonymous();
 
-        group.MapGet("/site", async (AppDbContext db, LanguageCatalog languages, HttpContext http, CancellationToken ct, string? lang = null) =>
+        group.MapGet("/site", async (AppDbContext db, LanguageCatalog languages, HttpContext http,
+            IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct, string? lang = null) =>
         {
             var (language, isRtl) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
@@ -80,13 +85,50 @@ public static class ContentEndpoints
                 pages.Select(p => MapPage(p, loc)).ToList(),
                 strings.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToDictionary(s => s.EntityKey, s => s.Value));
 
-            return Results.Ok(dto);
+            return Cached(http, dto, json.Value.SerializerOptions);
         })
         .WithName("GetSiteContent")
         .AllowAnonymous();
 
+        // The same frame without the pages. A visitor's landing page renders one page document and used to download
+        // every published one to find it; this answers with everything else, so the page it wants is the only page it
+        // fetches. The old route stays exactly as it was for anything that still reads it whole.
+        group.MapGet("/site/summary", async (AppDbContext db, LanguageCatalog languages, HttpContext http,
+            IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct, string? lang = null) =>
+        {
+            var (language, isRtl) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
+            var defaultLanguage = await languages.DefaultCodeAsync(ct);
+            var loc = await Localizer.LoadAsync(db, language, defaultLanguage, ContentNamespaces, ct);
+            var active = await languages.ActiveAsync(ct);
+
+            var settings = await db.SiteSettings.AsNoTracking().ToListAsync(ct);
+            var nav = await db.NavItems.AsNoTracking().Where(n => n.IsPublished).OrderBy(n => n.SortOrder).ToListAsync(ct);
+            // The interface overrides are part of the frame, not of a page: every screen reads them, and dropping them
+            // here would quietly un-translate a workspace that has rewritten its own labels.
+            var strings = await db.Translations.AsNoTracking()
+                .Where(t => t.Namespace == "ui" && t.LanguageCode == language)
+                .Select(t => new { t.EntityKey, t.Value })
+                .ToListAsync(ct);
+            // Whether the workspace has pages of its own at all, which the site's menu uses to decide whether its
+            // labels are the workspace's or the standing ones. One cheap question, and without it the summary would
+            // change how a workspace's menu reads.
+            var hasPages = await db.SitePages.AnyAsync(p => p.IsPublished, ct);
+
+            var summary = new SiteSummaryDto(
+                language, isRtl, defaultLanguage,
+                active.Select(l => new LanguageDto(l.Code, l.Name, l.NativeName, l.IsRtl, l.IsDefault)).ToList(),
+                settings.ToDictionary(s => s.Key, s => loc.T("setting", s.Key, "value", s.Value)),
+                nav.Select(n => new NavItemDto(n.Id, loc.T("nav", n.Id.ToString(), "label", n.Label), n.Url)).ToList(),
+                strings.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToDictionary(s => s.EntityKey, s => s.Value),
+                hasPages);
+
+            return Cached(http, summary, json.Value.SerializerOptions);
+        })
+        .WithName("GetSiteSummary")
+        .AllowAnonymous();
+
         group.MapGet("/pages/{slug}", async (string slug, AppDbContext db, LanguageCatalog languages, HttpContext http,
-            CancellationToken ct, string? lang = null) =>
+            IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct, string? lang = null) =>
         {
             var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
@@ -98,7 +140,7 @@ public static class ContentEndpoints
                 .FirstOrDefaultAsync(p => p.Slug == slug && p.IsPublished, ct);
 
             if (page is null) return ApiResults.NotFound($"Page '{slug}' was not found.");
-            return Results.Ok(MapPage(page, loc));
+            return Cached(http, MapPage(page, loc), json.Value.SerializerOptions);
         })
         .WithName("GetContentPage")
         .AllowAnonymous();
@@ -360,6 +402,24 @@ public static class ContentEndpoints
             existing.Value = value;
             existing.UpdatedAt = DateTimeOffset.UtcNow;
         }
+    }
+
+    /// <summary>
+    /// A content answer a browser may keep. The payload is serialised here rather than by Results.Ok so the response
+    /// can carry an ETag over exactly the bytes it sends: a repeat visit revalidates in one small request and gets a
+    /// 304 instead of the document again. The options are the application's own, so the shape is unchanged.
+    /// </summary>
+    private static IResult Cached(HttpContext http, object payload, JsonSerializerOptions options, int seconds = 60)
+    {
+        var json = JsonSerializer.Serialize(payload, payload.GetType(), options);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)))[..16].ToLowerInvariant();
+        var etag = $"\"{hash}\"";
+        http.Response.Headers.ETag = etag;
+        http.Response.Headers.CacheControl = $"public, max-age={seconds}";
+        var asked = http.Request.Headers.IfNoneMatch.ToString();
+        if (asked.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(etag))
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        return Results.Text(json, "application/json; charset=utf-8");
     }
 
     private static PageDto MapPage(SitePage page, Localizer loc)
