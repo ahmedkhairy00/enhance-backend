@@ -197,7 +197,7 @@ public static class ViewingEndpoints
             return Results.Created($"/api/admin/viewings/{viewing.Id}", viewing.ToDto());
         })
         .WithName("BookViewing")
-        .RequireRateLimiting("viewings")
+        .RequireRateLimiting("publicWrites")
         .AllowAnonymous();
 
         var admin = app.MapGroup("/admin/viewings").WithTags("Admin: Viewings").RequireAuthorization("Staff");

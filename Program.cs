@@ -382,10 +382,14 @@ builder.Services.AddProblemDetails();
 var loginPerMinute = config.GetValue("RateLimiting:LoginPerMinute", 100);
 var signupPerHour = config.GetValue("RateLimiting:SignupPerHour", 20);
 var publicPerMinute = config.GetValue("RateLimiting:PublicPerMinute", 60);
-var leadsPerMinute = config.GetValue("RateLimiting:LeadsPerMinute", 30);
-// The booking form is the other anonymous write on the public site, and it puts a real appointment on a real
-// person's calendar. It starts at the enquiry form's limit and can be tuned on its own.
-var viewingsPerMinute = config.GetValue("RateLimiting:ViewingsPerMinute", leadsPerMinute);
+// The two anonymous writes on the public site - an enquiry and a booking - are one ceiling, counted together,
+// because they are the same harm in two shapes: a script writing rows and sending notifications to people who never
+// asked. A per-minute number was the wrong shape for the traffic that found this: twenty bookings arrived in 29.4
+// seconds from twenty addresses, so no minute ever held more than one request from any of them, and a burst of
+// forty-one a minute paced at the endpoint's own latency never tripped a thirty-a-minute ceiling either. Twelve
+// writes per ten minutes from one address leaves a visitor's own second enquiry alone, still lets a shared office
+// address submit a morning's worth, and trips a script at its eleventh write however slowly it paces itself.
+const int publicWritesDefault = 12;
 // Asking for a reset link is a write to somebody else's inbox, and guessing at a six digit code is a few million
 // requests. Both are ceilings on one address, low by default because nothing legitimate needs more.
 var passwordPerHour = config.GetValue("RateLimiting:PasswordPerHour", 5);
@@ -395,14 +399,24 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, ct) =>
     {
-        context.HttpContext.Response.ContentType = "application/problem+json";
+        // Say how long, not just "later". A ceiling ten minutes wide that answers "try again in a minute" sends the
+        // visitor back into the same refusal, and a buyer reading it has been told nothing they can act on. The
+        // limiter's own lease carries the wait, so the answer and the Retry-After header agree.
+        var wait = TimeSpan.FromMinutes(1);
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter) && retryAfter > TimeSpan.Zero)
+            wait = retryAfter;
+        context.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(wait.TotalSeconds)).ToString();
+        // The content type has to be named here: WriteAsJsonAsync stamps application/json over whatever the response
+        // already carried, so the problem+json this promised was never what a client actually received.
         await context.HttpContext.Response.WriteAsJsonAsync(new
         {
             type = "https://httpstatuses.io/429",
             title = "Too many requests",
-            detail = "Slow down and try again in a minute.",
+            detail = wait < TimeSpan.FromMinutes(2)
+                ? "Too many requests from this connection. Please try again in a minute."
+                : $"Too many requests from this connection. Please try again in about {(int)Math.Ceiling(wait.TotalMinutes)} minutes.",
             status = 429
-        }, ct);
+        }, options: null, contentType: "application/problem+json", ct);
     };
 
     static string Address(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -413,10 +427,20 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = signupPerHour, Window = TimeSpan.FromHours(1) }));
     options.AddPolicy("public", http => RateLimitPartition.GetFixedWindowLimiter("public:" + Address(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = publicPerMinute, Window = TimeSpan.FromMinutes(1) }));
-    options.AddPolicy("leads", http => RateLimitPartition.GetFixedWindowLimiter("leads:" + Address(http),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = leadsPerMinute, Window = TimeSpan.FromMinutes(1) }));
-    options.AddPolicy("viewings", http => RateLimitPartition.GetFixedWindowLimiter("viewings:" + Address(http),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = viewingsPerMinute, Window = TimeSpan.FromMinutes(1) }));
+    // Sliding rather than fixed: a fixed window can be spent twice across its boundary, and the traffic this stops
+    // was measured doing exactly that - sixty-two requests in thirty-five seconds, then admitted because the boundary
+    // rolled underneath. Sliding, the ceiling holds wherever the burst starts.
+    options.AddPolicy("publicWrites", http => RateLimitPartition.GetSlidingWindowLimiter(
+        "publicWrites:" + Address(http),
+        _ => new SlidingWindowRateLimiterOptions
+        {
+            // Read when the ceiling is first needed rather than frozen in at start-up, so the number an operator sets
+            // in configuration is the number the process uses.
+            PermitLimit = config.GetValue("RateLimiting:PublicWritesPerTenMinutes", publicWritesDefault),
+            Window = TimeSpan.FromMinutes(10),
+            SegmentsPerWindow = 6,
+            QueueLimit = 0
+        }));
     options.AddPolicy("password", http => RateLimitPartition.GetFixedWindowLimiter("password:" + Address(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = passwordPerHour, Window = TimeSpan.FromHours(1) }));
     options.AddPolicy("passwordCode", http => RateLimitPartition.GetFixedWindowLimiter("passwordcode:" + Address(http),

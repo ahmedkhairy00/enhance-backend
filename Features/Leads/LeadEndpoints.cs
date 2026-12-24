@@ -246,7 +246,7 @@ public static class LeadEndpoints
         .WithTags("Leads")
         .WithName("CreateLead")
         .AllowAnonymous()
-        .RequireRateLimiting("leads");
+        .RequireRateLimiting("publicWrites");
 
         // An editor writes the site, not a customer's enquiry. The switch is what the console's navigation reads, so
         // the block is hidden for a role that holds nothing here rather than opening on an empty board.

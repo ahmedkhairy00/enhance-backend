@@ -22,7 +22,7 @@ public sealed class BookingSlotTests
     public BookingSlotTests(ApiFactory factory) => _factory = factory;
 
     [Fact]
-    public void The_booking_route_carries_the_viewings_rate_limit()
+    public void The_booking_route_carries_the_public_write_ceiling()
     {
         var endpoint = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
@@ -31,7 +31,7 @@ public sealed class BookingSlotTests
 
         var limiter = endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>();
         Assert.NotNull(limiter);
-        Assert.Equal("viewings", limiter!.PolicyName);
+        Assert.Equal("publicWrites", limiter!.PolicyName);
     }
 
     [Fact]
