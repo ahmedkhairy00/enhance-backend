@@ -33,12 +33,69 @@ public sealed class CancellationTokenCoverageTests
         var features = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Features"));
         Assert.True(Directory.Exists(features), $"Features/ was not found at {features}");
 
+        var files = Directory.EnumerateFiles(features, "*.cs", SearchOption.AllDirectories)
+            .Select(file => (Name: Path.GetFileName(file), Lines: File.ReadAllLines(file)))
+            .ToList();
+
+        var (endpoints, missing) = ScanEndpoints(files);
+
+        Assert.True(endpoints > 100, $"The walk found only {endpoints} endpoints, so it is not reading the source it thinks it is.");
+        Assert.True(missing.Count == 0,
+            "These endpoints do not take a CancellationToken: " + string.Join(", ", missing));
+    }
+
+    /// <summary>
+    /// The guard's own proof, because a guard that cannot fail is decoration. An endpoint written without the parameter
+    /// is fed to the same scan the real test uses, and it must come back named - and the same endpoint written with one
+    /// must not. If somebody loosens the scan, this test fails instead of the guard quietly passing everything.
+    /// </summary>
+    [Fact]
+    public void The_guard_names_an_endpoint_added_without_a_token()
+    {
+        var without = new[] { (Name: "MadeUpEndpoints.cs", Lines: new[]
+        {
+            "public static class MadeUpEndpoints",
+            "{",
+            "    public static void Map(WebApplication app)",
+            "    {",
+            "        app.MapGet(\"/api/made-up\", () => Results.Ok(new { ok = true }));",
+            "    }",
+            "}"
+        }) };
+
+        var (count, missing) = ScanEndpoints(without);
+        Assert.Equal(1, count);
+        Assert.Single(missing);
+        Assert.Contains("MadeUpEndpoints.cs:5", missing);
+
+        var with = new[] { (Name: "MadeUpEndpoints.cs", Lines: new[]
+        {
+            "public static class MadeUpEndpoints",
+            "{",
+            "    public static void Map(WebApplication app)",
+            "    {",
+            "        app.MapGet(\"/api/made-up\", async (CancellationToken ct) => Results.Ok(new { ok = true }));",
+            "    }",
+            "}"
+        }) };
+
+        var (countWith, missingWith) = ScanEndpoints(with);
+        Assert.Equal(1, countWith);
+        Assert.Empty(missingWith);
+    }
+
+    /// <summary>
+    /// The source, not the endpoint metadata: a minimal API handler is a delegate, and the endpoint does not carry its
+    /// parameter types. Reading the files is the cheapest way to make a missing token fail the suite by name.
+    /// </summary>
+    private static (int Endpoints, List<string> Missing) ScanEndpoints(
+        IEnumerable<(string Name, string[] Lines)> files)
+    {
         var missing = new List<string>();
         var endpoints = 0;
 
-        foreach (var file in Directory.EnumerateFiles(features, "*.cs", SearchOption.AllDirectories))
+        foreach (var (name, lines) in files)
         {
-            var lines = File.ReadAllLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 if (!System.Text.RegularExpressions.Regex.IsMatch(lines[i], @"\.Map(Get|Post|Put|Patch|Delete)\(")) continue;
@@ -46,13 +103,11 @@ public sealed class CancellationTokenCoverageTests
                 var window = string.Join('\n', lines.Skip(i).Take(12));
                 var signature = window.Split("=>")[0];
                 if (!signature.Contains("CancellationToken", StringComparison.Ordinal))
-                    missing.Add($"{Path.GetFileName(file)}:{i + 1}");
+                    missing.Add($"{name}:{i + 1}");
             }
         }
 
-        Assert.True(endpoints > 100, $"The walk found only {endpoints} endpoints, so it is not reading the source it thinks it is.");
-        Assert.True(missing.Count == 0,
-            "These endpoints do not take a CancellationToken: " + string.Join(", ", missing));
+        return (endpoints, missing);
     }
 
     [Fact]
