@@ -17,7 +17,8 @@ public static class BuildInfoEndpoints
 {
     public static IEndpointRouteBuilder MapBuildInfoEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/build", (HttpContext http) =>
+        // The token is taken for uniformity; BuildInfo is a static answer, so nothing here can be cancelled.
+        app.MapGet("/build", (HttpContext http, CancellationToken _) =>
             {
                 // An answer to "which build is live" is worthless if a proxy or a browser keeps it: the question is
                 // asked precisely because the answer was supposed to change. This one route is never stored.

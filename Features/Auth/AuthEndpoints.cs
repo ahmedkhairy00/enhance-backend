@@ -129,7 +129,10 @@ public static class AuthEndpoints
         .WithName("Me")
         .RequireAuthorization();
 
-        group.MapPost("/change-password", async (ChangePasswordRequest request, ClaimsPrincipal principal, UserManager<AppUser> users) =>
+        // The token stops here: ASP.NET Identity's FindByIdAsync and ChangePasswordAsync take no CancellationToken, so there
+        // is nothing to thread it into. It is accepted anyway, so every endpoint has the same signature and a new one
+        // cannot be added without it.
+        group.MapPost("/change-password", async (ChangePasswordRequest request, ClaimsPrincipal principal, UserManager<AppUser> users, CancellationToken _) =>
         {
             var id = principal.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(id, out var userId)) return ApiResults.Unauthorized();
@@ -151,7 +154,8 @@ public static class AuthEndpoints
         // The mobile number a reset code would go to. The person sets it themselves, because they are the one who knows
         // it, and it is never verified by a code here: the emailed link stays the primary way in, so a wrong number can
         // never lock anybody out. It is stored in international form because that is the only form a gateway can dial.
-        group.MapPatch("/phone", async (ChangePhoneRequest request, ClaimsPrincipal principal, UserManager<AppUser> users) =>
+        // The token stops here for the same reason as change-password: this path goes through UserManager, which takes none.
+        group.MapPatch("/phone", async (ChangePhoneRequest request, ClaimsPrincipal principal, UserManager<AppUser> users, CancellationToken _) =>
         {
             var id = principal.FindFirstValue(ClaimTypes.NameIdentifier);
             if (!Guid.TryParse(id, out var userId)) return ApiResults.Unauthorized();
