@@ -495,39 +495,14 @@ public static class PlatformEndpoints
             t.LicenceVerifiedAt));
 
     /// <summary>
-    /// The console route guard: the caller's own rows decide, through the same resolver the permissions screen
-    /// reads, so what a person sees on the screen and what the route lets them do are one answer. Refusal is 403
-    /// with the component named, which is safe to show: the caller was signed in to this platform already.
-    /// </summary>
-    /// <summary>
-    /// The console guard, declaration and filter in one call, so a console route cannot carry the filter without the
-    /// metadata /api/permissions/me reads. Without the metadata the permissions answer says a Sales or Manager account
-    /// may reach the route while the route itself answers 403, which is the drift this closes.
+    /// The console's guard, which is <see cref="ComponentGuard"/>'s: this supplies only the sentence a refused console
+    /// user reads. A console permission is granted by the platform owner rather than by a workspace admin, so pointing
+    /// at a workspace admin would send the person to somebody who cannot switch it back on.
     /// </summary>
     private static TBuilder ConsoleComponent<TBuilder>(this TBuilder builder, string componentKey)
         where TBuilder : IEndpointConventionBuilder
-    {
-        builder.AddEndpointFilter(Requires(componentKey));
-        builder.WithMetadata(new RequiresComponentAttribute(componentKey));
-        return builder;
-    }
-
-    private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Requires(
-        string componentKey) => async (context, next) =>
-    {
-        var http = context.HttpContext;
-        var db = http.RequestServices.GetRequiredService<AppDbContext>();
-        var principal = http.User;
-        var userId = Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : (Guid?)null;
-        var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList();
-
-        if (!await ComponentResolver.HoldsAsync(db, userId, roles, componentKey, http.RequestAborted))
-            return Results.Problem(title: "Forbidden",
-                detail: $"This action needs the '{componentKey}' permission, which your account does not hold.",
-                statusCode: StatusCodes.Status403Forbidden);
-
-        return await next(context);
-    };
+        => builder.RequireComponent(componentKey,
+            $"This action needs the '{componentKey}' permission, which your account does not hold.");
 
     /// <summary>
     /// A one-time link to set a password, for an account that has never had one a person knows. It is a row in the same

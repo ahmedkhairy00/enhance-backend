@@ -25,15 +25,24 @@ public sealed class RequiresComponentAttribute(string key) : Attribute
 public static class ComponentGuard
 {
     /// <summary>The guard and its declaration in one call, so a route cannot carry one without the other.</summary>
-    public static TBuilder RequireComponent<TBuilder>(this TBuilder builder, string componentKey)
+    public static TBuilder RequireComponent<TBuilder>(this TBuilder builder, string componentKey, string? refusal = null)
         where TBuilder : IEndpointConventionBuilder
     {
-        builder.AddEndpointFilter(Require(componentKey));
+        builder.AddEndpointFilter(Require(componentKey, refusal));
         builder.WithMetadata(new RequiresComponentAttribute(componentKey));
         return builder;
     }
 
-    public static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Require(string componentKey) =>
+    /// <summary>
+    /// The refusal a caller reads. It is a parameter rather than a constant because the same guard stands in two
+    /// places with two different people to point at: a workspace screen is switched back on by a workspace admin,
+    /// and a console screen is granted by the platform owner, who is not a workspace admin and cannot be reached
+    /// through one. One filter, one declaration, two sentences - rather than a second copy of the guard that drifts.
+    /// </summary>
+    private static string DefaultRefusal(string componentKey) =>
+        $"This screen is switched off for your account ('{componentKey}'). A workspace admin can switch it back on.";
+
+    public static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Require(string componentKey, string? refusal = null) =>
         async (context, next) =>
         {
             var http = context.HttpContext;
@@ -44,7 +53,7 @@ public static class ComponentGuard
 
             if (!await ComponentResolver.HoldsAsync(db, userId, roles, componentKey, http.RequestAborted))
                 return Results.Problem(title: "Forbidden",
-                    detail: $"This screen is switched off for your account ('{componentKey}'). A workspace admin can switch it back on.",
+                    detail: refusal ?? DefaultRefusal(componentKey),
                     statusCode: StatusCodes.Status403Forbidden);
 
             return await next(context);
