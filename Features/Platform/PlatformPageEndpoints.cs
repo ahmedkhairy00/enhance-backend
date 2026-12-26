@@ -4,7 +4,7 @@ using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
 using Microsoft.EntityFrameworkCore;
 
-namespace Enhance.Api.Features.Content;
+namespace Enhance.Api.Features.Platform;
 
 /// <summary>
 /// The platform's own page, whole: every block on it, in every language it runs, in the order it renders.
