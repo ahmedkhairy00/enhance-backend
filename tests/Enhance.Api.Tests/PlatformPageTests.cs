@@ -102,6 +102,39 @@ public sealed class PlatformPageTests
             ApiFactory.AlphaSlug)).BodyAsync();
 
     [Fact]
+    public async Task The_page_a_browser_keeps_carries_an_etag_and_revalidates_to_a_304()
+    {
+        using var api = new Api(_factory);
+        var first = await api.GetAsync("/api/content/platform/page?lang=ar", null, ApiFactory.AlphaSlug);
+
+        Assert.NotNull(first.Headers.ETag);
+        var cacheControl = first.Headers.CacheControl;
+        Assert.NotNull(cacheControl);
+        Assert.True(cacheControl!.Public, "A page a browser may keep has to say so.");
+        Assert.True(cacheControl.MaxAge is { TotalSeconds: > 0 }, "The page carries no lifetime.");
+        Assert.True(cacheControl.MaxAge!.Value.TotalSeconds <= 60,
+            "He edits this page in the console and publishes by hand, so it must not be kept for long.");
+
+        // The tag is a hash of the bytes, so a different language cannot match it: an Arabic document must never
+        // answer an English revalidation.
+        var english = await api.GetAsync("/api/content/platform/page?lang=en", null, ApiFactory.AlphaSlug);
+        Assert.NotNull(english.Headers.ETag);
+        Assert.NotEqual(first.Headers.ETag!.Tag, english.Headers.ETag!.Tag);
+
+        // And the answer says what it varies on, or a cache in front of it would serve one workspace's page to another.
+        Assert.Contains("X-Tenant", first.Headers.Vary);
+
+        var repeat = new HttpRequestMessage(HttpMethod.Get, "/api/content/platform/page?lang=ar");
+        repeat.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
+        repeat.Headers.IfNoneMatch.Add(first.Headers.ETag!);
+        using var client = _factory.CreateClient();
+        var second = await client.SendAsync(repeat);
+
+        Assert.Equal(HttpStatusCode.NotModified, second.StatusCode);
+        Assert.Empty(await second.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task The_operator_writes_a_block_and_the_page_reads_it_back_in_order()
     {
         using var api = new Api(_factory);

@@ -3,6 +3,7 @@ using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Enhance.Api.Features.Content;
 
@@ -104,17 +105,24 @@ public static class PlatformPageEndpoints
         // translation in that language falls back to the page's own words rather than going blank, which is the
         // promise the console makes when it says "leave it empty and this language shows the text".
         app.MapGet("/content/platform/page", async (AppDbContext db, LanguageCatalog languages, HttpContext http,
-            CancellationToken ct, string? lang = null) =>
+            IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct, string? lang = null) =>
         {
             var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
 
+            // The largest response the landing page makes, and until now the only one it downloaded in full on every
+            // visit. Same treatment as the frame: an ETag over exactly these bytes, so a repeat visit revalidates and
+            // gets a 304, and a short lifetime because he edits this page in the console and publishes by hand.
+            // The tag moves with the language and the workspace because it is a hash of the body, which is both of them.
             var page = await LoadPageAsync(db, ct);
-            if (page is null) return Results.Ok(PublicPage(null, Array.Empty<SiteSection>(), language, defaultLanguage));
+            if (page is null)
+                return CachedContent.Result(http,
+                    PublicPage(null, Array.Empty<SiteSection>(), language, defaultLanguage), json.Value.SerializerOptions);
 
             var visible = page.Sections.Where(s => s.IsPublished).OrderBy(s => s.SortOrder).ToList();
             var rows = await TranslationRowsAsync(db, visible, ct);
-            return Results.Ok(PublicPage(page, visible, language, defaultLanguage, rows));
+            return CachedContent.Result(http, PublicPage(page, visible, language, defaultLanguage, rows),
+                json.Value.SerializerOptions);
         })
         .WithName("GetPlatformPage")
         .AllowAnonymous();
