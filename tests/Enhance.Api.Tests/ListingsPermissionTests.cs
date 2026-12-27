@@ -15,7 +15,7 @@ public sealed class ListingsPermissionTests
     public ListingsPermissionTests(ApiFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task A_manager_holds_the_catalogue_and_a_broker_does_not()
+    public async Task A_manager_holds_the_catalogue_and_a_broker_reads_it_without_writing_it()
     {
         using var api = new Api(_factory);
 
@@ -23,11 +23,19 @@ public sealed class ListingsPermissionTests
         foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/developers" })
             Assert.Equal(HttpStatusCode.OK, (await api.GetAsync(path, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
 
-        // A broker writes enquiries and shows flats; the catalogue is not his. The route's own policy refuses him
-        // before any component is consulted, so the refusal carries no component sentence.
-        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects" })
-            Assert.Equal(HttpStatusCode.Forbidden,
-                (await api.GetAsync(path, _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        // A broker reads the catalogue and does not write it. This used to say the catalogue was not his at all, and
+        // the reason it changed is the contract editor: a broker writes contracts for units, so a broker who cannot
+        // read the unit list has a screen they cannot fill. Reading is its own component, admin.listings.read, held by
+        // Admin, Manager and Sales; writing stayed behind the Manager policy.
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync("/api/admin/properties", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        // The projects list is a different question and did not move: it is still the manager's.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync("/api/admin/projects", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        // Reading is all it is: the write routes still refuse a broker at the policy, before any component is read.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.PostAsync("/api/admin/properties", new { title = "A unit a broker may not add" },
+                _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
 
         // People stay the admin's: that route asks for the Admin role before any component is consulted, so a
         // manager is refused whatever his switches say.

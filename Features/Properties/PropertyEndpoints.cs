@@ -104,7 +104,14 @@ public static class PropertyEndpoints
             .RequireComponent("admin.properties")
             .RequireComponent(ComponentRegistry.AdminListings);
 
-        admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1,
+        // Reading the catalogue is its own question, and a broker's answer to it is yes: they sell what the workspace
+        // lists, they quote it on the phone, and they name the unit on the contract they write. Writing stays where it
+        // was - the Manager policy and both listing components - so this widens what a Sales account may read and
+        // nothing else.
+        var adminRead = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Staff")
+            .RequireComponent(ComponentRegistry.AdminListingsRead);
+
+        adminRead.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1,
             int pageSize = 20, string? category = null) =>
         {
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
@@ -130,7 +137,7 @@ public static class PropertyEndpoints
 
         // The editor reads one unit in full, including a unit that is not published yet, which the public read
         // deliberately hides. Without this a draft could be saved once and never opened again.
-        admin.MapGet("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
+        adminRead.MapGet("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
         {
             var property = await db.Properties.AsNoTracking()
                 .Include(p => p.Media).ThenInclude(m => m.Variants)
