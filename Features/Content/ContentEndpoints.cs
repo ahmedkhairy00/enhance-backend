@@ -16,10 +16,16 @@ public static class ContentEndpoints
     {
         var group = app.MapGroup("/content").WithTags("Content");
 
-        group.MapGet("/languages", async (LanguageCatalog languages, CancellationToken ct) =>
+        // The shortest answer the landing makes and the one that changes least, but it gets the same treatment as the
+        // frame and the page beside it: a file where two of three routes carry headers and one does not is a file
+        // where the next person has to work out why, and the answer is never interesting.
+        group.MapGet("/languages", async (LanguageCatalog languages, HttpContext http,
+            IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
         {
             var active = await languages.ActiveAsync(ct);
-            return Results.Ok(active.Select(l => new LanguageDto(l.Code, l.Name, l.NativeName, l.IsRtl, l.IsDefault)).ToList());
+            return CachedContent.Result(http,
+                active.Select(l => new LanguageDto(l.Code, l.Name, l.NativeName, l.IsRtl, l.IsDefault)).ToList(),
+                json.Value.SerializerOptions);
         })
         .WithName("ListLanguages")
         .AllowAnonymous();

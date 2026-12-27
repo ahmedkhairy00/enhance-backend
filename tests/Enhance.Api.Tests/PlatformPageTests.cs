@@ -135,6 +135,26 @@ public sealed class PlatformPageTests
     }
 
     [Fact]
+    public async Task The_languages_answer_is_cached_the_same_way_the_frame_and_the_page_are()
+    {
+        using var api = new Api(_factory);
+        var first = await api.GetAsync("/api/content/languages", null, ApiFactory.AlphaSlug);
+
+        Assert.NotNull(first.Headers.ETag);
+        Assert.True(first.Headers.CacheControl?.Public, "A content answer a browser may keep has to say so.");
+        Assert.Contains("X-Tenant", first.Headers.Vary);
+
+        var repeat = new HttpRequestMessage(HttpMethod.Get, "/api/content/languages");
+        repeat.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
+        repeat.Headers.IfNoneMatch.Add(first.Headers.ETag!);
+        using var client = _factory.CreateClient();
+        var second = await client.SendAsync(repeat);
+
+        Assert.Equal(HttpStatusCode.NotModified, second.StatusCode);
+        Assert.Empty(await second.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task The_operator_writes_a_block_and_the_page_reads_it_back_in_order()
     {
         using var api = new Api(_factory);
