@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Enhance.Api.Common;
 using Enhance.Api.Features.Permissions;
@@ -18,10 +16,16 @@ public static class ContentEndpoints
     {
         var group = app.MapGroup("/content").WithTags("Content");
 
-        group.MapGet("/languages", async (LanguageCatalog languages, CancellationToken ct) =>
+        // The shortest answer the landing makes and the one that changes least, but it gets the same treatment as the
+        // frame and the page beside it: a file where two of three routes carry headers and one does not is a file
+        // where the next person has to work out why, and the answer is never interesting.
+        group.MapGet("/languages", async (LanguageCatalog languages, HttpContext http,
+            IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
         {
             var active = await languages.ActiveAsync(ct);
-            return Results.Ok(active.Select(l => new LanguageDto(l.Code, l.Name, l.NativeName, l.IsRtl, l.IsDefault)).ToList());
+            return CachedContent.Result(http,
+                active.Select(l => new LanguageDto(l.Code, l.Name, l.NativeName, l.IsRtl, l.IsDefault)).ToList(),
+                json.Value.SerializerOptions);
         })
         .WithName("ListLanguages")
         .AllowAnonymous();
@@ -85,7 +89,7 @@ public static class ContentEndpoints
                 pages.Select(p => MapPage(p, loc)).ToList(),
                 strings.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToDictionary(s => s.EntityKey, s => s.Value));
 
-            return Cached(http, dto, json.Value.SerializerOptions);
+            return CachedContent.Result(http, dto, json.Value.SerializerOptions);
         })
         .WithName("GetSiteContent")
         .AllowAnonymous();
@@ -122,7 +126,7 @@ public static class ContentEndpoints
                 strings.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToDictionary(s => s.EntityKey, s => s.Value),
                 hasPages);
 
-            return Cached(http, summary, json.Value.SerializerOptions);
+            return CachedContent.Result(http, summary, json.Value.SerializerOptions);
         })
         .WithName("GetSiteSummary")
         .AllowAnonymous();
@@ -140,7 +144,7 @@ public static class ContentEndpoints
                 .FirstOrDefaultAsync(p => p.Slug == slug && p.IsPublished, ct);
 
             if (page is null) return ApiResults.NotFound($"Page '{slug}' was not found.");
-            return Cached(http, MapPage(page, loc), json.Value.SerializerOptions);
+            return CachedContent.Result(http, MapPage(page, loc), json.Value.SerializerOptions);
         })
         .WithName("GetContentPage")
         .AllowAnonymous();
@@ -402,24 +406,6 @@ public static class ContentEndpoints
             existing.Value = value;
             existing.UpdatedAt = DateTimeOffset.UtcNow;
         }
-    }
-
-    /// <summary>
-    /// A content answer a browser may keep. The payload is serialised here rather than by Results.Ok so the response
-    /// can carry an ETag over exactly the bytes it sends: a repeat visit revalidates in one small request and gets a
-    /// 304 instead of the document again. The options are the application's own, so the shape is unchanged.
-    /// </summary>
-    private static IResult Cached(HttpContext http, object payload, JsonSerializerOptions options, int seconds = 60)
-    {
-        var json = JsonSerializer.Serialize(payload, payload.GetType(), options);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)))[..16].ToLowerInvariant();
-        var etag = $"\"{hash}\"";
-        http.Response.Headers.ETag = etag;
-        http.Response.Headers.CacheControl = $"public, max-age={seconds}";
-        var asked = http.Request.Headers.IfNoneMatch.ToString();
-        if (asked.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(etag))
-            return Results.StatusCode(StatusCodes.Status304NotModified);
-        return Results.Text(json, "application/json; charset=utf-8");
     }
 
     private static PageDto MapPage(SitePage page, Localizer loc)

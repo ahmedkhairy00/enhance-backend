@@ -92,7 +92,8 @@ public sealed class ReportScheduleTests
         var first = await job.RunAsync(new DateOnly(2026, 12, 16), CancellationToken.None);
         var alpha = first.Tenants.Single(tenant => tenant.Slug == ApiFactory.AlphaSlug);
         Assert.Equal("Fortnight", alpha.Cadence);
-        Assert.Equal("2026-12-16", alpha.PeriodEnd);
+        // The 16th closes the 1st to the 15th; this used to assert the 16th, which was the day counted twice.
+        Assert.Equal("2026-12-15", alpha.PeriodEnd);
         Assert.True(alpha.Sent, $"cadence={alpha.Cadence} end={alpha.PeriodEnd} recipients={alpha.Recipients} note={alpha.Note}");
         Assert.True(MessagesFor(outbox, ApiFactory.AdminEmail) > before);
 
