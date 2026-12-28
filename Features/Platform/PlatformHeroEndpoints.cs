@@ -6,7 +6,7 @@ using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
 using Microsoft.EntityFrameworkCore;
 
-namespace Enhance.Api.Features.Content;
+namespace Enhance.Api.Features.Platform;
 
 /// <summary>
 /// The slider on the platform's own front page: the page at the root, the one a brokerage reads before it signs up.
