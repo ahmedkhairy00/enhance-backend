@@ -259,12 +259,24 @@ public sealed class PlatformConsoleTests
     /// </summary>
     private async Task<(int Users, int Properties, int Projects, int Leads, long StorageBytes)> SettledSummaryAsync(Api api)
     {
+        // Settled means settled for the figures this test measures, and the slowest of them is storage: the platform
+        // keeps writing its own media for a while after it starts serving, in bursts. Two equal readings 150ms apart
+        // can both land inside one pause, so the baseline is only accepted after the whole tuple has held still for
+        // several readings in a row.
         var previous = await SummaryAsync(api);
-        for (var attempt = 0; attempt < 20; attempt++)
+        var steady = 0;
+        for (var attempt = 0; attempt < 60; attempt++)
         {
-            await Task.Delay(150);
+            await Task.Delay(200);
             var next = await SummaryAsync(api);
-            if (next.Equals(previous)) return next;
+            if (next.Equals(previous))
+            {
+                if (++steady >= 5) return next;
+            }
+            else
+            {
+                steady = 0;
+            }
             previous = next;
         }
         return previous;
