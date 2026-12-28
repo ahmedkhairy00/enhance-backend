@@ -56,7 +56,8 @@ public static class OwnerAuthEndpoints
             // Across the whole table: the owner filter only shows an owner his own row, so a lookup that went through
             // it would answer "no account with that address" to every stranger, including one signing in.
             if (await db.OwnerAccounts.IgnoreQueryFilters().AnyAsync(o => o.DeletedAt == null && o.Email == email, ct))
-                return ApiResults.Conflict("An owner account already uses that address.");
+                return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                    "An owner account already uses that address.", "owner.email_taken");
 
             var owner = new OwnerAccount
             {
@@ -86,10 +87,13 @@ public static class OwnerAuthEndpoints
                 .FirstOrDefaultAsync(o => o.DeletedAt == null && o.Email == email, ct);
             // One answer for an unknown address and a wrong password: which of the two it was is not the caller's to learn.
             if (owner is null || owner.PasswordHash is null)
-                return ApiResults.Unauthorized("Those details do not match an owner account.");
+                return ApiResults.Coded(StatusCodes.Status401Unauthorized, "Unauthorized",
+                    "Those details do not match an owner account.", "owner.sign_in_refused");
             if (hasher.VerifyHashedPassword(owner, owner.PasswordHash, password) == PasswordVerificationResult.Failed)
-                return ApiResults.Unauthorized("Those details do not match an owner account.");
-            if (!owner.IsActive) return ApiResults.Forbidden("This owner account is switched off.");
+                return ApiResults.Coded(StatusCodes.Status401Unauthorized, "Unauthorized",
+                    "Those details do not match an owner account.", "owner.sign_in_refused");
+            if (!owner.IsActive) return ApiResults.Coded(StatusCodes.Status403Forbidden, "Forbidden",
+                    "This owner account is switched off.", "owner.account_switched_off");
 
             var (token, expiresAt) = tokens.CreateOwner(owner);
             return Results.Ok(new { token, expiresAt, owner = Profile(owner) });
@@ -170,7 +174,8 @@ public static class OwnerAuthEndpoints
             var owner = await db.OwnerAccounts.IgnoreQueryFilters()
                 .FirstOrDefaultAsync(o => o.DeletedAt == null && o.Id == row.OwnerAccountId, ct);
             if (owner is null) return ApiResults.BadRequest("That link is not valid, or it has expired. Ask for a new one.");
-            if (!owner.IsActive) return ApiResults.Forbidden("This owner account is switched off.");
+            if (!owner.IsActive) return ApiResults.Coded(StatusCodes.Status403Forbidden, "Forbidden",
+                    "This owner account is switched off.", "owner.account_switched_off");
 
             // The password changes first, and only then is the token spent: a request that fails to save must leave the
             // link usable rather than burn it.

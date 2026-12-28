@@ -422,7 +422,10 @@ public static class ContractEndpoints
             var (language, isRtl) = await languages.ResolveAsync(request.Language, null, ct);
             var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
             if (document is null)
-                return ApiResults.Conflict($"This workspace has no {TypeWord(contract.Type)} contract body in {language} yet. An admin writes it on the contract wording screen first.");
+                return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                    $"This workspace has no {TypeWord(contract.Type)} contract body in {language} yet. An admin writes it on the contract wording screen first.",
+                    "contract.no_body_in_language",
+                    new Dictionary<string, object?> { ["type"] = TypeWord(contract.Type), ["language"] = language });
 
             return Results.Ok(ToDocument(document, contract.ReferenceNumber, null));
         })
@@ -441,7 +444,10 @@ public static class ContractEndpoints
             var (language, isRtl) = await languages.ResolveAsync(lang, null, ct);
             var document = await FreezeAsync(db, contract, language, isRtl, principal, ct);
             if (document is null)
-                return ApiResults.Conflict($"This workspace has no {TypeWord(contract.Type)} contract body in {language} yet. An admin writes it on the contract wording screen first.");
+                return ApiResults.Coded(StatusCodes.Status409Conflict, "Conflict",
+                    $"This workspace has no {TypeWord(contract.Type)} contract body in {language} yet. An admin writes it on the contract wording screen first.",
+                    "contract.no_body_in_language",
+                    new Dictionary<string, object?> { ["type"] = TypeWord(contract.Type), ["language"] = language });
 
             var bytes = pdf.Build(document, await WorkspaceNameAsync(db, ct));
             return Results.File(bytes, "application/pdf", $"{SafeFileName(contract.ReferenceNumber)}-{language}.pdf");
