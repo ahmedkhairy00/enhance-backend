@@ -44,14 +44,21 @@ public sealed class FirstOwnerSetupTests : IClassFixture<ApiFactory>
             await users.RemoveFromRoleAsync(holder, "PlatformOwner");
     }
 
-    /// <summary>Puts the seeded owner back, so a test that needs one can rely on it.</summary>
+    /// <summary>
+    /// Puts the seeded owner back, so a test that needs one can rely on it. Both roles, because one test removes the
+    /// role rows themselves and takes the seed's own Admin grant with them.
+    /// </summary>
     private async Task WithOwnerAsync()
     {
         using var scope = _api.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
         var seeded = await users.FindByEmailAsync(ApiFactory.AdminEmail);
-        if (seeded is not null && !await users.IsInRoleAsync(seeded, "PlatformOwner"))
-            await users.AddToRoleAsync(seeded, "PlatformOwner");
+        if (seeded is null) return;
+        foreach (var role in new[] { "Admin", "PlatformOwner" })
+        {
+            if (!await users.IsInRoleAsync(seeded, role))
+                await users.AddToRoleAsync(seeded, role);
+        }
     }
 
     private static async Task<HttpResponseMessage> SetupAsync(HttpClient client, Owner owner, string? key) =>
@@ -170,6 +177,58 @@ public sealed class FirstOwnerSetupTests : IClassFixture<ApiFactory>
             Assert.Equal(platformWorkspaceId, account.TenantId);
             Assert.True(await users.IsInRoleAsync(account, "Admin"));
             Assert.True(await users.IsInRoleAsync(account, "PlatformOwner"));
+        }
+
+        await WithOwnerAsync();
+    }
+
+    /// <summary>
+    /// A database that has never been seeded has neither role row, and that is the case this route was first reported
+    /// failing: the role creation was awaited with its result dropped, the grant that followed failed, and an account
+    /// was left behind holding nothing while the platform counted no owner. Both rows are removed here, so the route
+    /// has to create them itself before it can grant anything, and the account has to come out holding both.
+    /// </summary>
+    [Fact]
+    public async Task With_the_role_rows_absent_it_creates_them_and_grants_both()
+    {
+        await NoOwnerAsync();
+
+        // The roles themselves, and the grants that pointed at them. This is what an unseeded database looks like.
+        using (var scope = _api.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var names = new[] { "PlatformOwner", "Admin" };
+            var ids = await db.Roles.Where(r => names.Contains(r.Name)).Select(r => r.Id).ToListAsync();
+            db.UserRoles.RemoveRange(db.UserRoles.Where(ur => ids.Contains(ur.RoleId)));
+            db.Roles.RemoveRange(db.Roles.Where(r => ids.Contains(r.Id)));
+            await db.SaveChangesAsync();
+        }
+
+        using var client = _api.Client();
+        var owner = NewOwner("norole");
+
+        var response = await SetupAsync(client, owner, ApiFactory.FirstOwnerKey);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        using (var scope = _api.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+
+            Assert.Equal(2, await db.Roles.CountAsync(r => r.Name == "PlatformOwner" || r.Name == "Admin"));
+
+            var account = await db.Users.IgnoreQueryFilters().SingleAsync(u => u.Email == owner.Email);
+            Assert.True(await users.IsInRoleAsync(account, "PlatformOwner"));
+            Assert.True(await users.IsInRoleAsync(account, "Admin"));
+        }
+
+        // And the grant is real: the console's own route answers him.
+        var token = await ApiFactory.TokenAsync(client, owner.Email, owner.Password);
+        using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/platform/summary"))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            var summary = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, summary.StatusCode);
         }
 
         await WithOwnerAsync();

@@ -118,6 +118,29 @@ public static class FirstOwnerEndpoints
                 ? email.Split('@')[0]
                 : request.FullName!.Trim();
 
+            // Everything below writes. One transaction, because a half-made owner is worse than none at all: the
+            // platform would count an owner it cannot sign in as, and this route would refuse every later attempt
+            // because that owner exists. Nothing here is committed unless every step succeeded.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            // The two role rows come first, before any account exists, and their results are read rather than thrown
+            // away. A database that has never been seeded has neither role, and this route was first reported failing
+            // exactly there: the role creation was awaited, its result dropped, the grant that followed failed with a
+            // sentence about the role, and an account was left behind holding nothing.
+            foreach (var role in new[] { OperatorRole, WorkspaceOwner.Role })
+            {
+                if (await roles.RoleExistsAsync(role)) continue;
+
+                var made = await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
+                if (made.Succeeded) continue;
+
+                var why = string.Join("; ", made.Errors.Select(e => e.Description));
+                logger.LogError("First-owner setup could not create the {Role} role: {Why}. From {Address}.",
+                    role, why, address);
+                return Results.Problem($"The {role} role does not exist and could not be created: {why}",
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+
             // The account is created the way the seeder creates its admin: an ordinary workspace user with the same
             // hashing and the same identity rules, inside the platform's own workspace, and then given its roles.
             // Nothing here is a second implementation of either.
@@ -140,30 +163,22 @@ public static class FirstOwnerEndpoints
                 return Results.Problem(why, statusCode: StatusCodes.Status400BadRequest);
             }
 
-            // The platform role first: it is the one that ends the bootstrap, and a failure after it leaves an account
-            // that can sign in and open the console rather than one that cannot. The workspace role is what a person
-            // who runs the platform's own site would have anyway, and the console does not depend on it.
+            // PlatformOwner first, because it is the grant that ends the bootstrap and the one worth naming first if
+            // anything goes wrong. The workspace role follows: it is what a person who runs the platform's own site
+            // would hold anyway, and the console does not depend on it.
             foreach (var role in new[] { OperatorRole, WorkspaceOwner.Role })
             {
-                if (!await roles.RoleExistsAsync(role))
-                    await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
-
                 var granted = await users.AddToRoleAsync(account, role);
                 if (granted.Succeeded) continue;
 
                 var why = string.Join("; ", granted.Errors.Select(e => e.Description));
                 logger.LogError("First-owner setup could not grant {Role} to {Email} in {Slug}: {Why}. From {Address}.",
                     role, email, slug, why, address);
-
-                // The platform role failing means nothing was gained: the account is removed so the address is free
-                // and the route can be tried again, rather than leaving a user the platform does not count as an owner.
-                if (string.Equals(role, OperatorRole, StringComparison.Ordinal))
-                    await users.DeleteAsync(account);
-
-                return Results.Problem(
-                    $"The account was created but the {role} role was not granted.",
+                return Results.Problem($"The account could not be given the {role} role: {why}",
                     statusCode: StatusCodes.Status500InternalServerError);
             }
+
+            await transaction.CommitAsync(ct);
 
             // Who used it, when, and from where. The project has no audit table for privileged actions, so this is a
             // structured log line rather than a row: it names the account, the workspace, the roles and the address.
