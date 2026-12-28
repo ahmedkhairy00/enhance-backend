@@ -130,6 +130,19 @@ public sealed class FirstOwnerSetupTests : IClassFixture<ApiFactory>
         var summary = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, summary.StatusCode);
 
+        // The console's own gate, and the one the front end actually asks: the permission component, not the role.
+        // The account holds Admin as well as PlatformOwner, and an Admin is answered by ComponentResolver's Admin
+        // branch before any grant row is read - so this is the assertion that the branch still lets the operator in.
+        using var permissionsRequest = new HttpRequestMessage(HttpMethod.Get, "/api/permissions/me");
+        permissionsRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var permissions = await client.SendAsync(permissionsRequest);
+        Assert.Equal(HttpStatusCode.OK, permissions.StatusCode);
+        using var document = JsonDocument.Parse(await permissions.Content.ReadAsStringAsync());
+        var console = document.RootElement.GetProperty("components").EnumerateArray()
+            .Single(c => c.GetProperty("key").GetString() == "platform.workspaces");
+        Assert.True(console.GetProperty("visible").GetBoolean(),
+            "a platform owner who is also the workspace's Admin must still open the console");
+
         await WithOwnerAsync();
     }
 
