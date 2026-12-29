@@ -240,7 +240,7 @@ public static class ContractEndpoints
         .WithName("DeleteContract");
 
         contracts.MapPatch("/{id:guid}/status", async (Guid id, ContractStatusRequest request, AppDbContext db,
-            ClaimsPrincipal principal, CancellationToken ct) =>
+            ClaimsPrincipal principal, LanguageCatalog languages, CancellationToken ct) =>
         {
             var access = await TeamScope.ResolveAsync(db, principal, ct);
             if (access is null) return ApiResults.Forbidden();
@@ -262,6 +262,30 @@ public static class ContractEndpoints
             // print the contract then mark it signed, would orphan the paper the buyer is holding. The update route
             // beside this one already refuses to bump a save that changed nothing, for the same reason.
             await db.SaveChangesAsync(ct);
+
+            if (next == ContractStatus.Issued)
+            {
+                // An issued contract is the record of what two parties agreed, so its wording is captured the moment
+                // it becomes issued rather than the first time somebody prints it. Freezing used to happen only in
+                // the documents and pdf routes, which left an issued contract whose wording still followed the
+                // template: the same issued contract printed on two different days could be two different papers,
+                // and neither copy said which one was the agreement.
+                //
+                // Every language the workspace has written a body in, because the paper is not only the reader's: a
+                // buyer asking for Arabic and a broker printing English must both get what was agreed. Rendering is a
+                // substitution over a few hundred characters and a row per language, so it is cheap - the cost of
+                // capturing is not a reason to leave the window open.
+                var written = await db.ContractTemplates.AsNoTracking()
+                    .Where(t => t.Type == contract.Type && t.Body != null && t.Body != "")
+                    .Select(t => t.LanguageCode)
+                    .Distinct()
+                    .ToListAsync(ct);
+                foreach (var writtenLanguage in written)
+                {
+                    var (language, isRtl) = await languages.ResolveAsync(writtenLanguage, null, ct);
+                    await FreezeAsync(db, contract, language, isRtl, principal, ct);
+                }
+            }
 
             contract = await LoadAsync(db, id, ct);
             return Results.Ok(ToDetail(contract!, access, principal));
