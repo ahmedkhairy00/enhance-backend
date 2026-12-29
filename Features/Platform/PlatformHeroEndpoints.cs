@@ -4,7 +4,10 @@ using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Tenancy;
+using Enhance.Api.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace Enhance.Api.Features.Platform;
 
@@ -44,8 +47,17 @@ public static class PlatformHeroEndpoints
         // a field with no translation in that language falls back to the page's own language rather than going blank,
         // which is the promise the admin screen makes when it says "leave it empty and this language shows the text".
         app.MapGet("/content/platform/hero", async (AppDbContext db, LanguageCatalog languages, HttpContext http,
+            ITenantContext tenant, IConfiguration config, ILoggerFactory loggers,
             CancellationToken ct, string? lang = null) =>
         {
+            // The slider is the platform's own, and the console reads it through this route. A signed-in caller gets
+            // the platform's slides whatever workspace their session belongs to, so the slider screen shows what it
+            // edits; an anonymous visitor keeps the workspace their address resolves to, which for the platform's own
+            // page is that same workspace and for anyone else is not this page at all.
+            if (http.User.Identity?.IsAuthenticated == true &&
+                await PlatformWorkspace.BindAsync(db, tenant, config,
+                    loggers.CreateLogger("Enhance.Api.Platform.PlatformHero"), ct) is { } unbound) return unbound;
+
             var (language, _) = await languages.ResolveAsync(lang, http.Request.Headers.AcceptLanguage, ct);
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
 

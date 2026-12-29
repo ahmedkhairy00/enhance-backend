@@ -2,7 +2,10 @@ using Enhance.Api.Common;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Permissions;
+using Enhance.Api.Features.Tenancy;
+using Enhance.Api.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
 namespace Enhance.Api.Features.Platform;
@@ -129,8 +132,13 @@ public static class PlatformPageEndpoints
 
         // The console's read: every block including the ones that are off, with every language it carries, so the
         // editor shows what a translator has not written yet instead of an empty field that looks saved.
-        app.MapGet("/platform/page", async (AppDbContext db, LanguageCatalog languages, CancellationToken ct) =>
+        app.MapGet("/platform/page", async (AppDbContext db, LanguageCatalog languages, ITenantContext tenant,
+            IConfiguration config, ILoggerFactory loggers, CancellationToken ct) =>
         {
+            // The page this screen edits is the platform's, whoever is signed in: see PlatformWorkspace.
+            if (await PlatformWorkspace.BindAsync(db, tenant, config,
+                    loggers.CreateLogger("Enhance.Api.Platform.PlatformPage"), ct) is { } unbound) return unbound;
+
             var active = (await languages.ActiveAsync(ct)).Select(l => l.Code).ToList();
             var defaultLanguage = await languages.DefaultCodeAsync(ct);
 
@@ -157,8 +165,14 @@ public static class PlatformPageEndpoints
         .RequireComponent(ComponentRegistry.PlatformContent);
 
         app.MapPut("/platform/page", async (PlatformPageRequest request, AppDbContext db, LanguageCatalog languages,
+            ITenantContext tenant, IConfiguration config, ILoggerFactory loggers,
             CancellationToken ct, string? mode = null) =>
         {
+            // A save lands on the platform's page or it does not happen: a write into the caller's own workspace would
+            // look saved and change nothing anybody can see on the site.
+            if (await PlatformWorkspace.BindAsync(db, tenant, config,
+                    loggers.CreateLogger("Enhance.Api.Platform.PlatformPage"), ct) is { } unbound) return unbound;
+
             var page = await LoadPageAsync(db, ct);
             if (page is null)
                 return ApiResults.Conflict(
