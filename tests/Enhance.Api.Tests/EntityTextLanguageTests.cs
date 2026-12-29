@@ -115,6 +115,45 @@ public sealed class EntityTextLanguageTests
         Assert.Equal($"Marina Villa {tag}", Find(englishUnits, unit, "title"));
     }
 
+    /// <summary>
+    /// A translation can be taken away, and the record reads as itself again.
+    ///
+    /// The read side falls back to the row's own text, but nothing could reach that fallback once a wrong
+    /// translation existed: the batch POST writes and overwrites, and there was no delete. This proves the removal
+    /// through the same admin route the console calls, and that the public read goes back to the stored title - not
+    /// to an empty one, which is the failure a buyer would see.
+    /// </summary>
+    [Fact]
+    public async Task A_translation_can_be_removed_and_the_unit_reads_as_itself_again()
+    {
+        using var api = new Api(_factory);
+        var tag = Guid.NewGuid().ToString("N")[..6];
+        var title = $"Removable Villa {tag}";
+        var unit = await CreateUnitAsync(api, title, $"removable-villa-{tag}");
+        Translate(unit, "property", "title", ArabicUnit);
+
+        var translated = await ItemsAsync(api, "/api/properties?pageSize=50&lang=ar");
+        Assert.Equal(ArabicUnit, Find(translated, unit, "title"));
+
+        var listed = await api.GetAsync($"/api/admin/content/translations?language=ar&ns=property&key={unit}",
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.True(listed.IsSuccessStatusCode, await listed.TextAsync());
+        var rows = await listed.BodyAsync();
+        var row = rows.EnumerateArray().Single(r => r.GetProperty("field").GetString() == "title");
+        Assert.Equal(ArabicUnit, row.GetProperty("value").GetString());
+
+        var removed = await api.DeleteAsync($"/api/admin/content/translations/{row.GetProperty("id").GetGuid()}",
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+
+        var after = await ItemsAsync(api, "/api/properties?pageSize=50&lang=ar");
+        Assert.Equal(title, Find(after, unit, "title"));
+
+        var again = await api.DeleteAsync($"/api/admin/content/translations/{row.GetProperty("id").GetGuid()}",
+            _factory.OperatorToken, ApiFactory.AlphaSlug);
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+    }
+
     [Fact]
     public async Task A_record_with_no_translation_keeps_its_own_text_rather_than_arriving_empty()
     {
