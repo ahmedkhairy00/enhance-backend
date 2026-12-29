@@ -123,13 +123,24 @@ public sealed class CancellationTokenCoverageTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.Properties.CountAsync(cancelled.Token));
 
         // And a write that was in flight is not applied.
+        var slug = $"cancelled-{Guid.NewGuid():N}";
         db.Properties.Add(new Property
         {
             Title = "A write nobody waited for",
-            Slug = $"cancelled-{Guid.NewGuid():N}",
+            Slug = slug,
             City = "Cairo",
             District = "Maadi"
         });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => db.SaveChangesAsync(cancelled.Token));
+
+        // The throw is the mechanism; the absence is the claim. Read it back in a scope of its own, with a live token,
+        // so neither the change tracker that still holds the entry nor a save that half-applied can hide behind the
+        // exception. Filters are ignored because the row was added without a tenant and would be invisible otherwise,
+        // which would let this pass while the row sat in the table.
+        using var after = _factory.Services.CreateScope();
+        var read = after.ServiceProvider.GetRequiredService<AppDbContext>();
+        var rows = await read.Properties.IgnoreQueryFilters()
+            .CountAsync(p => p.Slug == slug, CancellationToken.None);
+        Assert.Equal(0, rows);
     }
 }
