@@ -48,6 +48,14 @@ public static class UnitAccessEndpoints
             if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
                 return ApiResults.Forbidden();
 
+            // The two dates are value types on the record, so a body that sends them empty used to be refused by the
+            // binder with no field named. They arrive as the default now, and the refusal names them here.
+            if (request.Start == default || request.End == default)
+                return new FieldErrors()
+                    .Custom("start", request.Start == default, "start is required.")
+                    .Custom("end", request.End == default, "end is required.")
+                    .Problem();
+
             var mode = AppointmentMode.Shared;
             if (!string.IsNullOrWhiteSpace(request.Mode) &&
                 !Enum.TryParse(request.Mode, ignoreCase: true, out mode))
