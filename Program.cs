@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Enhance.Api.Common;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Features.Admin;
@@ -376,6 +378,7 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
 
 builder.Services.AddProblemDetails();
 
+
 // Nothing stopped a script from trying a thousand passwords a minute, and nothing stopped one from filling the
 // public forms. These are ceilings on the few routes an anonymous caller can reach, per address, from configuration
 // so an operator can tighten them without a deploy.
@@ -459,6 +462,10 @@ builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
     o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
     o.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+    // A scalar sent as a string that does not parse becomes its type's default, so the endpoint's own rules answer
+    // "propertyId is required." instead of the framework answering a bare 400 with no field named. The reasoning is
+    // in LenientScalarConverter; the short version is that validation is the only place this API can say which field.
+    o.SerializerOptions.Converters.Add(new LenientScalarConverter());
     // JSON is data, and it is served with a JSON content type and nosniff. Escaping markup as well costs a few
     // bytes and means a stored payload stays inert even if something later renders the body as a page.
     o.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Default;

@@ -547,6 +547,9 @@ public static class ContractEndpoints
     {
         var errors = new FieldErrors()
             .Custom("propertyId", request.PropertyId == Guid.Empty, "propertyId is required.")
+            // A date the caller did not send reads as the default, and a contract dated 0001-01-01 is not a contract
+            // with a missing field - it is a contract nobody checked. The field is named so the editor can mark it.
+            .Custom("issueDate", request.IssueDate == default, "issueDate is required.")
             .Length("sellerName", request.SellerName, RuleSet.NameMin, 200)
             .Length("buyerName", request.BuyerName, RuleSet.NameMin, 200)
             .Phone("buyerPhone", request.BuyerPhone)
