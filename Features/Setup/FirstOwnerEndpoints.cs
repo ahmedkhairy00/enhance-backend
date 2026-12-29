@@ -1,11 +1,13 @@
 using System.Security.Cryptography;
 using System.Text;
 using Enhance.Api.Common;
+using Enhance.Api.Data;
 using Enhance.Api.Domain;
 using Enhance.Api.Domain.Validation;
 using Enhance.Api.Features.Tenancy;
 using Enhance.Api.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace Enhance.Api.Features.Setup;
 
@@ -23,12 +25,26 @@ public sealed record FirstOwnerRequest(string Email, string Password, string Key
 /// exists to solve exactly that once, and it stops being able to do anything the moment an owner exists - it refuses
 /// before it reads the email, so it cannot be used later to mint privilege for a second account.
 ///
+/// The operator is an account <em>inside the platform's own workspace</em>, the one <c>Tenancy:DefaultSlug</c> names,
+/// holding that workspace's Admin role and the PlatformOwner role. It is not an identity that belongs to no workspace,
+/// and the route does not create a workspace for it. Both of those were tried and both are wrong for the same reason:
+/// the console edits the platform's own front page, and that page is a row in the platform workspace's content
+/// (see <see cref="PlatformPageEnsure"/>). An operator bound to a workspace of his own would open the front page
+/// screen on an empty page in that workspace and save into it while the real page on the public site stayed untouched;
+/// an operator bound to no workspace at all would read the content tables with no tenant, which widens them to every
+/// workspace instead of failing. Being in the platform's own workspace is what makes the console point at the right
+/// page. It is also the shape the seeder has always used: it creates its admin in the default workspace and grants
+/// PlatformOwner to it.
+///
 /// The key it demands is configuration, never code: with no <c>Setup:FirstOwnerKey</c> set, the route is not mapped at
 /// all. A deployment that has not asked for a bootstrap has nothing to find.
 /// </summary>
 public static class FirstOwnerEndpoints
 {
     public const string KeySetting = "Setup:FirstOwnerKey";
+
+    /// <summary>The setting that names the platform's own workspace, which is the one the operator is created in.</summary>
+    public const string WorkspaceSetting = "Tenancy:DefaultSlug";
 
     /// <summary>The role the platform console asks for. One constant, so the grant and the check cannot drift.</summary>
     private const string OperatorRole = "PlatformOwner";
@@ -40,8 +56,8 @@ public static class FirstOwnerEndpoints
         if (string.IsNullOrWhiteSpace(configured)) return app;
 
         app.MapPost("/setup/first-owner", async (FirstOwnerRequest request, UserManager<AppUser> users,
-            RoleManager<IdentityRole<Guid>> roles, WorkspaceFactory workspaces, ILoggerFactory loggers, HttpContext http,
-            CancellationToken ct) =>
+            RoleManager<IdentityRole<Guid>> roles, AppDbContext db, IConfiguration config,
+            ILoggerFactory loggers, HttpContext http, CancellationToken ct) =>
         {
             var logger = loggers.CreateLogger("Enhance.Api.Setup.FirstOwner");
             var address = http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -61,6 +77,34 @@ public static class FirstOwnerEndpoints
                 return Closed();
             }
 
+            // The workspace the platform itself lives in. This route never creates one: a workspace made only to hold
+            // the operator would appear in the console's own list and counts as a company, would serve an empty public
+            // site at its slug, and would not be the workspace whose front page the console edits.
+            var slug = Settings.Read(config, WorkspaceSetting);
+            if (string.IsNullOrWhiteSpace(slug))
+            {
+                logger.LogWarning(
+                    "First-owner setup refused: {Setting} is not set, so there is no workspace to create the platform owner in. From {Address}.",
+                    WorkspaceSetting, address);
+                return Results.Problem(
+                    $"{WorkspaceSetting} is not set, so there is no workspace to create the platform owner in.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var workspace = await db.Tenants.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Slug == slug && t.IsActive, ct);
+            if (workspace is null)
+            {
+                var active = await db.Tenants.AsNoTracking().Where(t => t.IsActive)
+                    .Select(t => t.Slug).OrderBy(s => s).ToListAsync(ct);
+                logger.LogWarning(
+                    "First-owner setup refused: no active workspace has the slug {Slug} that {Setting} names. The active slugs are {Slugs}. From {Address}.",
+                    slug, WorkspaceSetting, active.Count == 0 ? "(none)" : string.Join(", ", active), address);
+                return Results.Problem(
+                    $"No active workspace has the slug '{slug}' that {WorkspaceSetting} names. The platform owner is created inside the platform's own workspace, so that workspace has to exist first.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
             var errors = new FieldErrors()
                 .Email("email", request.Email)
                 .Custom("password", (request.Password?.Length ?? 0) < RuleSet.PasswordMin,
@@ -74,54 +118,76 @@ public static class FirstOwnerEndpoints
                 ? email.Split('@')[0]
                 : request.FullName!.Trim();
 
-            // The account is created the way signup and the workspace list create one - the workspace factory, the
-            // same hashing, the same slug rules - and the role is granted through UserManager, which is the path the
-            // seeder uses. Nothing here is a second implementation of either.
-            //
-            // The workspace is named "Platform owner" on purpose: every user row carries a workspace, so the operator
-            // needs one, and a name that reads like a brokerage ("Enhance", or anything a customer might have) would
-            // put a company in the platform list that is not one. The slug follows the name: platform-owner.
-            //
-            // The workspace is active, so its public page answers at /s/platform-owner like any other. This model has
-            // no "created but unpublished" state - a workspace is either active or switched off, and switching this
-            // one off would stop its owner signing in - so the page exists and is empty. Hiding it needs a new field
-            // on Tenant, which is a bigger change than this route should carry.
-            var created = await workspaces.CreateAsync(
-                new[] { new WorkspaceRow("Platform owner", fullName, email, request.Password, null) }, null, false, ct);
+            // Everything below writes. One transaction, because a half-made owner is worse than none at all: the
+            // platform would count an owner it cannot sign in as, and this route would refuse every later attempt
+            // because that owner exists. Nothing here is committed unless every step succeeded.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
-            if (created.Created != 1 || created.Results.Count == 0 || created.Results[0].OwnerEmail is null)
+            // The two role rows come first, before any account exists, and their results are read rather than thrown
+            // away. A database that has never been seeded has neither role, and this route was first reported failing
+            // exactly there: the role creation was awaited, its result dropped, the grant that followed failed with a
+            // sentence about the role, and an account was left behind holding nothing.
+            foreach (var role in new[] { OperatorRole, WorkspaceOwner.Role })
             {
-                var reason = created.Results.FirstOrDefault()?.Reason ?? "the workspace could not be created";
-                logger.LogWarning("First-owner setup failed for {Email}: {Reason}. From {Address}.", email, reason, address);
-                return Results.Problem(reason, statusCode: StatusCodes.Status400BadRequest);
-            }
+                if (await roles.RoleExistsAsync(role)) continue;
 
-            var owner = await users.FindByEmailAsync(email);
-            if (owner is null)
-            {
-                logger.LogWarning("First-owner setup created a workspace but no account for {Email}. From {Address}.", email, address);
-                return Results.Problem("The account could not be created.", statusCode: StatusCodes.Status400BadRequest);
-            }
+                var made = await roles.CreateAsync(new IdentityRole<Guid>(role) { Id = Guid.NewGuid() });
+                if (made.Succeeded) continue;
 
-            if (!await roles.RoleExistsAsync(OperatorRole))
-                await roles.CreateAsync(new IdentityRole<Guid>(OperatorRole) { Id = Guid.NewGuid() });
-
-            var granted = await users.AddToRoleAsync(owner, OperatorRole);
-            if (!granted.Succeeded)
-            {
-                var why = string.Join("; ", granted.Errors.Select(e => e.Description));
-                logger.LogError("First-owner setup could not grant {Role} to {Email}: {Why}. From {Address}.",
-                    OperatorRole, email, why, address);
-                return Results.Problem("The account was created but the platform role was not granted.",
+                var why = string.Join("; ", made.Errors.Select(e => e.Description));
+                logger.LogError("First-owner setup could not create the {Role} role: {Why}. From {Address}.",
+                    role, why, address);
+                return Results.Problem($"The {role} role does not exist and could not be created: {why}",
                     statusCode: StatusCodes.Status500InternalServerError);
             }
 
-            // Who used it, when, and from where. The project has no audit table for privileged actions, so this is a
-            // structured log line rather than a row: it names the account, the role and the caller's address.
-            logger.LogWarning("First platform owner created: {Email}, role {Role}, from {Address}.",
-                email, OperatorRole, address);
+            // The account is created the way the seeder creates its admin: an ordinary workspace user with the same
+            // hashing and the same identity rules, inside the platform's own workspace, and then given its roles.
+            // Nothing here is a second implementation of either.
+            var account = new AppUser
+            {
+                UserName = email,
+                Email = email,
+                FullName = fullName,
+                TenantId = workspace.Id,
+                EmailConfirmed = true,
+                IsActive = true
+            };
 
-            return Results.Created("/api/setup/first-owner", new { email, role = OperatorRole });
+            var created = await users.CreateAsync(account, request.Password!);
+            if (!created.Succeeded)
+            {
+                var why = string.Join(" ", created.Errors.Select(e => e.Description));
+                logger.LogWarning("First-owner setup could not create {Email} in {Slug}: {Why}. From {Address}.",
+                    email, slug, why, address);
+                return Results.Problem(why, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            // PlatformOwner first, because it is the grant that ends the bootstrap and the one worth naming first if
+            // anything goes wrong. The workspace role follows: it is what a person who runs the platform's own site
+            // would hold anyway, and the console does not depend on it.
+            foreach (var role in new[] { OperatorRole, WorkspaceOwner.Role })
+            {
+                var granted = await users.AddToRoleAsync(account, role);
+                if (granted.Succeeded) continue;
+
+                var why = string.Join("; ", granted.Errors.Select(e => e.Description));
+                logger.LogError("First-owner setup could not grant {Role} to {Email} in {Slug}: {Why}. From {Address}.",
+                    role, email, slug, why, address);
+                return Results.Problem($"The account could not be given the {role} role: {why}",
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+
+            await transaction.CommitAsync(ct);
+
+            // Who used it, when, and from where. The project has no audit table for privileged actions, so this is a
+            // structured log line rather than a row: it names the account, the workspace, the roles and the address.
+            logger.LogWarning(
+                "First platform owner created: {Email}, roles {OperatorRole} and {WorkspaceRole}, in the platform workspace {Slug}, from {Address}.",
+                email, OperatorRole, WorkspaceOwner.Role, slug, address);
+
+            return Results.Created("/api/setup/first-owner",
+                new { email, role = OperatorRole, workspace = slug });
         }).WithTags("Setup").AllowAnonymous();
 
         return app;
