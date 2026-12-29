@@ -220,6 +220,7 @@ public static class RouteManifest
         new("PUT", "/api/admin/content/settings", Auth.Manager, "/api/admin/content/settings"),
         new("GET", "/api/admin/content/translations", Auth.Manager, "/api/admin/content/translations"),
         new("POST", "/api/admin/content/translations", Auth.Manager, "/api/admin/content/translations"),
+        new("DELETE", "/api/admin/content/translations/{id:guid}", Auth.Manager, "/api/admin/content/translations/11111111-2222-3333-4444-555555555555"),
         new("GET", "/api/admin/leads/", Auth.Staff, "/api/admin/leads"),
         new("GET", "/api/admin/leads/routing", Auth.Staff, "/api/admin/leads/routing"),
         new("GET", "/api/admin/leads/assignable", Auth.Staff, "/api/admin/leads/assignable"),

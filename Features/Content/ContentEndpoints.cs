@@ -330,6 +330,19 @@ public static class ContentEndpoints
             return Results.Ok(new { saved });
         });
 
+        // A wrong translation used to be permanent. The row could be written and overwritten through the batch POST,
+        // and nothing could remove it, so a brokerage that typed the wrong Arabic title had no way back to the text
+        // the record itself carries - the fallback exists in the read, but only a delete can reach it again.
+        admin.MapDelete("/translations/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
+        {
+            var row = await db.Translations.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (row is null) return ApiResults.NotFound("Translation not found.");
+            db.Translations.Remove(row);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        })
+        .WithName("DeleteTranslation");
+
         admin.MapGet("/missing", async (AppDbContext db, LanguageCatalog languages, CancellationToken ct, string? language = null, int take = 200) =>
         {
             var target = language ?? (await languages.ActiveAsync(ct)).FirstOrDefault(l => !l.IsDefault)?.Code ?? "ar";
