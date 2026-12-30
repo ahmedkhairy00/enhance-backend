@@ -217,7 +217,28 @@ public sealed class TenantBoundaryMatrixTests
         new("SitePage", new[] { "content/pages" }, (_, _) => Task.FromResult<Guid?>(null), NoRoute: true),
         new("SiteSetting", new[] { "content/settings" }, (_, _) => Task.FromResult<Guid?>(null), NoRoute: true),
         new("Subscription", new[] { "subscription" }, (_, _) => Task.FromResult<Guid?>(null), NoRoute: true),
-        new("Translation", new[] { "content/translations" }, (_, _) => Task.FromResult<Guid?>(null), NoRoute: true)
+        // A translation is keyed by namespace and entity key, not by an id - but it can be addressed by its own id
+        // since DELETE /api/admin/content/translations/{id} exists, so it gets a real row rather than the no-route
+        // claim. The row is written for one of alpha's own units, in Arabic, and read back from the list route.
+        new("Translation", new[] { "content/translations" }, async (api, f) =>
+        {
+            var property = await FirstFromList(api, f, "/api/admin/properties?pageSize=100");
+            if (property is null) return null;
+            await api.PostAsync("/api/admin/content/translations", new
+            {
+                translations = new[]
+                {
+                    new { languageCode = "ar", @namespace = "property", entityKey = property.Value.ToString(), field = "title", value = "عنوان الحدود" }
+                }
+            }, f.OperatorToken, ApiFactory.AlphaSlug);
+            var listed = await api.GetAsync($"/api/admin/content/translations?ns=property&key={property}",
+                f.OperatorToken, ApiFactory.AlphaSlug);
+            if (!listed.IsSuccessStatusCode) return null;
+            var rows = await listed.BodyAsync();
+            var row = rows.EnumerateArray().FirstOrDefault(r =>
+                r.TryGetProperty("field", out var field) && field.GetString() == "title");
+            return row.ValueKind == JsonValueKind.Undefined ? null : row.GetProperty("id").GetGuid();
+        })
     };
 
     /// <summary>Tables addressed by something other than a guid id, so the id-route claims do not apply.</summary>
