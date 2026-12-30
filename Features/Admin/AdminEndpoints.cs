@@ -415,7 +415,10 @@ public static class AdminEndpoints
             }
 
             var userRows = db.Users.AsNoTracking().Where(u => u.IsActive && u.Email != null);
-            var leadRows = db.Leads.AsNoTracking().Where(l => l.Status != LeadStatus.Spam);
+            // The number the composer shows has to be the number the send reaches: closed is out here for the same
+            // reason it is out in CampaignAudience.
+            var leadRows = db.Leads.AsNoTracking()
+                .Where(l => l.Status != LeadStatus.Spam && l.Status != LeadStatus.Closed);
             var contractRows = db.Contracts.AsNoTracking().Where(c => c.Status != ContractStatus.Cancelled);
             if (visible is not null)
             {
