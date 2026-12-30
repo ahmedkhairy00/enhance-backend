@@ -23,11 +23,14 @@ public sealed class ListingsPermissionTests
         foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects", "/api/admin/developers" })
             Assert.Equal(HttpStatusCode.OK, (await api.GetAsync(path, _factory.ManagerToken, ApiFactory.AlphaSlug)).StatusCode);
 
-        // A broker writes enquiries and shows flats; the catalogue is not his. The route's own policy refuses him
-        // before any component is consulted, so the refusal carries no component sentence.
-        foreach (var path in new[] { "/api/admin/properties", "/api/admin/projects" })
-            Assert.Equal(HttpStatusCode.Forbidden,
-                (await api.GetAsync(path, _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        // A broker reads the unit catalogue - he cannot put a unit in a contract he cannot see - and he still does
+        // not write it. The unit list and a unit's own record moved onto admin.listings.read, which Sales holds; the
+        // edit routes stayed on admin.listings, which he does not. The projects list is unchanged and still refuses
+        // him, because nothing in his work needs it.
+        Assert.Equal(HttpStatusCode.OK,
+            (await api.GetAsync("/api/admin/properties", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await api.GetAsync("/api/admin/projects", _factory.SalesToken, ApiFactory.AlphaSlug)).StatusCode);
 
         // People stay the admin's: that route asks for the Admin role before any component is consulted, so a
         // manager is refused whatever his switches say.
