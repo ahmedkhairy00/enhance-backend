@@ -217,13 +217,47 @@ public static class ContractPlaceholders
     private static string DropEmptyValues(string line, IReadOnlyDictionary<string, string> values)
     {
         var result = line;
-        foreach (System.Text.RegularExpressions.Match match in Token.Matches(line))
+
+        // One empty value at a time, re-reading the line after each removal: a match's position belongs to the string
+        // it was found in, and removing an earlier value moves everything after it.
+        while (true)
         {
-            var key = match.Groups[1].Value;
-            if (!values.TryGetValue(key, out var value) || !string.IsNullOrEmpty(value)) continue;
-            var labelled = new Regex(@"(?:^|(?<=[,;،:]))[ \t]*[^,;،:]{1,60}:[ \t]*" + Regex.Escape(match.Value) + @"[ \t]*");
-            result = labelled.IsMatch(result) ? labelled.Replace(result, string.Empty, 1) : result.Replace(match.Value, string.Empty);
+            var handled = false;
+            foreach (System.Text.RegularExpressions.Match match in Token.Matches(result))
+            {
+                var key = match.Groups[1].Value;
+                if (!values.TryGetValue(key, out var value) || !string.IsNullOrEmpty(value)) continue;
+
+                // A value that is not there takes the phrase around it with it. Wording cannot know which of a
+                // brokerage's unit fields will be blank, so `within the project (the "{{projectName}}" development)`
+                // prints as if that clause was never written when the project is not named: the brackets, the words
+                // that introduce them, and the clause they sit in all go together.
+                var parenthetical = ParentheticalAround(result, match.Index, match.Length);
+                if (parenthetical is not null)
+                {
+                    var from = parenthetical.Value.Index;
+                    var clauseStart = result.LastIndexOf(',', Math.Max(0, from - 1));
+                    if (clauseStart >= 0 && !result[clauseStart..from].Contains(FirstStrongIsolate))
+                        from = clauseStart;
+                    result = result.Remove(from, parenthetical.Value.Index + parenthetical.Value.Length - from);
+                    handled = true;
+                    break;
+                }
+
+                // Otherwise the separator that introduced it goes too, so a list reads "at Sheikh Zayed, Giza" rather
+                // than "at, Sheikh Zayed, Giza".
+                var labelled = new Regex(@"(?:^|(?<=[,;،:]))[ \t]*[^,;،:]{1,60}:[ \t]*" + Regex.Escape(match.Value) + @"[ \t]*");
+                if (labelled.IsMatch(result)) { result = labelled.Replace(result, string.Empty, 1); handled = true; break; }
+                var introduced = new Regex(@"[,;،][ \t]*" + Regex.Escape(match.Value) + @"[ \t]*");
+                if (introduced.IsMatch(result)) { result = introduced.Replace(result, string.Empty, 1); handled = true; break; }
+                var trailing = new Regex(Regex.Escape(match.Value) + @"[ \t]*[,;،][ \t]*");
+                result = trailing.IsMatch(result) ? trailing.Replace(result, string.Empty, 1) : result.Replace(match.Value, string.Empty);
+                handled = true;
+                break;
+            }
+            if (!handled) break;
         }
+
         foreach (System.Text.RegularExpressions.Match match in Token.Matches(result))
         {
             var key = match.Groups[1].Value;
@@ -234,9 +268,21 @@ public static class ContractPlaceholders
     }
 
     /// <summary>
-    /// Closes the gaps an empty value leaves: one separator instead of two, no space before punctuation, nothing
-    /// hanging at either end of the line. It only ever removes punctuation and spaces, never a word the workspace wrote.
+    /// The bracketed phrase a value sits inside, when it sits inside one and the brackets hold nothing else of
+    /// substance. Returned as a span so the caller can take the whole phrase out rather than leaving "()" behind.
     /// </summary>
+    private static (int Index, int Length)? ParentheticalAround(string line, int index, int length)
+    {
+        var open = line.LastIndexOf('(', index);
+        if (open < 0) return null;
+        var close = line.IndexOf(')', index + length);
+        if (close < 0) return null;
+        // Nothing may close before the value or open inside it, or this is not the phrase the value sits in.
+        if (line.IndexOf(')', open) < index + length) return null;
+        if (line.LastIndexOf('(', index + length) > open) return null;
+        return (open, close - open + 1);
+    }
+
     private static string Tidy(string line)
     {
         var result = line;
@@ -246,6 +292,12 @@ public static class ContractPlaceholders
             result = Regex.Replace(result, @"[,;،]+[ \t]*(?=[.])", string.Empty);
         }
         result = Regex.Replace(result, @":[ \t]*[,;،]+[ \t]*", ": ");
+        // A preposition never takes a comma after it: "at, Sheikh Zayed" is the seam an emptied address leaves.
+        result = Regex.Replace(result, @"\b(at|in|of|on|by|from|within|with|under|for|في|على|من|إلى)[ \t]*[,;،][ \t]*", "$1 ");
+        // Brackets and quotes left holding nothing, and a determiner with nothing after it, go as well.
+        result = Regex.Replace(result, "\\([ \\t]*\\)|\\[[ \\t]*\\]|\"[ \\t]*\"|«[ \\t]*»", string.Empty);
+        result = Regex.Replace(result, @"\([ \t]*(the|a|an|ال)[ \t]*\)", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"[ \t]{2,}", " ");
         result = Regex.Replace(result, @"[,;،][ \t]*([,;،.])", "$1");
         result = Regex.Replace(result, @"[ \t]{2,}", " ");
         result = Regex.Replace(result, @"[ \t]+([,;،.])", "$1");
