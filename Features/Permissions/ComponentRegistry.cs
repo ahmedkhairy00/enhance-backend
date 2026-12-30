@@ -48,6 +48,16 @@ public static class ComponentRegistry
     public const string AdminListings = "admin.listings";
 
     /// <summary>
+    /// Reading the catalogue: the unit list and one unit's own record, without the ability to change either.
+    ///
+    /// It is separate from <see cref="AdminListings"/> because they are two different amounts of trust, and because a
+    /// salesperson cannot sell what they cannot see: without this, the New contract screen has nothing to offer a unit
+    /// picker and refuses at the guard instead - a dead end dressed as a safety measure. Reading is not writing: every
+    /// edit route stays on admin.listings.
+    /// </summary>
+    public const string AdminListingsRead = "admin.listings.read";
+
+    /// <summary>
     /// Creating an account. It is a privilege rather than a role, on purpose: an admin hands it to a manager who is
     /// hiring, and takes it back the same way. Creating is separate from reading the people list, because reading who
     /// works here and deciding who may join are two different amounts of trust.
@@ -183,6 +193,9 @@ public static class ComponentRegistry
         new(AdminAccountsCreate, "Create accounts", "Admin", "admin",
             "Adding a person to the workspace. An admin grants it to a manager who is hiring; the role he may hand out is always below his own.",
             ["Admin"]),
+        new(AdminListingsRead, "Read the unit catalogue", "Admin", "admin",
+            "The unit list and a unit's own record, without the ability to change either. A salesperson holds it so they can put a unit into a contract.",
+            AdvisorRoles),
         new(AdminListings, "Create and edit listings", "Admin", "admin",
             "Adding, editing and removing units and projects, and the developer records behind them. The Admin holds this always; a Manager holds it by default, because the catalogue is what he runs.",
             ManagerRoles),
