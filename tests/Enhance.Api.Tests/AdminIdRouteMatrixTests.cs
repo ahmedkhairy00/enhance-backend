@@ -149,7 +149,7 @@ public sealed class AdminIdRouteMatrixTests
             ("campaign delete", "DELETE", "managers"),
             ("project put", "PUT", "managers"),
             ("project delete", "DELETE", "admin"),
-            ("property get", "GET", "managers"),
+            ("property get", "GET", "sales"),
             ("property put", "PUT", "managers"),
             ("property delete", "DELETE", "admin"),
             ("person active", "PATCH", "admin"),
@@ -256,7 +256,7 @@ public sealed class AdminIdRouteMatrixTests
         {
             ("admin", "Admin", _factory.OperatorToken),
             ("managers", "Manager", _factory.ManagerToken),
-            ("staff", "Sales", _factory.SalesToken),
+            ("sales", "Sales", _factory.SalesToken),
             ("staff", "Editor", _factory.EditorToken),
             ("owner", "the person it belongs to", rows.UserToken),
         };
@@ -267,6 +267,12 @@ public sealed class AdminIdRouteMatrixTests
             {
                 "admin" => kind == "admin",
                 "managers" => kind is "admin" or "managers",
+                // Reading one unit is open to a salesperson on purpose (admin.listings.read): he cannot put a unit
+                // into a contract he cannot see. Every write beside it stays with Admin and Manager.
+                // The "owner" row here is a workspace person, not an owner account: the unit catalogue is a shared
+                // read by design (#148), and the writes beside it are still Admin and Manager - proved in
+                // ListingsReadPermissionTests, which is where a widened write would show up.
+                "sales" => kind is "admin" or "managers" or "sales" or "owner",
                 "owner" => kind is "admin" or "managers" or "owner",
                 _ => true
             };

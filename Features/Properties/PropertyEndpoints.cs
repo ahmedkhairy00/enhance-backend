@@ -98,13 +98,19 @@ public static class PropertyEndpoints
         .WithName("GetProperty")
         .AllowAnonymous();
 
+        // Reading the catalogue is its own policy and its own switch: a Sales person needs the units to put one in a
+        // contract, and reading is not writing - every route below this pair stays on admin.listings, which Sales does
+        // not hold. The component still decides for a person whose role alone would not settle it.
+        var read = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Advisor")
+            .RequireComponent(ComponentRegistry.AdminListingsRead);
+
         // Admin and Manager may knock; the component decides whether this particular Manager may come in. The Admin
         // holds admin.listings without a row saying so, so the Admin path is exactly what it was.
         var admin = app.MapGroup("/admin/properties").WithTags("Admin: Properties").RequireAuthorization("Manager")
             .RequireComponent("admin.properties")
             .RequireComponent(ComponentRegistry.AdminListings);
 
-        admin.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1,
+        read.MapGet("/", async (AppDbContext db, IStorageService storage, CancellationToken ct, int page = 1,
             int pageSize = 20, string? category = null) =>
         {
             var (currentPage, size, skip) = Paging.Normalize(page, pageSize);
@@ -130,7 +136,7 @@ public static class PropertyEndpoints
 
         // The editor reads one unit in full, including a unit that is not published yet, which the public read
         // deliberately hides. Without this a draft could be saved once and never opened again.
-        admin.MapGet("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
+        read.MapGet("/{id:guid}", async (Guid id, AppDbContext db, IStorageService storage, CancellationToken ct) =>
         {
             var property = await db.Properties.AsNoTracking()
                 .Include(p => p.Media).ThenInclude(m => m.Variants)
