@@ -56,7 +56,13 @@ public static class CampaignAudience
 
         if (campaign.Audience is AudienceKind.Leads or AudienceKind.Everyone)
         {
-            var leadQuery = db.Leads.AsNoTracking().Where(l => l.Status != LeadStatus.Spam);
+            // Closed is out, like spam. Every other list in the product treats closed as done - routing, the
+            // next-step list and the leaderboard all exclude it - so a campaign addressed to leads that still reached
+            // them was the one place the product disagreed with itself. A closed deal is still a client and mailing
+            // past clients may well be the point, but that deserves its own audience with its own name rather than
+            // being inherited by accident inside leads.
+            var leadQuery = db.Leads.AsNoTracking()
+                .Where(l => l.Status != LeadStatus.Spam && l.Status != LeadStatus.Closed);
             if (ownBookOnly) leadQuery = leadQuery.Where(l => l.OwnerId == campaign.CreatedByUserId);
             if (members is not null) leadQuery = leadQuery.Where(l => l.OwnerId != null && members.Contains(l.OwnerId.Value));
             var leads = await leadQuery
