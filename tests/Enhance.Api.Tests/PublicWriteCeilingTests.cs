@@ -63,8 +63,10 @@ public sealed class PublicWriteCeilingTests : IDisposable
         object? body = null)
     {
         using var request = new HttpRequestMessage(method, path);
-        // A browser reaches a workspace on its own address; the API refuses a request that names none.
+        // A browser reaches a workspace on its own address and the front sends X-Tenant on every call. A read may
+        // take its workspace from the address; a write names it in the header, so both go out here.
         request.Headers.Host = $"{ApiFactory.AlphaSlug}.runasp.net";
+        request.Headers.Add("X-Tenant", ApiFactory.AlphaSlug);
         if (body is not null)
             request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         return await client.SendAsync(request);
